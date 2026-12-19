@@ -430,6 +430,8 @@
     <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
     <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
     <string name="host_name_taken">Another host is called %1$s. Two hosts of one name are hard to tell apart.</string>
+    <string name="host_link_check">From a link: check the name and address before you save. Nothing is saved until you do.</string>
+    <string name="host_link_refused">That link does not name a host to add.</string>
     <string name="level_tab">Tab</string>
     <string name="action_run">Run</string>
     <string name="prompt_filter_placeholder">Filter…</string>
