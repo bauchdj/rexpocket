@@ -938,4 +938,25 @@
     <string name="composer_clear">Clear</string>
     <string name="composer_restore">Restore</string>
     <string name="composer_restore_a11y">Restore the text just cleared</string>
+    <string name="new_tab_blank">Blank tab</string>
+    <string name="new_tab_blank_detail">A shell, in the host\'s home</string>
+    <string name="palette_new_tab_template">New tab: %1$s</string>
+    <string name="template_in_session">Opens in %1$s</string>
+    <string name="template_in_new_session">Opens in a new session on %1$s</string>
+    <string name="template_none">No templates yet. A template opens a tab that runs a command in a directory, such as Claude in ~/proj: cd ~/proj &amp;&amp; claude. Add one with the directory ~/proj and the command claude.</string>
+    <string name="template_add">Add template…</string>
+    <string name="template_manage">Edit templates…</string>
+    <string name="template_manage_title">Templates on %1$s</string>
+    <string name="template_edit">Edit…</string>
+    <string name="template_delete">Delete</string>
+    <string name="template_deleted">Deleted %1$s</string>
+    <string name="template_add_title">New template</string>
+    <string name="template_edit_title">Edit template</string>
+    <string name="template_name_hint">claude in api</string>
+    <string name="template_directory">Directory</string>
+    <string name="template_command">Command</string>
+    <string name="template_help">The tab starts in the directory (~ is the home on the host) and runs the command as a shell line; when it ends, the tab is a shell there.</string>
+    <string name="action_move_up">Move up</string>
+    <string name="action_move_down">Move down</string>
+    <string name="order_place">%1$d of %2$d</string>
 </resources>

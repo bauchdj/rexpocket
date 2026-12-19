@@ -914,4 +914,25 @@
     <string name="composer_clear">清空</string>
     <string name="composer_restore">恢复</string>
     <string name="composer_restore_a11y">恢复刚清除的文本</string>
+    <string name="new_tab_blank">空白标签页</string>
+    <string name="new_tab_blank_detail">一个 shell，位于主机的主目录</string>
+    <string name="palette_new_tab_template">新标签页：%1$s</string>
+    <string name="template_in_session">在 %1$s 中打开</string>
+    <string name="template_in_new_session">在 %1$s 上的新会话中打开</string>
+    <string name="template_none">还没有模板。模板会打开一个在某个目录中运行命令的标签页，例如在 ~/proj 中运行 Claude：cd ~/proj &amp;&amp; claude。添加一个，目录填 ~/proj，命令填 claude。</string>
+    <string name="template_add">添加模板…</string>
+    <string name="template_manage">编辑模板…</string>
+    <string name="template_manage_title">%1$s 上的模板</string>
+    <string name="template_edit">编辑…</string>
+    <string name="template_delete">删除</string>
+    <string name="template_deleted">已删除 %1$s</string>
+    <string name="template_add_title">新模板</string>
+    <string name="template_edit_title">编辑模板</string>
+    <string name="template_name_hint">在 api 中运行 claude</string>
+    <string name="template_directory">目录</string>
+    <string name="template_command">命令</string>
+    <string name="template_help">标签页从该目录开始（~ 是主机上的主目录），并以 shell 命令行运行该命令；命令结束后，标签页留在该目录的 shell 中。</string>
+    <string name="action_move_up">上移</string>
+    <string name="action_move_down">下移</string>
+    <string name="order_place">第 %1$d 个，共 %2$d 个</string>
 </resources>

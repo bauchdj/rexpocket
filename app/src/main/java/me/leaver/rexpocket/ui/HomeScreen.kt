@@ -99,6 +99,7 @@ import me.leaver.rexpocket.core.promptStamp
 import me.leaver.rexpocket.core.paneRecords
 import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.markable
+import me.leaver.rexpocket.core.LaunchTemplate
 import me.leaver.rexpocket.core.tabAttention
 import me.leaver.rexpocket.core.tabDetails
 import me.leaver.rexpocket.data.CachedHome
@@ -205,6 +206,10 @@ internal fun HomeScreen(
     onOpenPane: (SavedHost, String, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
+    /** Each host's launch templates, by host id: New tab offers them beside a blank tab. */
+    launchTemplates: Map<String, List<LaunchTemplate>>,
+    onLaunchTemplates: (hostId: String, List<LaunchTemplate>) -> Unit,
+    onRunTemplate: (SavedHost, sessionId: String?, LaunchTemplate) -> Unit,
     onDisconnect: (String) -> Unit,
     onRetry: (String) -> Unit,
     onProbePath: (String) -> Unit,
@@ -265,6 +270,7 @@ internal fun HomeScreen(
     var hostFilter by rememberSaveable(stateSaver = HostFilterSaver) { mutableStateOf(HostFilter()) }
     var collapsedHosts by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
     var collapsedSessions by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
+    val templateSheets = rememberSaveable(saver = TemplateSheets.Saver) { TemplateSheets() }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val closeSearch: () -> Unit = {
@@ -476,7 +482,7 @@ internal fun HomeScreen(
                                             onBrowse()
                                             collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                         },
-                                        onNewTab = { onNewTab(host, row.session.id) },
+                                        onNewTab = { onBrowse(); templateSheets.open(host.id, row.session.id) },
                                     )
                                 }
                                 if (sessionExpanded) {
@@ -680,6 +686,13 @@ internal fun HomeScreen(
                     menuHost = null
                     onNewSession(host)
                 }
+                if (host.id in hostStates) {
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_command) {
+                        menuHost = null
+                        val st = hostStates[host.id]
+                        templateSheets.open(host.id, st?.activeSessionId ?: st?.sessions?.firstOrNull()?.id)
+                    }
+                }
                 SheetItem(stringResource(R.string.action_edit_host), icon = R.drawable.ic_edit) {
                     menuHost = null
                     onEditHost(host)
@@ -693,6 +706,19 @@ internal fun HomeScreen(
             }
         }
     }
+
+    TemplateSheetsHost(
+        sheets = templateSheets,
+        hosts = hosts,
+        templatesOf = { launchTemplates[it].orEmpty() },
+        sessionName = { hostId, sessionId ->
+            hostStates[hostId]?.let { st -> st.views[sessionId]?.label ?: st.sessions.firstOrNull { it.id == sessionId }?.label }
+        },
+        onSet = onLaunchTemplates,
+        onRun = onRunTemplate,
+        snack = { message, action, onAction -> snack(message, action, onAction) },
+        onBlank = { host, sessionId -> if (sessionId != null) onNewTab(host, sessionId) else onNewSession(host) },
+    )
 }
 
 /** The fold's chevron: down while open, turned to point right while folded. */

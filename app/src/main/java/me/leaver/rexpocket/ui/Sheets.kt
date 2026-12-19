@@ -222,7 +222,8 @@ private fun GroupRows(scope: SheetScope, inset: Dp, content: @Composable SheetSc
  * so their labels share one keyline.
  *
  * A row that only changes what its own detail shows - a switch, a pick between two - stays open
- * ([keepOpen]): closing the sheet would take away the one place the change is visible.
+ * ([keepOpen]): closing the sheet would take away the one place the change is visible. A
+ * [supporting] line says more under the label, in up to two lines.
  */
 @Composable
 internal fun SheetScope.SheetItem(
@@ -279,5 +280,32 @@ internal fun SheetScope.SheetItem(
             Spacer(Modifier.width(12.dp))
             Glyph(R.drawable.ic_check, Colors.accent, size = 20.dp)
         }
+    }
+}
+
+/**
+ * Move up and Move down, on a card under a caption that says where the row is now ("2 of 7"). They
+ * keep the sheet open, so a row can be moved several places in a row, and stay in place greyed out
+ * at the ends so the buttons do not jump under the finger. [index] is the row's place in its whole
+ * order, whatever a filter or the search shows; [why] greys both out and says why.
+ */
+@Composable
+internal fun SheetScope.MoveRows(index: Int, count: Int, why: String? = null, onMove: (to: Int) -> Unit) {
+    if (index < 0 || count < 2) return
+    Group(stringResource(R.string.order_place, index + 1, count)) {
+        SheetItem(
+            stringResource(R.string.action_move_up),
+            icon = R.drawable.ic_arrow_up,
+            detail = why,
+            enabled = why == null && index > 0,
+            keepOpen = true,
+        ) { onMove(index - 1) }
+        SheetItem(
+            stringResource(R.string.action_move_down),
+            icon = R.drawable.ic_arrow_down,
+            detail = why,
+            enabled = why == null && index < count - 1,
+            keepOpen = true,
+        ) { onMove(index + 1) }
     }
 }

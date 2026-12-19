@@ -176,13 +176,13 @@ class CrossSessionActionsTest {
     }
 }
 
-private data class FakeWindow(
+internal data class FakeWindow(
     val id: String,
     var label: String,
     val blocks: MutableList<String>,
 )
 
-private class FakeMultiSessionRex(
+internal class FakeMultiSessionRex(
     initialSessions: LinkedHashMap<String, MutableList<FakeWindow>>,
 ) : Closeable {
     private val server = MockWebServer()
@@ -195,6 +195,8 @@ private class FakeMultiSessionRex(
     val closedWindows = CopyOnWriteArrayList<Pair<String, String>>()
     val renamedSessions = CopyOnWriteArrayList<Pair<String, String>>()
     val destroyedSessions = CopyOnWriteArrayList<String>()
+    val newWindows = CopyOnWriteArrayList<JSONObject>()
+    val createdSessions = CopyOnWriteArrayList<JSONObject>()
 
     val endpoint: Endpoint
 
@@ -319,6 +321,26 @@ private class FakeMultiSessionRex(
                             .put("payload", JSONObject().put("session_id", sid)),
                     ).toString(),
                 )
+            }
+            "session.new_window" -> {
+                val sid = payload.getString("session_id")
+                newWindows += payload
+                val windows = windowsBySession.getValue(sid)
+                val n = windows.size + 1
+                val made = FakeWindow("win:$sid:$n", payload.optString("window_label", "Window $n"), mutableListOf("block:$sid:$n"))
+                windows += made
+                val rev = revision.incrementAndGet()
+                webSocket.send(response(id, JSONObject().put("block_ids", JSONArray().put(made.blocks[0]))))
+                webSocket.send(sessionEvent(sid, "session_view_changed", JSONObject().put("revision", rev)))
+            }
+            "session.create" -> {
+                createdSessions += payload
+                val sid = "session:${sessionOrder.size + 1}"
+                val first = payload.getJSONArray("initial_windows").getJSONObject(0)
+                windowsBySession[sid] = mutableListOf(FakeWindow("win:$sid:1", first.optString("window_label", "Window 1"), mutableListOf("block:$sid:1")))
+                labels[sid] = payload.optString("label", sid)
+                sessionOrder += sid
+                webSocket.send(response(id, JSONObject().put("session_id", sid)))
             }
             "com.superlogical.terminal.program_status" ->
                 webSocket.send(response(id, JSONObject().put("records", JSONArray())))

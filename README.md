@@ -40,6 +40,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Every host, session and tab on one screen.** Each tab shows what runs in it - pi, Claude,
   Codex, an editor, or a shell - with its own mark and the title its program set, and a blue dot
   while a program in it is working or waiting for you.
+- **Launch templates.** A host's New tab offers a blank tab and the templates you saved for it: a name, a
+  directory and a command, such as `~/src/api` and `claude`. A template opens a tab that starts in
+  the directory and runs the command, and is a shell there when it ends. The same sheet adds, edits,
+  orders and deletes templates.
 - **A real terminal.** The pane is drawn by Ghostty's emulator from Rex's own stream: a snapshot of
   the whole terminal first, then its output as it comes. Colours, scrollback and full-screen
   programs are exactly as on the desk.
@@ -189,8 +193,8 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
    tap **Sign in**. The app opens the sign-in page once; after that the node starts with the app. If
    Rex limits access to one Tailscale account, sign in with the account the computer uses.
    You can also enter a custom control server URL, such as for a self-hosted Headscale server.
-3. **Open a tab.** Tap a tab on the home screen. The plus beside a session makes a new tab; the
-   host's menu starts a new session.
+3. **Open a tab.** Tap a tab on the home screen. The plus beside a session opens New tab: a blank tab
+   or one of the host's launch templates; the host's menu starts a new session.
 4. **In the terminal:**
    - Tap the pane to type. Drag to scroll back, pinch to change the font size, long-press to
      select, or long-press a link to open it. A pinch sizes that tab only; **⋮ → Text size** steps
