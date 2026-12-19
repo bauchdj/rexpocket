@@ -76,6 +76,8 @@ import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.tabProgress
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.WindowInfo
+import me.leaver.rexpocket.core.paneRecords
+import me.leaver.rexpocket.core.summarizeStatus
 import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.SavedHost
 
@@ -115,9 +117,12 @@ internal fun isSessionSettled(state: PocketState, displayPhase: Phase, sessionId
     state.hasFreshView(sessionId) ||
         (displayPhase == Phase.Live && state.phase == Phase.Reconnecting && sessionId in state.views)
 
-/** A pane that is working or waiting is what the eye filters on. */
+/**
+ * A pane that is working or waiting is what the eye filters on: its working and blocked records,
+ * whatever its summary shows (a pane whose child record is done while the root works is done).
+ */
 private fun PocketState.activityOf(block: BlockInfo): ProgramRecord? =
-    blockStatus[block.id]?.takeIf { it.state == "working" || it.state == "blocked" }
+    summarizeStatus(paneRecords(this, block.id).filter { it.state == "working" || it.state == "blocked" })
 
 /** The folds of the list, as one saveable value: which hosts and sessions are open. */
 private val StringSetSaver = Saver<Set<String>, List<String>>(

@@ -157,12 +157,44 @@ data class ProgramRecord(
     val title: String?,
     val msg: String?,
     val progress: Int?,
-)
+    /**
+     * When the report arrived, by Rex's clock, in epoch milliseconds: the record's `updated_at`.
+     * Null if a Rex leaves it out.
+     */
+    val updatedAt: Long? = null,
+    /** The `app` the program itself put in this report; [app] is the one Rex resolved (`effective_app`). */
+    val reportedApp: String? = null,
+    /** Rex's `effective_app`: [reportedApp], or the app of the nearest parent record that has one. */
+    val effectiveApp: String? = null,
+    /** The terminal's foreground process when the report arrived (`owner`), as Rex names it. */
+    val ownerPid: Int? = null,
+    val ownerName: String? = null,
+) {
+    /**
+     * The id of the record this one is a child of: `build` for `build/test`, the root record ("")
+     * for `build`, and null for the root record itself.
+     */
+    val parent: String? get() = if (id.isEmpty()) null else id.substringBeforeLast('/', "")
+}
 
+/**
+ * The order Rex's Activity puts states in, most pressing first: "blocked failed done working idle"
+ * (Show Activity by Priority). A state Rex's reference does not know counts as idle, as the
+ * `program_status_changed` schema says to treat it.
+ */
+private val STATUS_PRIORITY = mapOf("blocked" to 0, "error" to 1, "done" to 2, "working" to 3, "idle" to 4)
+
+/** Where [state] stands in Rex's Activity order; lower is more pressing. */
+fun statusPriority(state: String): Int = STATUS_PRIORITY[state] ?: STATUS_PRIORITY.getValue("idle")
+
+/**
+ * A pane's records summed up to the one that speaks for it: the most pressing in Rex's Activity
+ * order. Rex itself keeps every record and sums nothing up, so a pane whose root is working while
+ * a child record is done reads as done, the result waiting to be looked at.
+ */
 fun summarizeStatus(records: List<ProgramRecord>): ProgramRecord? {
     if (records.isEmpty()) return null
-    val rank = mapOf("blocked" to 0, "error" to 1, "working" to 2, "done" to 3, "idle" to 4)
-    return records.minBy { rank[it.state] ?: 9 }
+    return records.minBy { statusPriority(it.state) }
 }
 
 fun parseView(obj: JSONObject): SessionView {
@@ -246,6 +278,11 @@ private fun parseProgramRecord(o: JSONObject, id: String) = ProgramRecord(
     title = o.optNullableString("title"),
     msg = o.optNullableString("msg"),
     progress = if (o.has("progress") && !o.isNull("progress")) o.optInt("progress") else null,
+    updatedAt = o.optNullableString("updated_at")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
+    reportedApp = o.optNullableString("app"),
+    effectiveApp = o.optNullableString("effective_app"),
+    ownerPid = o.optJSONObject("owner")?.takeIf { it.has("pid") }?.optInt("pid"),
+    ownerName = o.optJSONObject("owner")?.optNullableString("name"),
 )
 
 /**
@@ -257,6 +294,20 @@ fun applyStatusEvent(records: Map<String, ProgramRecord>, event: JSONObject): Ma
     val record = event.optJSONObject("record") ?: return records - id
     return records + (id to parseProgramRecord(record, id))
 }
+
+/** The ids of the records a `program_status_removed` [event] drops, or null when it names none: it drops them all. */
+fun removedStatusIds(event: JSONObject): Set<String>? {
+    val ids = event.optJSONArray("ids") ?: return null
+    return (0 until ids.length()).mapTo(HashSet()) { if (ids.isNull(it)) "" else ids.optString(it) }
+}
+
+/**
+ * A pane's status records after Rex's `program_status_removed` [event]: on a `clear`, or a working
+ * or blocked record when the program exits or the shell prompts again. The root record's id is the
+ * empty string, as in [applyStatusEvent]. An event without `ids` removes them all.
+ */
+fun removeStatusRecords(records: Map<String, ProgramRecord>, event: JSONObject): Map<String, ProgramRecord> =
+    removedStatusIds(event)?.let { records - it } ?: emptyMap()
 
 /**
  * The program in a terminal's foreground, from Rex's `process` answer or `process_changed` event.
@@ -420,3 +471,42 @@ private fun collectPlacements(node: JSONObject, bounds: Rect, into: MutableList<
 }
 
 class RexCallException(val code: String, val status: Int, message: String) : Exception(message)
+
+/** The id of the record the phone makes from a working title: no record Rex holds has it. */
+const val TITLE_RECORD_ID = "~title"
+
+private val TITLE_SPINNER = Regex("(^|\\s)[\\u2801-\\u28FF](\\s|$)")
+
+/**
+ * Whether a program's [title] shows it at work: a braille spinner frame (⠋ ⠙ ⠹ … ⠇) standing as a
+ * word, as omp's "π ⠇ ROTATE: …" and Claude Code's "⠐ Claude Code" do while a turn runs. The
+ * idle title has no frame ("π ROTATE: …").
+ */
+fun titleSaysWorking(title: String?): Boolean = title != null && TITLE_SPINNER.containsMatchIn(title)
+
+/**
+ * Whether [a] and [b] are the same title but for the spinner's frame: "π ⠋ ROTATE" and "π ⠙ ROTATE".
+ * Such a change says nothing new - the program is still at work - and comes several times a second.
+ */
+fun sameTitleButSpinner(a: String?, b: String?): Boolean {
+    if (a == null || b == null || !titleSaysWorking(a) || !titleSaysWorking(b)) return false
+    return withoutSpinner(a) == withoutSpinner(b)
+}
+
+private fun withoutSpinner(title: String): String =
+    TITLE_SPINNER.replace(title) { frame -> frame.value.replace(SPINNER_FRAME, "\u2800") }
+
+private val SPINNER_FRAME = Regex("[\\u2801-\\u28FF]")
+
+/**
+ * [records] with a `working` record added when the pane's program [title] says it works and no
+ * record Rex holds does - working or blocked. Rex drops a `working` record at a shell prompt mark
+ * (`program_status_removed`, reason `prompt`), and an agent does not report a state it already
+ * reported; Rex.app on a Mac still listed such tabs as Working, their titles spinning.
+ */
+fun withTitleWork(records: Map<String, ProgramRecord>, title: String?, app: String?): Map<String, ProgramRecord> {
+    if (!titleSaysWorking(title)) return records
+    if (records.values.any { it.state == "working" || it.state == "blocked" }) return records
+    val made = ProgramRecord(id = TITLE_RECORD_ID, state = "working", kind = null, app = app, title = null, msg = null, progress = null)
+    return records + (TITLE_RECORD_ID to made)
+}

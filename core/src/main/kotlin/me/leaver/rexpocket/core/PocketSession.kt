@@ -74,8 +74,35 @@ data class PocketState(
     val views: Map<String, SessionView> = emptyMap(),
     /** Views confirmed by the current connection. Other views are display-only during recovery. */
     val viewsRefreshed: Set<String> = emptySet(),
-    /** What each pane's program says it is doing, summarized; kept current by Rex's events. */
+    /**
+     * What each pane's program says it is doing, summed up in Rex's Activity order (see
+     * [summarizeStatus]); kept current by Rex's events.
+     */
     val blockStatus: Map<String, ProgramRecord> = emptyMap(),
+    /**
+     * Every record of each pane, as Rex lists them: root first, each parent before its children.
+     * Rex sums nothing up; [blockStatus] is the phone's summary of these, and the home decides
+     * Running and Needs you from all of them ([tabAttention]).
+     */
+    val records: Map<String, List<ProgramRecord>> = emptyMap(),
+    /**
+     * The panes with a program at work or waiting: any record `working` or `blocked`, whatever the
+     * summary shows. A pane whose child record is done while its root still works is both done in
+     * [blockStatus] and busy here.
+     */
+    val busy: Set<String> = emptySet(),
+    /**
+     * When each pane's summarized state began, in [System.currentTimeMillis] time: the `updated_at`
+     * Rex stamps on the record that speaks for the pane (no later than now, as clocks differ), or,
+     * from a Rex that sends none, when the phone saw the change.
+     */
+    val statusSince: Map<String, Long> = emptyMap(),
+    /**
+     * Done and failed panes a desk looked at, by pane, with the [seenMark] of the reports it saw: an
+     * inference from what Rex tells, as Rex keeps no seen state of its own. See [PocketSession]'s
+     * `noteDeskLooks`.
+     */
+    val deskSeen: Map<String, String> = emptyMap(),
     /** The working directory of each pane, including tabs that are not open on the phone. */
     val directories: Map<String, WorkingDirectory> = emptyMap(),
     /** What each pane runs, by name - an agent such as `pi`, an editor, or a shell. */
@@ -161,6 +188,10 @@ class PocketSession(
     private val waitToRetry: suspend (Long, ReceiveChannel<Unit>) -> Boolean = { ms, wake ->
         withTimeoutOrNull(ms) { wake.receive() } != null
     },
+    /** The time a state change is stamped with; a test's own clock in tests. */
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** How often, on screen, the panes of sessions whose status events may not come are read again. */
+    private val statusSweepMs: Long = STATUS_SWEEP_MS,
     private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
@@ -236,6 +267,8 @@ class PocketSession(
     private val progressOf = mutableMapOf<String, Pair<PaneProgress, Long>>()
     private var progressReports = 0L
     private val statusRead: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** When each pane's summarized state began, as far as the phone saw it; see [PocketState.statusSince]. */
+    private val sinceOf = mutableMapOf<String, Long>()
 
     /**
      * The pane the phone shows in each session. Rex has one active tab and pane per session for all
@@ -271,6 +304,16 @@ class PocketSession(
 
     /** During a read, each event replaces only the fields it updated. */
     private val reportedDuringRead = mutableMapOf<String, StatusReadUpdates>()
+
+    /**
+     * Sessions whose program status this connection hears of as events: the ones it attached
+     * (`session.bootstrap`'s and each `session.attach`), and any a status event came from. Rex's
+     * guide says `event_scope` `all` brings every session's block events, and a Linux Rex does; on
+     * a person's Mac the phone heard only the sessions it had opened. The panes of every other
+     * session are read again on a timer ([sweepStatus]). Both start empty with each connection.
+     */
+    private val attachedSessions: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val heardStatusFrom: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Wakes the status reader when a pane it has not read yet comes into view. */
     private val statusWake = Channel<Unit>(Channel.CONFLATED)
@@ -678,6 +721,8 @@ class PocketSession(
             val placed = view.placedAt(places[sessionId])
             val removed = previous?.allBlocks()?.map { it.id }.orEmpty()
             rememberAttachSequence(sessionId, reply.sequence)
+            attachedSessions += sessionId
+            if (view === fromRex) noteRexFocus(fromRex)
             preferred = sessionId
             _state.update {
                 it.copy(
@@ -1130,6 +1175,8 @@ class PocketSession(
             synchronized(statusLock) {
                 statusRead.clear()
                 reportedDuringRead.clear()
+                attachedSessions.clear()
+                heardStatusFrom.clear()
                 // A new control connection is a new client to Rex: the old owners name the old one.
                 paneOwners.reset()
                 clearAllPrompts()
@@ -1236,8 +1283,11 @@ class PocketSession(
         val payload = reply.payload
         val sessions = parseSessions(payload.optJSONObject("attach_all")?.optJSONArray("sessions"))
         val selected = payload.optJSONObject("selected_session")
-        val view = selected?.optJSONObject("view")?.let { parseView(it) }?.let { it.placedAt(places[it.sessionId]) }
+        val fromRex = selected?.optJSONObject("view")?.let { parseView(it) }
+        val view = fromRex?.placedAt(places[fromRex.sessionId])
         val active = view?.sessionId ?: selected?.optJSONObject("session")?.optNullableString("session_id")
+        active?.let { attachedSessions += it }
+        fromRex?.let(::noteRexFocus)
         val sessionIds = sessions.map { it.id }.toSet()
         val oldBlocks = _state.value.views.values.flatMap { it.allBlocks() }.map { it.id }
         // The first snapshot of a connection is what the events that follow it describe.
@@ -1488,7 +1538,7 @@ class PocketSession(
         // A layout snapshot does not contain program status, directory or title. Those events
         // must not be suppressed by the layout watermark.
         if (type == "block_event") {
-            if (state.value.sessions.any { it.id == sid }) onBlockEvent(payload)
+            if (state.value.sessions.any { it.id == sid }) onBlockEvent(sid, payload)
             return
         }
         if (covered(sid, seq, membership = type == "session_destroyed" || type == "session_label_changed")) return
@@ -1529,8 +1579,32 @@ class PocketSession(
         return name == "progress_report" || name == "child_exited"
     }
 
+    /** Sessions whose view is being read because one of their panes reported before it was known. */
+    private val viewsAsked: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * A pane of [sid] reported a status while the phone has no view of that session - its first
+     * read failed, or has not come back yet - so its tab could not be on the home, in Running or
+     * anywhere: the view is read now, once at a time.
+     */
+    private fun viewFor(sid: String) {
+        if (_state.value.views.containsKey(sid) || _state.value.sessions.none { it.id == sid }) return
+        if (!viewsAsked.add(sid)) return
+        runnerScope?.launch {
+            try {
+                refreshView(sid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The next sweep or event asks again.
+            } finally {
+                viewsAsked -= sid
+            }
+        }
+    }
+
     /** A pane's own news: a program's status, or the directory its shell moved to. */
-    private fun onBlockEvent(event: JSONObject) {
+    private fun onBlockEvent(sid: String, event: JSONObject) {
         val block = event.optNullableString("block_id") ?: return
         val body = event.optJSONObject("payload") ?: return
         val name = event.optString("name")
@@ -1545,15 +1619,20 @@ class PocketSession(
         }
         synchronized(statusLock) {
             val reported = reportedDuringRead[block]
+            var publish = true
             when (name) {
                 "program_status_changed" -> {
-                    statusRecords[block] = applyStatusEvent(statusRecords[block].orEmpty(), body)
+                    heardStatusFrom += sid
+                    changeStatus(block) { applyStatusEvent(it, body) }
                     reported?.programRecordIds?.add(body.optNullableString("id") ?: "")
+                    viewFor(sid)
                 }
+                // Rex drops records on its own - working and blocked ones when the program exits or the
+                // shell prompts again - and says so with this event, not with a changed record.
                 "program_status_removed" -> {
-                    val ids = body.optJSONArray("ids") ?: return
-                    val removed = (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }
-                    statusRecords[block] = statusRecords[block].orEmpty() - removed.toSet()
+                    heardStatusFrom += sid
+                    val removed = removedStatusIds(body) ?: statusRecords[block].orEmpty().keys
+                    changeStatus(block) { removeStatusRecords(it, body) }
                     reported?.programRecordIds?.addAll(removed)
                 }
                 "pwd_changed" -> {
@@ -1570,12 +1649,17 @@ class PocketSession(
                 }
                 "title_changed" -> {
                     val title = programTitle(body)
+                    val was = titleOf[block]
                     if (title == null) titleOf -= block else titleOf[block] = title
+                    // An agent's spinner turns several times a second while it works: a new frame
+                    // changes nothing that is shown but the frame, so it is kept for the next state
+                    // published, not published on its own.
+                    publish = !sameTitleButSpinner(was, title)
                 }
                 else -> return
             }
             reported?.events?.add(name)
-            publishStatus()
+            if (publish) publishStatus()
         }
     }
 
@@ -1618,35 +1702,163 @@ class PocketSession(
     private fun processCwd(body: JSONObject): String? =
         body.optJSONObject("foreground")?.optNullableString("cwd")?.takeIf { it.isNotBlank() }
 
-    private fun publishStatus() = synchronized(statusLock) {
-        _state.update { st ->
-            val visible = st.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
-            val summary = LinkedHashMap<String, ProgramRecord>()
-            for ((block, records) in statusRecords) if (block in visible) {
-                summarizeStatus(records.values.toList())?.let { summary[block] = it }
+    private fun publishStatus() {
+        synchronized(statusLock) {
+            _state.update { st ->
+                val visible = st.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
+                // What Rex holds, plus a working record where only the program's title says it works.
+                val held = LinkedHashMap<String, Map<String, ProgramRecord>>()
+                for (block in statusRecords.keys + titleOf.keys) if (block in visible) {
+                    val records = statusRecords[block].orEmpty()
+                    val app = summarizeStatus(records.values.toList())?.app ?: foregrounds[block]
+                    held[block] = withTitleWork(records, titleOf[block], app)
+                }
+                val summary = LinkedHashMap<String, ProgramRecord>()
+                for ((block, records) in held) summarizeStatus(records.values.toList())?.let { summary[block] = it }
+                // A program that reported itself names the pane; otherwise the foreground process does.
+                val programs = LinkedHashMap<String, String>()
+                for (block in statusRecords.keys + foregrounds.keys) {
+                    paneProgram(summary[block], foregrounds[block])?.let { programs[block] = it }
+                }
+                val busy = held.filterValues { records -> records.values.any { it.state == "working" || it.state == "blocked" } }.keys.toSet()
+                // Rex's order: the root record first, each parent before its children (ids sort that way).
+                val all = LinkedHashMap<String, List<ProgramRecord>>()
+                for ((block, records) in held) if (records.isNotEmpty()) all[block] = records.values.sortedBy { it.id }
+                val directories = processCwds.mapValuesTo(LinkedHashMap()) { (block, path) ->
+                    WorkingDirectory(path, processHomes[block])
+                }
+                // The shell can report a remote path. Reuse the local home only for a matching cwd.
+                for ((block, path) in pwds) {
+                    val native = directories[block]
+                    val home = native?.home?.takeIf { native.path.trimEnd('/') == path.trimEnd('/') }
+                    directories[block] = WorkingDirectory(path, home)
+                }
+                // Each map that came out the same is the one already published, so whoever shows it
+                // (every row on the home) sees the same instance and need not be composed again.
+                st.copy(
+                    blockStatus = kept(st.blockStatus, summary),
+                    records = kept(st.records, all),
+                    busy = kept(st.busy, busy),
+                    statusSince = kept(st.statusSince, sinceOf.filterKeys { it in visible }),
+                    directories = directories.filterKeys { it in visible },
+                    programs = kept(st.programs, programs.filterKeys { it in visible }),
+                    titles = kept(st.titles, titleOf.filterKeys { it in visible }),
+                    progress = kept(st.progress, progressOf.filterKeys { it in visible }.mapValues { it.value.first }),
+                    statusKnown = statusRead.intersect(visible),
+                    deskSeen = kept(st.deskSeen, st.deskSeen.filterKeys { it in summary }),
+                )
             }
-            // A program that reported itself names the pane; otherwise the foreground process does.
-            val programs = LinkedHashMap<String, String>()
-            for (block in statusRecords.keys + foregrounds.keys) {
-                paneProgram(summary[block], foregrounds[block])?.let { programs[block] = it }
+        }
+        noteDeskLooks()
+    }
+
+    /** [old] when [new] holds the same, else [new], which must not change once published. */
+    private fun <T> kept(old: T, new: T): T = if (old == new) old else new
+
+    /**
+     * Applies [change] to [block]'s records, stamping the time when the state they sum up to is a
+     * new one: that is when, say, a program failed, as far as anyone on the phone can know. Call
+     * with [statusLock] held.
+     */
+    private fun changeStatus(block: String, change: (Map<String, ProgramRecord>) -> Map<String, ProgramRecord>) {
+        val old = statusRecords[block].orEmpty()
+        val next = change(old)
+        statusRecords[block] = next
+        val now = summarizeStatus(next.values.toList())
+        when {
+            now == null -> sinceOf -= block
+            now.state != summarizeStatus(old.values.toList())?.state -> sinceOf[block] = sinceFor(now)
+        }
+    }
+
+    /** When [record]'s state began: Rex's stamp on it, or now when it has none. */
+    private fun sinceFor(record: ProgramRecord): Long {
+        val now = clock()
+        return record.updatedAt?.coerceAtMost(now) ?: now
+    }
+
+    /** The focused pane of each session's active tab as Rex has it, before the phone's place is put on the view. */
+    private val rexFocus = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun noteRexFocus(view: SessionView) {
+        val block = view.focusedBlock()?.id
+        if (block == null) rexFocus -= view.sessionId else rexFocus[view.sessionId] = block
+    }
+
+    /** Whether each other client is a desk app, by client id, as `client.inspect` said. */
+    private val desks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val asking: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Done or failed panes another client took, with the report they had then, until that client is known. */
+    private val takes = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+    /**
+     * Another client took [block]: when it is a desk and the pane's report was done or failed by
+     * then, the desk looked at that report. Rex.app takes the pane of the tab it shows.
+     */
+    private fun tookOnDesk(block: String, owner: String) {
+        if (owner == _state.value.clientId) return
+        val records = _state.value.records[block] ?: return
+        if (records.none(::markable)) return
+        takes[block] = owner to (seenMark(records) ?: return)
+    }
+
+    /**
+     * Which done and failed panes a desk has looked at, inferred from what Rex says, since it keeps
+     * no seen state: a pane a desk client took after it finished, and the pane that is the session's
+     * active one while a desk client owns it. A desk client is one that says it is an app on a
+     * computer (`client.inspect`: kind `app`, a platform other than `other`); the phone, another
+     * phone and Rex's CLI are not. A desk asleep on that tab counts as having seen it.
+     */
+    private fun noteDeskLooks() {
+        val st = _state.value
+        val me = st.clientId ?: return
+        val looked = HashMap<String, String>()
+        fun desk(owner: String): Boolean? = if (owner == me) false else desks[owner] ?: run { askAbout(owner); null }
+        for ((sid, focus) in rexFocus) {
+            val block = st.views[sid]?.allBlocks()?.firstOrNull { it.id == focus } ?: continue
+            val owner = block.owner ?: continue
+            val records = st.records[block.id] ?: continue
+            if (records.none(::markable)) continue
+            if (desk(owner) == true) looked[block.id] = seenMark(records) ?: continue
+        }
+        for ((block, take) in takes.entries.toList()) {
+            when (desk(take.first)) {
+                true -> {
+                    looked[block] = take.second
+                    takes.remove(block)
+                }
+                false -> takes.remove(block)
+                null -> Unit
             }
-            val directories = processCwds.mapValuesTo(LinkedHashMap()) { (block, path) ->
-                WorkingDirectory(path, processHomes[block])
+        }
+        if (looked.isEmpty()) return
+        _state.update { s ->
+            // A look adds to what the desk saw before, kept to the reports the pane still has.
+            val merged = s.deskSeen + looked.filterKeys { it in s.blockStatus }.mapNotNull { (block, mark) ->
+                mergeMarks(s.deskSeen[block], mark, s.records[block].orEmpty())?.let { block to it }
             }
-            // The shell can report a remote path. Reuse the local home only for a matching cwd.
-            for ((block, path) in pwds) {
-                val native = directories[block]
-                val home = native?.home?.takeIf { native.path.trimEnd('/') == path.trimEnd('/') }
-                directories[block] = WorkingDirectory(path, home)
+            if (merged == s.deskSeen) s else s.copy(deskSeen = merged)
+        }
+    }
+
+    /** Asks Rex what [client] is, once; a client Rex no longer knows is no desk. */
+    private fun askAbout(client: String) {
+        if (!asking.add(client)) return
+        val scope = runnerScope ?: return
+        scope.launch {
+            val desk = try {
+                val info = rpc("client.inspect", JSONObject().put("client_id", client)).optJSONObject("client")?.optJSONObject("info")
+                val platform = info?.optNullableString("platform")
+                info?.optNullableString("kind") == "app" && platform != null && platform != "other"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
             }
-            st.copy(
-                blockStatus = summary,
-                directories = directories.filterKeys { it in visible },
-                programs = programs.filterKeys { it in visible },
-                titles = titleOf.filterKeys { it in visible },
-                progress = progressOf.filterKeys { it in visible }.mapValues { it.value.first },
-                statusKnown = statusRead.intersect(visible),
-            )
+            desks[client] = desk
+            asking.remove(client)
+            noteDeskLooks()
         }
     }
 
@@ -1656,6 +1868,7 @@ class PocketSession(
             if (block in visible) continue
             statusRead -= block
             statusRecords -= block
+            sinceOf -= block
             pwds -= block
             processCwds -= block
             processHomes -= block
@@ -1686,6 +1899,7 @@ class PocketSession(
             )
         }
         places.remove(id)
+        rexFocus.remove(id)
         pendingActionFocus.remove(id)
         forgetRemovedBlocks(removed)
     }
@@ -1773,6 +1987,7 @@ class PocketSession(
         val place = places[fromRex.sessionId]
         if (place != null && fromRex.allBlocks().none { it.id == place }) places.remove(fromRex.sessionId)
         val view = fromRex.placedAt(places[fromRex.sessionId])
+        noteRexFocus(fromRex)
         // A view can lag behind an owner change the events already named; it only fills in gaps.
         paneOwners.noteOwners(view.allBlocks().associate { block -> block.id to block.owner })
         val oldBlocks = _state.value.views[view.sessionId]?.allBlocks()?.map { it.id }.orEmpty()
@@ -2149,6 +2364,8 @@ class PocketSession(
         val change = parseOwnerChange(payload) ?: return
         val me = clientRef.get()?.welcome?.clientId ?: return
         applyOwnerToView(sid, change.blockId, change.owner)
+        if (change.reason == OwnerReason.Take) change.owner?.let { tookOnDesk(change.blockId, it) }
+        noteDeskLooks()
         val st = _state.value
         val pane = sid to change.blockId
         val shown = pane in watchedPanes && st.activeSessionId == sid &&
@@ -2244,8 +2461,12 @@ class PocketSession(
      * Reads each pane's status and directory once, the first time it is in a known view; after that
      * Rex's events keep them current. Over a slow tailnet every call is a round trip, so polling
      * them used to fill the one control connection and push the user's own calls back by seconds.
+     * Only the panes of sessions no status event is known to come from are read again, a status
+     * call each on a slow timer ([sweepStatus]).
      */
     private suspend fun statusLoop() {
+        var lastSweep = System.nanoTime()
+        var failedSweeps = 0
         while (true) {
             combine(active, watching) { visible, watched -> visible || watched }.first { it }
             // Retry missing views as well as missing status reads. An initial view failure
@@ -2270,9 +2491,67 @@ class PocketSession(
                 }
             }
             if (read) publishStatus()
+            // Panes whose news may not come as events are read again, every few seconds on screen
+            // and once a minute behind it, backing off while the reads fail.
+            val every = sweepInterval(failedSweeps)
+            var wait = STATUS_IDLE_MS
+            if (unheardPanes().isNotEmpty()) {
+                val since = (System.nanoTime() - lastSweep) / 1_000_000
+                if (since >= every) {
+                    failedSweeps = if (sweepStatus()) 0 else failedSweeps + 1
+                    lastSweep = System.nanoTime()
+                    wait = sweepInterval(failedSweeps)
+                } else {
+                    wait = every - since
+                }
+            }
             // New panes appear with a view; the wait ends early when one does.
-            withTimeoutOrNull(STATUS_IDLE_MS) { statusWake.receive() }
+            withTimeoutOrNull(wait.coerceIn(STATUS_MIN_WAIT_MS, STATUS_IDLE_MS)) { statusWake.receive() }
         }
+    }
+
+    private fun sweepInterval(failed: Int): Long {
+        val base = if (active.value) statusSweepMs else STATUS_SWEEP_AWAY_MS
+        return (base shl failed.coerceAtMost(4)).coerceAtMost(STATUS_SWEEP_MAX_MS)
+    }
+
+    /** Terminal panes already read once in sessions this connection may not hear status events of. */
+    private fun unheardPanes(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        for ((sid, view) in _state.value.views) {
+            if (sid in attachedSessions || sid in heardStatusFrom) continue
+            for (block in view.allBlocks()) {
+                if (block.id !in statusRead) continue
+                if (block.creator != null && block.creator != "com.superlogical.terminal") continue
+                out += sid to block.id
+            }
+        }
+        return out
+    }
+
+    /**
+     * Reads again what each unheard pane's program reports, and its session's view, so a tab never
+     * opened on the phone still has its state on the home. Rex has no call that answers for many
+     * panes, so the calls go out together, one round trip in all. True when any was answered.
+     */
+    private suspend fun sweepStatus(): Boolean = coroutineScope {
+        val panes = unheardPanes()
+        val views = panes.map { it.first }.distinct().map { sid ->
+            async {
+                try {
+                    refreshView(sid)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        val reads = panes.map { (sid, block) -> async { pollStatus(sid, block) } }
+        val answered = (reads + views).map { it.await() }
+        publishStatus()
+        answered.isEmpty() || answered.any { it }
     }
 
     /**
@@ -2296,20 +2575,8 @@ class PocketSession(
                 // An event that landed while this was in flight is newer than the answer; it wins.
                 synchronized(statusLock) {
                     // A read started before a pane was removed must not repopulate its cache.
-                    if (reportedDuringRead[block] !== reported ||
-                        _state.value.views[sid]?.allBlocks()?.none { it.id == block } != false) {
-                        return@coroutineScope
-                    }
-                    // The event describes one record, not the entire pane snapshot. Preserve
-                    // untouched records from the read, and the event's replacement or deletion
-                    // for each ID changed while that read was pending.
-                    val eventRecords = statusRecords[block].orEmpty()
-                    statusRecords[block] = records.toMutableMap().apply {
-                        for (id in reported.programRecordIds) {
-                            val eventRecord = eventRecords[id]
-                            if (eventRecord == null) remove(id) else put(id, eventRecord)
-                        }
-                    }
+                    if (readIsStale(sid, block, reported)) return@coroutineScope
+                    storeRecords(block, records, reported)
                     if ("pwd_changed" !in reported.events) {
                         if (dir == null) pwds -= block else pwds[block] = dir
                     }
@@ -2341,6 +2608,76 @@ class PocketSession(
             synchronized(statusLock) {
                 if (reportedDuringRead[block] === reported) reportedDuringRead -= block
             }
+        }
+    }
+
+    /**
+     * One pane's program status read again, and its title when no record says the program works or
+     * asks: a spinner in it is how some agents say they work once Rex dropped their record
+     * ([withTitleWork]). A status event that lands meanwhile still wins. True when Rex answered.
+     */
+    private suspend fun pollStatus(sid: String, block: String): Boolean {
+        val reported = StatusReadUpdates()
+        synchronized(statusLock) { reportedDuringRead[block] = reported }
+        fun args() = JSONObject().put("session_id", sid).put("block_id", block).put("args", JSONObject())
+        try {
+            val records = parseProgramRecords(rpc("com.superlogical.terminal.program_status", args())).associateBy { it.id }
+            val titleReply = if (records.values.none { it.state == "working" || it.state == "blocked" }) {
+                runCatching { rpc("com.superlogical.terminal.title", args()) }.getOrNull()
+            } else {
+                null
+            }
+            synchronized(statusLock) {
+                if (!readIsStale(sid, block, reported)) {
+                    storeRecords(block, records, reported)
+                    if (titleReply != null && "title_changed" !in reported.events) {
+                        val named = programTitle(titleReply)
+                        if (named == null) titleOf -= block else titleOf[block] = named
+                    }
+                }
+            }
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        } finally {
+            synchronized(statusLock) {
+                if (reportedDuringRead[block] === reported) reportedDuringRead -= block
+            }
+        }
+    }
+
+    /**
+     * Whether a read of [block] in [sid] is not to be kept: a newer read started or the connection
+     * began again since it did, or the pane is gone. Call with [statusLock] held.
+     */
+    private fun readIsStale(sid: String, block: String, reported: StatusReadUpdates): Boolean =
+        reportedDuringRead[block] !== reported ||
+            _state.value.views[sid]?.allBlocks()?.none { it.id == block } != false
+
+    /**
+     * Keeps [records], a read of [block], except for what an event reported while the read was in
+     * flight. The event describes one record, not the entire pane snapshot: the read's untouched
+     * records stay, and the event's replacement or deletion of each id it changed is kept. Call with
+     * [statusLock] held.
+     */
+    private fun storeRecords(block: String, records: Map<String, ProgramRecord>, reported: StatusReadUpdates) {
+        val eventRecords = statusRecords[block].orEmpty()
+        val before = summarizeStatus(eventRecords.values.toList())?.state
+        val stored = records.toMutableMap().apply {
+            for (id in reported.programRecordIds) {
+                val eventRecord = eventRecords[id]
+                if (eventRecord == null) remove(id) else put(id, eventRecord)
+            }
+        }
+        statusRecords[block] = stored
+        // The time a state began comes with its record; from a Rex that stamps none, a state that
+        // was already there (or changed while the phone was away) has no time.
+        val now = summarizeStatus(stored.values.toList())
+        when {
+            now?.updatedAt != null -> sinceOf[block] = sinceFor(now)
+            before != now?.state -> sinceOf -= block
         }
     }
 
@@ -2452,6 +2789,16 @@ private const val AWAY_SLOWEST_AFTER = 28
 
 /** Longest wait between the status reader's sweeps; a new pane in a view ends it sooner. */
 private const val STATUS_IDLE_MS = 30_000L
+
+/** How often panes Rex may send no status events for are read again: on screen, and behind it. */
+private const val STATUS_SWEEP_MS = 12_000L
+
+private const val STATUS_SWEEP_AWAY_MS = 60_000L
+
+/** The longest wait between those reads while they fail. */
+private const val STATUS_SWEEP_MAX_MS = 120_000L
+
+private const val STATUS_MIN_WAIT_MS = 250L
 
 /** Wait before the screen tries its pane again, after the connection or the stream let go. */
 private const val PANE_RETRY_MAX_MS = 5_000L

@@ -5,6 +5,8 @@ import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ReportedFact
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.activityDigest
+import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.net.TailscaleStatus
@@ -22,6 +24,8 @@ internal fun buildDiagnosticInputs(
     route: Route,
     hosts: List<SavedHost>,
     hostStates: Map<String, PocketState>,
+    seenMarks: Map<String, String>,
+    now: Long,
     tailscale: TailscaleSettings,
     tailnetError: String?,
     tailscaleStatus: TailscaleStatus,
@@ -62,6 +66,14 @@ internal fun buildDiagnosticInputs(
         }
         state.programs.values.toSortedSet().takeIf { it.isNotEmpty() }?.let {
             add(ReportedFact("programs", it.joinToString(", ")))
+        }
+        // What each connected host's programs reported, by place and without their words: states,
+        // kinds, apps, owner names, ages and seen marks (activityDigest).
+        hosts.forEachIndexed { i, known ->
+            val st = hostStates[known.id]?.takeIf { it.phase == Phase.Live } ?: return@forEachIndexed
+            for (line in activityDigest(st, { block -> seenMarks[HomeMarks.key(known.id, block)] }, now)) {
+                add(ReportedFact("activity host ${i + 1}", line))
+            }
         }
         for (known in hosts) {
             add(
