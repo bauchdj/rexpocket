@@ -2537,12 +2537,14 @@ class PocketSession(
 
     /**
      * Caller holds ownership. Rex already names this phone the pane's owner - a claim made for it,
-     * or one that outlived the connection - so it is tracked as one of this phone's claims. Any
-     * other claim is released first, as a take would do.
+     * or one that outlived the connection - so it is tracked as one of this phone's claims. The
+     * pane held before is let go by name: a disown without block_ids reaches every pane of the
+     * session, including this one, which Rex has just handed over. What else this phone may hold
+     * is still released when the terminal is left.
      */
     private suspend fun adoptOwned(client: RexClient, sid: String, block: String) {
         if (ownedBlock != block || ownedSession != sid) {
-            releaseAllClaims(client, keepSession = sid)
+            releaseTrackedClaim(client)
             requireCurrent(client)
             ownedBlock = block
             ownedSession = sid
