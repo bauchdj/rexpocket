@@ -31,6 +31,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.core.opensPalette
+import me.leaver.rexpocket.R
 
 internal fun viewportHiddenTopPx(
     frameRows: Int,
@@ -116,6 +117,18 @@ internal class TerminalView(context: Context) : View(context) {
 
     /** A web link or document path the user long-pressed. */
     var onLink: ((TerminalLink) -> Unit)? = null
+
+    /** Paste in the selection's menu: what the clipboard holds goes to the program, as the bar's Paste. */
+    var onPaste: (() -> Unit)? = null
+
+    /** Share in the selection's menu: the selected text, offered to another app. */
+    var onShare: ((String) -> Unit)? = null
+
+    /**
+     * Copy output in the selection's menu: the whole of the pane's output, scrollback too, which a
+     * selection cannot reach.
+     */
+    var onCopyOutput: (() -> Unit)? = null
 
     /** A single tap when the keyboard activation setting uses single-tap mode. */
     var onTap: (() -> Unit)? = null
@@ -840,7 +853,10 @@ internal class TerminalView(context: Context) : View(context) {
             object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
                     menu.add(0, android.R.id.copy, 0, android.R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                    menu.add(0, android.R.id.selectAll, 1, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    if (onShare != null) menu.add(0, android.R.id.shareText, 1, R.string.selection_share).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    if (onPaste != null) menu.add(0, android.R.id.paste, 2, android.R.string.paste).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    menu.add(0, android.R.id.selectAll, 3, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    if (onCopyOutput != null) menu.add(0, COPY_OUTPUT, 4, R.string.menu_copy_output).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
                     return true
                 }
 
@@ -852,6 +868,22 @@ internal class TerminalView(context: Context) : View(context) {
                         context.getSystemService(ClipboardManager::class.java)
                             ?.setPrimaryClip(ClipData.newPlainText("Terminal selection", text))
                         mode.finish()
+                        true
+                    }
+                    android.R.id.shareText -> {
+                        val text = selection?.text().orEmpty()
+                        mode.finish()
+                        if (text.isNotEmpty()) onShare?.invoke(text)
+                        true
+                    }
+                    android.R.id.paste -> {
+                        mode.finish()
+                        onPaste?.invoke()
+                        true
+                    }
+                    COPY_OUTPUT -> {
+                        mode.finish()
+                        onCopyOutput?.invoke()
                         true
                     }
                     android.R.id.selectAll -> {
@@ -981,5 +1013,6 @@ internal class TerminalView(context: Context) : View(context) {
         const val MATCH_CURRENT_EDGE = 0xFFE65100.toInt()
         const val COMBINING_ACCENT = Int.MIN_VALUE
         const val DELETE = 0x7f
+        const val COPY_OUTPUT = 1
     }
 }

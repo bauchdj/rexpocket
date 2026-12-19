@@ -125,6 +125,9 @@
     <string name="menu_rename_session">重命名会话</string>
     <string name="menu_rename_pane">重命名窗格</string>
     <string name="menu_close_pane">关闭窗格</string>
+    <string name="menu_copy_output">复制输出</string>
+    <string name="menu_share_output">分享输出</string>
+    <string name="selection_share">分享</string>
     <string name="menu_kill_session">结束会话</string>
 
     <string name="pane_reading">正在读取画面…</string>
@@ -167,6 +170,9 @@
 
     <string name="toast_clipboard_empty">剪贴板是空的</string>
     <string name="toast_copied">已复制</string>
+    <string name="toast_output_copied">已复制窗格的输出</string>
+    <string name="toast_output_copied_cut">已复制窗格输出的最新部分</string>
+    <string name="toast_output_empty">窗格没有输出</string>
     <string name="problem_unreachable">连不上 %1$s。确认 Rex 在运行，手机和它在同一网络。</string>
     <string name="problem_timed_out">%1$s 接受了连接，但没有响应。</string>
     <string name="problem_dropped">连接断开了，正在重连…</string>

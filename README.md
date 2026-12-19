@@ -60,6 +60,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   share it.
 - **Find.** Search a pane's scrollback from the menu or the command palette: every match is
   highlighted, and next and previous move the pane from one to the next.
+- **Pane output.** ⋮ → Copy output or Share output takes the pane's screen and scrollback as text,
+  each line as the program wrote it. The menu over a text selection also shares it or pastes.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
