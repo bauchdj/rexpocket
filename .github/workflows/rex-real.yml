@@ -118,14 +118,8 @@ jobs:
           import glob, sys, xml.etree.ElementTree as ET
           # Classes that skip without a Rex: here they must have run, every case.
           want = {"RealRexLifecycleTest", "PocketSessionTest", "ReconnectTest", "ForegroundTest", "ForegroundStreamTest", "HelloFirstTest", "ResumeTest", "InputPipelineTest", "RexShapeTest", "RealRexClientOpenScenarioTest", "RealRexAppTest", "TerminalStreamTest"}
-          # Cases the base marks @Ignore: Gradle reports them as skipped, whatever a Rex says.
-          # Two more are the base's gaps with a real Rex, named in their @Ignore: the pane a split makes
-          # is disowned at once, and a reconnect gives the pane to the desk.
-          ignored = {
-              "RealRexLifecycleTest.theDeskClosesTheShownTabAndThePhoneMakesANewTab",
-              "RealRexLifecycleTest.aReconnectKeepsThePaneWithoutAnError",
-              "PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain",
-          }
+          # Cases marked @Ignore would be reported as skipped, whatever a Rex says; none is now.
+          ignored = set()
           seen, bad = {}, []
           for f in glob.glob("core/build/test-results/test/*.xml") + glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
               for case in ET.parse(f).getroot().iter("testcase"):

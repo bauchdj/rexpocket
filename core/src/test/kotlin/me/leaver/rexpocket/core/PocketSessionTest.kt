@@ -18,7 +18,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -479,12 +478,7 @@ class PocketSessionTest {
      * A release belongs to the pane, not to the moment it was made: moving to another pane and
      * coming back must not take it from the desktop, or the button would only hold until the next
      * tab switch. Another pane is still taken on sight.
-     *
-     * Not run: a real Rex makes the phone the owner of the pane a split creates, and the phone then
-     * disowns it with the release of its other claims in the session (adoptOwned, no block_ids), so
-     * the second pane is never held. The base has no fix; the check stays for the one that comes.
      */
-    @Ignore("base gap: a pane the phone splits off is disowned by the sweep that adopts it; see adoptOwned")
     @Test
     fun aReleasedPaneStaysReleasedWhenItIsShownAgain() {
         val endpoint = testEndpoint()
