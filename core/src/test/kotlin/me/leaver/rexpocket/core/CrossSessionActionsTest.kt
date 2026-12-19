@@ -197,6 +197,8 @@ internal class FakeMultiSessionRex(
     val destroyedSessions = CopyOnWriteArrayList<String>()
     val newWindows = CopyOnWriteArrayList<JSONObject>()
     val createdSessions = CopyOnWriteArrayList<JSONObject>()
+    val movedSessions = CopyOnWriteArrayList<JSONObject>()
+    val movedWindows = CopyOnWriteArrayList<JSONObject>()
 
     val endpoint: Endpoint
 
@@ -341,6 +343,33 @@ internal class FakeMultiSessionRex(
                 labels[sid] = payload.optString("label", sid)
                 sessionOrder += sid
                 webSocket.send(response(id, JSONObject().put("session_id", sid)))
+            }
+            "session.move" -> {
+                val sid = payload.getString("session_id")
+                movedSessions += payload
+                sessionOrder.remove(sid)
+                val at = payload.optString("before_session_id", "").let { sessionOrder.indexOf(it) }
+                sessionOrder.add(if (at < 0) sessionOrder.size else at, sid)
+                webSocket.send(response(id, JSONObject()))
+                webSocket.send(
+                    JSONObject().put("type", "event").put(
+                        "payload",
+                        JSONObject().put("type", "session_moved").put("payload", payload),
+                    ).toString(),
+                )
+            }
+            "session.move_window" -> {
+                val sid = payload.getString("session_id")
+                val wid = payload.getString("window_id")
+                movedWindows += payload
+                val windows = windowsBySession.getValue(sid)
+                val moved = windows.first { it.id == wid }
+                windows.remove(moved)
+                val at = payload.optString("before_window_id", "").let { before -> windows.indexOfFirst { it.id == before } }
+                windows.add(if (at < 0) windows.size else at, moved)
+                val rev = revision.incrementAndGet()
+                webSocket.send(response(id, JSONObject().put("revision", rev)))
+                webSocket.send(sessionEvent(sid, "session_view_changed", JSONObject().put("revision", rev)))
             }
             "com.superlogical.terminal.program_status" ->
                 webSocket.send(response(id, JSONObject().put("records", JSONArray())))
