@@ -25,7 +25,9 @@ import java.util.Base64
  * Fixture lines: `report <pairs>` is one OSC 7501 report (`| msg=` and `| title=` plain text, the
  * harness encodes them); `drop <id>...` is Rex dropping those records itself (`(root)` the root),
  * as when the program exits or the shell prompts; `see` is the person looking at the pane; `expect
- * running|needs-you|both|none` is the home's lists for the tab.
+ * running|needs-you|both|none` is the home's lists for the tab; `answers <approve> <deny>|none` is
+ * the keys Approve and Deny type for the pane's record now (`none`: the pane's prompt gets no
+ * Approve and Deny).
  */
 class AgentReplayTest {
     private class World(val rex: StatusRex, val phone: PocketSession, val tab: String, val block: String)
@@ -35,6 +37,7 @@ class AgentReplayTest {
         data class Report(val pairs: String) : Step
         data class Drop(val ids: List<String>) : Step
         data object See : Step
+        data class Answers(val keys: Pair<List<String>, List<String>>?) : Step
         data class Expect(val running: Boolean, val needsYou: Boolean) : Step
     }
 
@@ -45,6 +48,10 @@ class AgentReplayTest {
                 when {
                     line == "see" -> Step.See
                     line.startsWith("drop ") -> Step.Drop(line.removePrefix("drop ").split(' ').filter { it.isNotEmpty() }.map { if (it == "(root)") "" else it })
+                    line.startsWith("answers ") -> when (val keys = line.removePrefix("answers ").trim().split(' ')) {
+                        listOf("none") -> Step.Answers(null)
+                        else -> Step.Answers(listOf(keys[0]) to listOf(keys[1]))
+                    }
                     line.startsWith("expect ") -> when (val what = line.removePrefix("expect ").trim()) {
                         "none" -> Step.Expect(running = false, needsYou = false)
                         "running" -> Step.Expect(running = true, needsYou = false)
@@ -116,6 +123,10 @@ class AgentReplayTest {
                 }
                 Step.See -> mark = mergeMarks(mark, seenMark(phone.state.value.records[block].orEmpty()))
                 is Step.Expect -> check(where, step)
+                is Step.Answers -> {
+                    val keys = approvalKeys(phone.state.value.records[block].orEmpty().firstOrNull { it.id.isEmpty() })
+                    assertEquals("$where: the keys Approve and Deny type", step.keys, keys?.let { it.approve.map(PromptKey::code) to it.deny.map(PromptKey::code) })
+                }
             }
         }
     }

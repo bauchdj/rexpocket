@@ -2,6 +2,7 @@ package me.leaver.rexpocket.alerts
 
 import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.promptStamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -94,5 +95,22 @@ class NotificationsTest {
         val b = Alerts.groupOf(AlertTarget("laptop", "s2", "b9"))
         assertEquals(a, b)
         assertNotEquals(a, Alerts.groupOf(AlertTarget("desktop", "s1", "b1")))
+    }
+
+    @Test
+    fun approveAndDenyAreOfferedForAnApprovalPromptOfAKnownAgent() {
+        val permission = record("blocked", "permission")
+        assertEquals(promptStamp(permission), answerStamp(AlertKind.Waiting, null, permission))
+    }
+
+    @Test
+    fun noApproveAndDenyForAQuestionALoginOrAMessage() {
+        assertNull(answerStamp(AlertKind.Waiting, null, record("blocked", "question")))
+        assertNull(answerStamp(AlertKind.Waiting, null, record("blocked", "auth")))
+        assertNull(answerStamp(AlertKind.Waiting, null, null))
+        // A message the pane sent is not about the prompt.
+        assertNull(answerStamp(AlertKind.Waiting, "build done", record("blocked", "permission")))
+        assertNull(answerStamp(AlertKind.Failed, null, record("blocked", "permission")))
+        assertNull(answerStamp(AlertKind.Done, null, record("done")))
     }
 }

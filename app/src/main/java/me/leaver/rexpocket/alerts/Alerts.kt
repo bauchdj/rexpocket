@@ -43,7 +43,9 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.AlertSigner
 import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.approvalKeys
 import me.leaver.rexpocket.core.plainText
+import me.leaver.rexpocket.core.promptStamp
 import me.leaver.rexpocket.data.BackgroundStore
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.Connections
@@ -58,8 +60,10 @@ import java.util.concurrent.ConcurrentHashMap
 data class AlertTarget(val hostId: String, val sessionId: String, val blockId: String)
 
 /**
- * One alert, already in the person's words. [reply] and [interrupt] offer those actions; [windowId]
- * is the pane's tab, which Mute silences.
+ * One alert, already in the person's words. [reply] and [interrupt] offer those actions; [answer]
+ * is the prompt Approve and Deny answer ([me.leaver.rexpocket.core.promptStamp]), null when the
+ * program is not an agent's approval prompt the app can answer; [choices] are the quick replies
+ * Reply offers beside the keyboard; [windowId] is the pane's tab, which Mute silences.
  */
 data class Alert(
     val target: AlertTarget,
@@ -70,6 +74,8 @@ data class Alert(
     val loud: Boolean = true,
     val reply: Boolean = false,
     val interrupt: Boolean = false,
+    val answer: String? = null,
+    val choices: List<String> = emptyList(),
     val windowId: String? = null,
 )
 
@@ -77,12 +83,18 @@ data class Alert(
 sealed interface AlertAction {
     data class Reply(val text: String) : AlertAction
     data object Interrupt : AlertAction
+
+    /** Approve or Deny the prompt [stamp] names: sent only while the pane's record is still that prompt. */
+    data class Answer(val approve: Boolean, val stamp: String) : AlertAction
 }
 
 /** How a notification's action went. */
 enum class AlertOutcome {
     /** Rex has the input: the alert has done its job. */
     Sent,
+
+    /** Approve or Deny found another prompt in the pane, or none: nothing was typed. */
+    Changed,
 
     /** The pane could not be reached. */
     NotSent,
@@ -121,6 +133,14 @@ internal fun noteText(title: String, body: String): String? {
 internal fun replyOffered(kind: AlertKind, record: ProgramRecord?): Boolean =
     kind != AlertKind.Failed && !(record?.state == "blocked" && record.kind == "auth")
 
+/**
+ * The prompt Approve and Deny of a notification of [kind] answer ([promptStamp]), or null when it
+ * offers none: only an approval prompt of an agent whose keys the phone knows ([approvalKeys]),
+ * and only when the notification is about that prompt, not a message [message] the pane sent.
+ */
+internal fun answerStamp(kind: AlertKind, message: String?, record: ProgramRecord?): String? =
+    record?.takeIf { kind == AlertKind.Waiting && message == null && approvalKeys(it) != null }?.let(::promptStamp)
+
 object Alerts {
     /**
      * Whether alerts are on, for the whole process: the watch notification's Stop turns them off
@@ -129,8 +149,8 @@ object Alerts {
     val enabled = MutableStateFlow(false)
 
     /**
-     * What carries out a notification's Reply or Interrupt: the connections set it, and answer
-     * [AlertOutcome.Sent] once Rex has the input. Null while there is none.
+     * What carries out a notification's Reply, Interrupt, Approve or Deny: the connections set it,
+     * and answer [AlertOutcome.Sent] once Rex has the input. Null while there is none.
      */
     @Volatile var actions: (suspend (AlertTarget, AlertAction) -> AlertOutcome)? = null
 
@@ -327,8 +347,30 @@ object Alerts {
             // Only the pane's own notification sounds; its group's summary stays quiet.
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         var offered = 0
+        // Approve and Deny answer an agent's approval prompt with its own keys. They want the phone
+        // unlocked (Android 12 and later ask on a lock screen): an approval runs something on the
+        // computer. A notification shows three actions, so they take Interrupt's place; Deny stops
+        // the agent's action as Interrupt would.
+        val answer = alert.answer
+        if (answer != null) {
+            builder.addAction(
+                NotificationCompat.Action.Builder(R.drawable.ic_check, context.getString(R.string.alerts_approve), actionIntent(context, alert, ACTION_APPROVE, mutable = false, stamp = answer))
+                    .setShowsUserInterface(false)
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
+            builder.addAction(
+                NotificationCompat.Action.Builder(R.drawable.ic_block, context.getString(R.string.alerts_deny), actionIntent(context, alert, ACTION_DENY, mutable = false, stamp = answer))
+                    .setShowsUserInterface(false)
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
+            offered += 2
+        }
         if (alert.reply) {
-            val input = RemoteInput.Builder(KEY_REPLY).setLabel(context.getString(R.string.alerts_reply_hint)).build()
+            val input = RemoteInput.Builder(KEY_REPLY).setLabel(context.getString(R.string.alerts_reply_hint))
+                .apply { if (alert.choices.isNotEmpty()) setChoices(alert.choices.toTypedArray<CharSequence>()) }
+                .build()
             builder.addAction(
                 NotificationCompat.Action.Builder(R.drawable.ic_return, context.getString(R.string.alerts_reply), actionIntent(context, alert, ACTION_REPLY, mutable = true))
                     .addRemoteInput(input)
@@ -339,7 +381,7 @@ object Alerts {
             )
             offered++
         }
-        if (alert.interrupt) {
+        if (alert.interrupt && answer == null) {
             builder.addAction(
                 NotificationCompat.Action.Builder(R.drawable.ic_stop, context.getString(R.string.alerts_interrupt), actionIntent(context, alert, ACTION_INTERRUPT, mutable = false))
                     .setShowsUserInterface(false)
@@ -401,6 +443,15 @@ object Alerts {
     fun failed(context: Context, target: AlertTarget, why: String, fallback: Alert? = null) {
         val alert = posted[tagOf(target)] ?: fallback ?: return
         raise(context, alert, note = why, sound = true)
+    }
+
+    /**
+     * Approve or Deny found the pane asking something else, or nothing: the alert comes back,
+     * quietly, saying so, without Approve and Deny, and its tap opens the pane to see what it asks.
+     */
+    fun changed(context: Context, target: AlertTarget, fallback: Alert? = null) {
+        val alert = posted[tagOf(target)] ?: fallback ?: return
+        raise(context, alert.copy(answer = null), note = context.getString(R.string.alerts_prompt_changed))
     }
 
     /**
@@ -524,7 +575,7 @@ object Alerts {
         }
     }
 
-    private fun actionIntent(context: Context, alert: Alert, action: String, mutable: Boolean): PendingIntent {
+    private fun actionIntent(context: Context, alert: Alert, action: String, mutable: Boolean, stamp: String? = null): PendingIntent {
         val target = alert.target
         // Explicit, to a receiver nothing outside the app can reach; a reply's text is filled in by
         // the system. The alert's words go with it, so a process started again can still say how it went.
@@ -537,6 +588,7 @@ object Alerts {
             .putExtra(EXTRA_HOST, alert.host)
             .putExtra(EXTRA_KIND, alert.kind.name)
             .apply { alert.windowId?.let { putExtra(EXTRA_WINDOW, it) } }
+            .apply { stamp?.let { putExtra(EXTRA_STAMP, it) } }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(context, (tagOf(target) + action).hashCode(), intent, flags)
     }
@@ -657,11 +709,14 @@ object Alerts {
     internal const val EXTRA_TITLE = "title"
     internal const val EXTRA_KIND = "kind"
     internal const val EXTRA_WINDOW = "window"
+    internal const val EXTRA_STAMP = "stamp"
     internal const val KEY_REPLY = "reply"
     internal const val ACTION_STOP = "me.leaver.rexpocket.alerts.STOP"
     internal const val ACTION_RESTORE = "me.leaver.rexpocket.alerts.RESTORE"
     internal const val ACTION_REPLY = "me.leaver.rexpocket.alerts.REPLY"
     internal const val ACTION_INTERRUPT = "me.leaver.rexpocket.alerts.INTERRUPT"
+    internal const val ACTION_APPROVE = "me.leaver.rexpocket.alerts.APPROVE"
+    internal const val ACTION_DENY = "me.leaver.rexpocket.alerts.DENY"
     internal const val ACTION_MUTE = "me.leaver.rexpocket.alerts.MUTE"
     internal const val PANE_ID = 2
     internal const val STOPPED_ID = 3
@@ -684,9 +739,9 @@ object Alerts {
 }
 
 /**
- * A notification's Reply, Interrupt or Mute. Reply and Interrupt hand the input to the connection
- * the app has open and wait for Rex to take it: then the notification says so for a moment, as the
- * person has answered; otherwise the alert comes back saying it was not sent.
+ * A notification's Reply, Interrupt, Approve, Deny or Mute. The first four hand the input to the
+ * connection the app has open and wait for Rex to take it: then the notification says so for a
+ * moment, as the person has answered; otherwise the alert comes back saying it was not sent.
  */
 class AlertActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -706,6 +761,8 @@ class AlertActionReceiver : BroadcastReceiver() {
         val action = when (intent.action) {
             Alerts.ACTION_REPLY -> AlertAction.Reply(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Alerts.KEY_REPLY)?.toString() ?: return)
             Alerts.ACTION_INTERRUPT -> AlertAction.Interrupt
+            Alerts.ACTION_APPROVE, Alerts.ACTION_DENY ->
+                AlertAction.Answer(intent.action == Alerts.ACTION_APPROVE, intent.getStringExtra(Alerts.EXTRA_STAMP) ?: return)
             else -> return
         }
         val pending = goAsync()
@@ -715,6 +772,7 @@ class AlertActionReceiver : BroadcastReceiver() {
                 val outcome = handler?.let { withTimeoutOrNull(SEND_MS) { runCatching { it(target, action) }.getOrDefault(AlertOutcome.NotSent) } }
                 when (outcome) {
                     AlertOutcome.Sent -> Alerts.confirm(app, target, done(app, action), fallback)
+                    AlertOutcome.Changed -> Alerts.changed(app, target, fallback)
                     AlertOutcome.NotSent, null -> Alerts.failed(app, target, app.getString(R.string.alerts_not_sent), fallback)
                 }
             } finally {
@@ -727,6 +785,7 @@ class AlertActionReceiver : BroadcastReceiver() {
     private fun done(context: Context, action: AlertAction): String = when (action) {
         is AlertAction.Reply -> context.getString(R.string.alerts_sent, plainText(action.text, max = 80) ?: action.text)
         AlertAction.Interrupt -> context.getString(R.string.alerts_interrupted)
+        is AlertAction.Answer -> context.getString(if (action.approve) R.string.alerts_approved else R.string.alerts_denied)
     }
 
     private companion object {
