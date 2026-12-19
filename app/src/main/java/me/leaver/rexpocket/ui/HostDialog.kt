@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -225,6 +226,8 @@ internal fun HostDialog(
                     stringResource(R.string.field_address),
                     address,
                     placeholder = if (initial == null) ADDRESS_EXAMPLES[exampleIndex] else stringResource(R.string.field_address_placeholder),
+                    keyboardType = KeyboardType.Uri,
+                    autoCorrect = false,
                     imeAction = if (ssh) ImeAction.Next else ImeAction.Done,
                     onDone = { save() },
                 ) { address = it }
@@ -266,6 +269,8 @@ internal fun HostDialog(
                     Field(
                         stringResource(R.string.ssh_user),
                         sshUser,
+                        keyboardType = KeyboardType.Ascii,
+                        autoCorrect = false,
                         imeAction = ImeAction.Next,
                         // Past the password and key buttons, to the field that is shown.
                         next = if (useKey) keyField else passwordField,
