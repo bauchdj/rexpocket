@@ -7,6 +7,7 @@ import me.leaver.rexpocket.net.TailnetConfig
 import me.leaver.rexpocket.net.TailnetException
 import me.leaver.rexpocket.net.TailnetNode
 import me.leaver.rexpocket.net.TailscaleStatus
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -51,4 +52,11 @@ internal class FakeTailnetNode(
     }
 
     override fun stopAsync() = stop()
+
+    /** The accounts whose logins were forgotten, in order. */
+    val forgotten = CopyOnWriteArrayList<String>()
+
+    override fun forgetProfile(profile: String) {
+        forgotten += profile
+    }
 }

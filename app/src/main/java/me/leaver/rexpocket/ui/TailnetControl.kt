@@ -44,6 +44,8 @@ class TailnetSpec(
     val node: TailnetNode,
     val joined: Boolean,
     val config: (setupKey: String) -> TailnetConfig,
+    /** The account the node runs, whose choices apply: each account is a tailnet of its own. */
+    val policyId: String = id,
 )
 
 /** What the app is doing with one tailnet's node. */
@@ -133,11 +135,25 @@ class TailnetControl(
 
     fun run(id: String): TailnetRun = _runs.value[id] ?: TailnetRun()
 
-    /** Tailnet [id]'s choices. */
-    fun policyOf(id: String): TailnetPolicy = policies.value.of(id)
+    /** The id [id]'s choices are kept under: the account its node runs. */
+    private fun pid(id: String): String = spec(id)?.policyId ?: id
 
-    /** Whether tailnet [id] was disconnected by hand. */
-    fun isOff(id: String): Boolean = policies.value.isOff(id)
+    /** Tailnet [id]'s choices: its running account's. */
+    fun policyOf(id: String): TailnetPolicy = policies.value.of(pid(id))
+
+    /** Whether tailnet [id] (its running account) was disconnected by hand. */
+    fun isOff(id: String): Boolean = policies.value.isOff(pid(id))
+
+    /**
+     * Starts [id]'s node again on what it runs now (another account): stopped, then up as its
+     * plan says. The node's lock keeps the stop before the start.
+     */
+    fun restart(id: String) {
+        val spec = spec(id) ?: return
+        if (run(id).running) stop(spec, "account switched")
+        update(id) { it.copy(error = null) }
+        evaluate()
+    }
 
     private fun spec(id: String): TailnetSpec? = specs().firstOrNull { it.id == id }
 
@@ -403,6 +419,26 @@ class TailnetControl(
         }
     }
 
+    /**
+     * Deletes account [profile]'s login on the phone: Leave and forget sign-in, or a removed
+     * account. A node whose plan is down (a tailnet just left) is stopped first, under the same
+     * lock, so the files go only once nothing uses them; a node running another account is left
+     * alone, and the node never deletes the login it runs on. Nothing of the login is read or logged.
+     */
+    fun forget(id: String, profile: String): Job? {
+        val spec = spec(id) ?: return null
+        return scope.launch(Dispatchers.IO) {
+            lock(id).withLock {
+                if (plan(id) == TailnetPlan.Down) {
+                    ports.remove(id)
+                    runCatching { spec.node.stop() }
+                }
+                runCatching { spec.node.forgetProfile(profile) }
+                    .onFailure { Diagnostics.event(CONN_TAG, "tailnet $id: forgetting a sign-in failed: ${it.javaClass.simpleName}") }
+            }
+        }
+    }
+
     private fun stop(spec: TailnetSpec, why: String) {
         Diagnostics.event(CONN_TAG, "tailnet ${spec.id}: stopping ($why)")
         update(spec.id) { it.copy(running = false, lingerUntil = null) }
@@ -438,13 +474,13 @@ class TailnetControl(
 
     /** Clears a Disconnect by hand, as a host connecting on the tailnet does. */
     fun switchOn(id: String) {
-        if (isOff(id)) setPolicies(policies.value.switched(id, on = true))
+        if (isOff(id)) setPolicies(policies.value.switched(pid(id), on = true))
     }
 
     /** Disconnect by hand: down until connected again, by hand or by a host on it. */
     fun disconnect(id: String) {
         Diagnostics.event(CONN_TAG, "tailnet $id: disconnect")
-        setPolicies(policies.value.switched(id, on = false))
+        setPolicies(policies.value.switched(pid(id), on = false))
         update(id) { it.copy(error = null) }
         spec(id)?.let { if (run(id).running) stop(it, "by hand") }
     }
@@ -457,7 +493,7 @@ class TailnetControl(
     }
 
     fun setPolicy(id: String, next: TailnetPolicy) {
-        setPolicies(policies.value.with(id, next))
+        setPolicies(policies.value.with(pid(id), next))
     }
 
     private fun setPolicies(next: TailnetPolicies) {

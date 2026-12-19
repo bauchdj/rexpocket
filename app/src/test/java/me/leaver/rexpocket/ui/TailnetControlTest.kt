@@ -36,6 +36,7 @@ class TailnetControlTest {
     @Volatile private var away = false
     @Volatile private var now = 1_000_000L
     @Volatile private var joined = true
+    @Volatile private var account = "t"
     @Volatile private var stored = TailnetPolicies()
     private var writes = 0
     private val teardowns = mutableListOf<CompletableDeferred<Unit>>()
@@ -50,7 +51,7 @@ class TailnetControlTest {
         stored = policies
         return TailnetControl(
             scope = scope,
-            specs = { listOf(TailnetSpec("t", "Test", node, joined, config = { TailscaleConfig(it, "phone") })) },
+            specs = { listOf(TailnetSpec("t", "Test", node, joined, config = { TailscaleConfig(it, "phone") }, policyId = account)) },
             users = { mapOf("t" to users) },
             away = { away },
             changes = emptyList(),
@@ -170,6 +171,53 @@ class TailnetControlTest {
         waitFor("stopped after the linger") { node.stops.get() == 1 }
         assertFalse(control.run("t").running)
         assertEquals(null, control.run("t").lingerUntil)
+    }
+
+    @Test
+    fun eachAccountHasItsOwnChoicesAndItsOwnDisconnect() = runBlocking {
+        val control = control()
+        account = "t-work"
+        onScope { control.disconnect("t") }
+        onScope { control.setPolicy("t", TailnetPolicy(use = TailnetUse.WhenNeeded)) }
+        assertTrue(control.isOff("t"))
+        assertTrue(stored.isOff("t-work"))
+        assertFalse(stored.isOff("t"))
+        assertEquals(TailnetUse.WhenNeeded, control.policyOf("t").use)
+        assertEquals(TailnetUse.WhileOpen, stored.of("t").use)
+        // The first account is the tailnet as it was before accounts: its choices were not touched.
+        account = "t"
+        assertFalse(control.isOff("t"))
+        assertEquals(TailnetUse.WhileOpen, control.policyOf("t").use)
+        onScope { control.switchOn("t") }
+        assertTrue("the other account stays off", stored.isOff("t-work"))
+    }
+
+    @Test
+    fun restartStopsTheNodeOfTheAccountThatWasAndStartsTheOneThatIs() = runBlocking {
+        val control = control()
+        onScope { control.begin() }
+        waitFor("started") { control.run("t").running }
+        account = "t-work"
+        onScope { control.restart("t") }
+        waitFor("stopped and started again") { node.stops.get() == 1 && node.starts.get() == 2 && control.run("t").running }
+    }
+
+    @Test
+    fun aLoginIsForgottenOnlyOnceNothingRunsOnIt() = runBlocking {
+        val control = control()
+        onScope { control.begin() }
+        waitFor("started") { control.run("t").running }
+        // Another account's login goes while the node runs on: it is not stopped.
+        control.forget("t", "t-work")?.join()
+        assertEquals(listOf("t-work"), node.forgotten.toList())
+        assertEquals(0, node.stops.get())
+        // A tailnet that was left is stopped first, under the node's lock, then its login goes.
+        joined = false
+        onScope { control.evaluate() }
+        control.forget("t", "t")?.join()
+        assertEquals(listOf("t-work", "t"), node.forgotten.toList())
+        assertTrue(node.stops.get() >= 1)
+        assertEquals(null, control.forget("nothing", "t"))
     }
 
     @Test

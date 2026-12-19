@@ -12,11 +12,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.net.Authenticator
 import java.net.InetAddress
 
 class TailnetBoxTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test
     fun aNodeNameIsLowercaseLettersDigitsAndDashes() {
         assertEquals("my-pixel-8", sanitizeHostname("My Pixel 8"))
@@ -240,10 +245,48 @@ class TailnetBoxTest {
         }
     }
 
+    @Test
+    fun anAccountsLoginIsDeletedOnlyWhenItsNodeDoesNotRunOnIt() {
+        val files = temp.newFolder()
+        val box = FakeBox().apply { this.files = files }
+        val first = File(files, "tailscale").apply { mkdirs() }
+        val work = File(files, "tailscale-profiles/tailscale-work").apply { mkdirs() }
+        File(first, "tailscaled.state").writeText("first")
+        File(work, "tailscaled.state").writeText("work")
+        box.start(TailscaleConfig("", "pixel", profile = "tailscale-work"))
+        // The node runs on it: nothing is deleted.
+        box.forgetProfile("tailscale-work")
+        assertTrue(work.exists())
+        // Another account's login goes while the node runs on.
+        box.forgetProfile("tailscale")
+        assertFalse(first.exists())
+        assertTrue(work.exists())
+        box.stop()
+        box.forgetProfile("tailscale-work")
+        assertFalse(work.exists())
+    }
+
+    @Test
+    fun aNodeThatKeepsNoAccountsForgetsNothing() {
+        val box = FakeBox()
+        box.forgetProfile("tailscale-work")
+    }
+
+    @Test
+    fun anotherAccountRestartsTheNodeEvenWithTheSameSettings() {
+        val box = FakeBox()
+        val port = box.start(TailscaleConfig("", "pixel"))
+        assertEquals(port, box.start(TailscaleConfig("", "pixel")))
+        assertEquals(1, box.opened.size)
+        box.start(TailscaleConfig("", "pixel", profile = "tailscale-work"))
+        assertEquals(2, box.opened.size)
+    }
+
     /** A box over a fake node: no Go library, and a context with no system services. */
     private class FakeBox : TailnetBox(ContextWrapper(null), TailnetBackend.Tailscale) {
         var node = FakeNode()
         var failure: Exception? = null
+        var files: File? = null
         val opened = mutableListOf<TailnetConfig>()
         val hostnames = mutableListOf<String>()
         lateinit var events: NodeEvents
@@ -257,5 +300,7 @@ class TailnetBoxTest {
         }
 
         override fun failureMessage(e: Exception): String = "$name: ${e.message}"
+
+        override fun profileDirectory(profile: String): File? = files?.let { tailnetProfileDirectory(it, profile) }
     }
 }
