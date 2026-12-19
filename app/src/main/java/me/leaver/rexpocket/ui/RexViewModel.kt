@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -117,6 +118,15 @@ data class TerminalUi(
     val epoch: Long = 0,
     val pocket: PocketState = PocketState(),
     val pane: Pair<String, String>? = null,
+)
+
+/** A tailnet just left: what its Rejoin needs to join it again and bring its hosts back. */
+data class TailnetLeft(
+    val name: String,
+    val settings: TailscaleSettings,
+    /** The hosts that were connected through it and disconnected with it. */
+    val hosts: List<SavedHost>,
+    val forgotSignIn: Boolean,
 )
 
 class RexViewModel(app: Application) : AndroidViewModel(app) {
@@ -332,17 +342,24 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What the joined tailnet's sheet and settings say about its use. */
     val tailnetUsage: StateFlow<TailnetUsage> = combine(
-        connections.tailscale, connections.control.policies, connections.control.runs, connections.states, hosts,
-    ) { tailscale, policies, runs, states, saved ->
+        combine(connections.tailscale, connections.profiles, ::Pair),
+        connections.control.policies, connections.control.runs, connections.states, hosts,
+    ) { (tailscale, profiles), policies, runs, states, saved ->
         val id = tailscale.backend.storageKey
+        val account = profiles.activeOf(tailscale.backend).id
         TailnetUsage(
-            policy = policies.of(id),
-            off = policies.isOff(id),
+            policy = policies.of(account),
+            off = policies.isOff(account),
             running = runs[id]?.running == true,
             lingerUntil = runs[id]?.lingerUntil,
             hosts = saved.filter { it.id in states && connections.tailnetOf(it) == id },
+            accounts = if (tailscale.backend.accounts) profiles.of(tailscale.backend) else emptyList(),
+            account = account,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TailnetUsage())
+
+    /** Switches made by connecting a host on another account, for the home's snackbar and its Undo. */
+    val accountSwitches: SharedFlow<AccountSwitch> = connections.accountSwitches
 
     /** The session being opened or created from the list, shown as busy until it is on screen. */
     private val _opening = MutableStateFlow<Opening?>(null)
@@ -536,6 +553,35 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         connections.control.setPolicy(connections.currentTailnet, policy)
     }
 
+    /** Runs account [id] on the joined tailnet: the hosts connected through it reconnect on it. */
+    fun switchTailnetAccount(id: String) {
+        connections.switchAccount(id)
+        updateWatchNotification()
+    }
+
+    /** Adds an account to the joined tailnet and runs it: its node starts empty and asks for a sign-in. */
+    fun addTailnetAccount(name: String) {
+        connections.addAccount(tailscale.value.backend, name)
+        updateWatchNotification()
+    }
+
+    fun renameTailnetAccount(id: String, name: String) = connections.renameAccount(id, name)
+
+    /** Removes account [id]; the hosts that named it follow the account in use from then on. */
+    fun removeTailnetAccount(id: String) {
+        connections.removeAccount(id)
+        hosts.value = store.list()
+    }
+
+    /** The saved hosts that name account [id]. */
+    fun hostsNamingAccount(id: String): List<SavedHost> = connections.hostsNaming(id)
+
+    /** A switch's Undo: the account it ran before, and the hosts that went with the switch. */
+    fun undoAccountSwitch(switch: AccountSwitch) {
+        connections.undoAccountSwitch(switch)
+        updateWatchNotification()
+    }
+
     /**
      * Switches to the phone's own Tailscale app: stops the built-in node and dials tailnet hosts
      * over the system network instead. Reconnects the open host when it is on a tailnet.
@@ -548,12 +594,30 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (previous.mode != TailscaleMode.External) reconnectTailnetHosts()
     }
 
-    /** Leaves the tailnet: the node stops and its login stays in the app for the next join. */
-    fun leaveTailnet() {
-        Diagnostics.event(CONN_TAG, "leaving the tailnet")
-        store.setTailscale(tailscale.value.copy(mode = TailscaleMode.BuiltIn, enabled = false))
+    /**
+     * Leaves the tailnet: the hosts connected through it disconnect, the node stops, and its login
+     * stays in the app for the next join; with [forgetSignIn], the login of the account in use is
+     * deleted too, so joining again asks for a sign-in. The home says so, with Rejoin.
+     */
+    fun leaveTailnet(forgetSignIn: Boolean = false): TailnetLeft {
+        Diagnostics.event(CONN_TAG, "leaving the tailnet${if (forgetSignIn) " and forgetting its sign-in" else ""}")
+        val current = tailscale.value
+        val dropped = connections.hostsOn(connections.currentTailnet)
+        dropped.forEach { connections.disconnect(it.id) }
+        if (dropped.any { it.id == store.lastHost() }) store.setLastHost(null, terminalOpen = false)
+        store.setTailscale(current.copy(mode = TailscaleMode.BuiltIn, enabled = false))
         tailscale.value = connections.storedTailscale()
+        // Not joined any more: the plan stops the node, and the login goes once it has.
+        if (forgetSignIn) connections.forgetSignIn(current.backend)
         reconnectTailnetHosts()
+        return TailnetLeft(current.backend.displayName, current, dropped, forgetSignIn)
+    }
+
+    /** The left tailnet's Rejoin: joined again with the settings it had, and its hosts back. */
+    fun rejoinTailnet(left: TailnetLeft) {
+        val s = left.settings
+        joinTailnet(s.backend, s.hostname, s.controlUrl, s.managementUrl)
+        left.hosts.forEach(::connect)
     }
 
     private fun reconnectTailnetHosts() {

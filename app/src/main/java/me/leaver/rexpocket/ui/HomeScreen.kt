@@ -219,6 +219,14 @@ internal fun HomeScreen(
     /** The hosts a Disconnect of the tailnet took with it, as it happens: the snackbar offers to bring them back. */
     tailnetDisconnects: Flow<List<SavedHost>>,
     onTailnetReconnect: (List<SavedHost>) -> Unit,
+    /** Connecting a host on another account switched its tailnet to it, as it happens: the snackbar says so, with Undo. */
+    accountSwitches: Flow<AccountSwitch>,
+    onAccountUndo: (AccountSwitch) -> Unit,
+    /** A tailnet left from its dialog, as it happens: the snackbar offers to join it again. */
+    tailnetLefts: Flow<TailnetLeft>,
+    onRejoin: (TailnetLeft) -> Unit,
+    /** The name of the account a host names when its tailnet runs another one, or null. */
+    otherAccountOf: (SavedHost) -> String?,
     onDismissHostNotice: (String, Long) -> Unit,
     onAddHost: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
@@ -243,6 +251,22 @@ internal fun HomeScreen(
     val reconnectText = stringResource(R.string.action_reconnect)
     LaunchedEffect(tailnetDisconnects) {
         tailnetDisconnects.collect { dropped -> snack(disconnectedText, reconnectText) { onTailnetReconnect(dropped) } }
+    }
+    LaunchedEffect(accountSwitches) {
+        accountSwitches.collect { switch ->
+            val switched = context.getString(R.string.tailnet_switched_to, switch.network, switch.account)
+            val gone = switch.disconnected.size
+            val text = if (gone == 0) switched else {
+                switched + " · " + context.resources.getQuantityString(R.plurals.tailnet_switched_hosts, gone, gone)
+            }
+            snack(text, context.getString(R.string.action_undo)) { onAccountUndo(switch) }
+        }
+    }
+    LaunchedEffect(tailnetLefts) {
+        tailnetLefts.collect { left ->
+            val text = context.getString(if (left.forgotSignIn) R.string.tailnet_left_forgot else R.string.tailnet_left, left.name)
+            snack(text, context.getString(R.string.tailnet_rejoin)) { onRejoin(left) }
+        }
     }
     fun seenOn(hostId: String): SeenCheck = { block, record -> markCovers(seenMarks[HomeMarks.key(hostId, block)], record) }
     val markSeen: (String, List<String>) -> Unit = { hostId, blocks ->
@@ -406,9 +430,12 @@ internal fun HomeScreen(
                                 host = host,
                                 live = connected,
                                 status = if (connected) phaseText(state.copy(phase = displayPhase)) else null,
-                                parked = if (!connected && tailnetOff && host.viaTailscale) {
-                                    stringResource(R.string.host_parked_tailnet_off, tailnetBackend.displayName)
-                                } else null,
+                                parked = if (connected || !host.viaTailscale) {
+                                    null
+                                } else {
+                                    otherAccountOf(host)?.let { stringResource(R.string.host_parked_other_account, it) }
+                                        ?: if (tailnetOff) stringResource(R.string.host_parked_tailnet_off, tailnetBackend.displayName) else null
+                                },
                                 phase = if (connected) displayPhase else null,
                                 sessionCount = sessions.size,
                                 expanded = hostExpanded,

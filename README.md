@@ -87,6 +87,11 @@ sends with the window, so a pane that spans two rows is drawn that way.
   host on it. Settings › General › Background connections sets whether it stays up while the app is
   open or starts only when a host needs it, how long it waits after the last host, what it does
   while you are away, and whether it tells you when it needs a sign-in or stops working.
+- **Several accounts on one tailnet backend.** The tailnet's sheet lists the Tailscale accounts on this
+  phone: add one (it signs in on its own), switch between them, rename or remove one. Each keeps its
+  own sign-in, and a host can say which account it is on; connecting a host on another account
+  switches to it, with an Undo. Leave tailnet asks first, and can forget the sign-in too, so joining
+  again asks for one.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +37,7 @@ import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.HostAddress
 import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.TailnetProfile
 import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.tailnetRoute
@@ -53,6 +56,8 @@ import me.leaver.rexpocket.data.TailscaleSettings
 internal fun HostDialog(
     initial: SavedHost?,
     tailscale: TailscaleSettings,
+    /** The accounts of the joined tailnet: a host on it can name the one it is on, once there are two. */
+    accounts: List<TailnetProfile> = emptyList(),
     existingHosts: List<SavedHost> = emptyList(),
     /** A new host's name and address to start from, such as a device picked in the tailnet sheet. */
     prefillLabel: String? = null,
@@ -84,6 +89,7 @@ internal fun HostDialog(
     var privateKey by remember { mutableStateOf(initial?.sshPrivateKey.orEmpty()) }
     var passphrase by remember { mutableStateOf(initial?.sshPassphrase.orEmpty()) }
     var useKey by remember { mutableStateOf(!initial?.sshPrivateKey.isNullOrEmpty()) }
+    var account by remember { mutableStateOf(initial?.tailnetProfile.orEmpty()) }
     val parsed = remember(address) { HostAddressParser.parse(address) }
     val ssh = parsed?.viaSsh == true
     val duplicateHost = remember(parsed, existingHosts, initial) {
@@ -125,6 +131,7 @@ internal fun HostDialog(
             label = label,
             parsed = address,
             viaTailscale = viaTailscale,
+            tailnetProfile = if (accounts.size > 1) account else initial?.tailnetProfile.orEmpty(),
             sshUser = user,
             sshPassword = if (!useKey) password else "",
             sshPrivateKey = if (useKey) privateKey else "",
@@ -251,6 +258,31 @@ internal fun HostDialog(
                         Text(stringResource(R.string.ssh_host_key_trusted, pinned), color = Colors.muted, fontSize = TextStyles.label)
                     }
                 }
+                // Which of the tailnet's accounts the host is on, once there is a choice.
+                if (parsed != null && parsed.viaTailscale && accounts.size > 1) {
+                    Text(stringResource(R.string.tailnet_account_label), color = Colors.muted, fontSize = TextStyles.label)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val follows = account.isBlank() || accounts.none { it.id == account }
+                        FilterChip(
+                            selected = follows,
+                            onClick = { account = "" },
+                            label = { Text(stringResource(R.string.tailnet_account_follow), fontSize = TextStyles.label, fontWeight = FontWeight.Medium) },
+                            colors = chipColors(),
+                            border = null,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                        for (a in accounts) {
+                            FilterChip(
+                                selected = !follows && account == a.id,
+                                onClick = { account = a.id },
+                                label = { Text(a.name, fontSize = TextStyles.label, fontWeight = FontWeight.Medium) },
+                                colors = chipColors(),
+                                border = null,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
                 if (needsTailnetSignIn) {
                     Text(
                         stringResource(R.string.tailscale_need_join_host),
@@ -325,6 +357,7 @@ internal fun asSavedHost(
     sshPrivateKey: String = "",
     sshPassphrase: String = "",
     sshHostKey: String = "",
+    tailnetProfile: String = "",
 ) = SavedHost(
     id = initial?.id ?: HostStore.newId(),
     label = label.trim().ifBlank { parsed.host },
@@ -332,6 +365,7 @@ internal fun asSavedHost(
     port = parsed.port,
     plaintext = parsed.plaintext,
     viaTailscale = viaTailscale,
+    tailnetProfile = if (viaTailscale) tailnetProfile else "",
     sshUser = if (parsed.viaSsh) sshUser.trim() else "",
     sshPassword = if (parsed.viaSsh) sshPassword else "",
     sshPrivateKey = if (parsed.viaSsh) sshPrivateKey else "",
