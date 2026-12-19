@@ -71,7 +71,7 @@ class TextFieldsTest {
     }
 
     @Test
-    fun `a field is named by its hint and Enter does what it says`() {
+    fun aFieldIsNamedByItsHintAndEnterDoesWhatItSays() {
         var done = 0
         compose.setContent {
             RexTheme(DesignMode.Light) {
@@ -97,7 +97,7 @@ class TextFieldsTest {
     }
 
     @Test
-    fun `Enter on the address saves a host that needs nothing more`() {
+    fun enterOnTheAddressSavesAHostThatNeedsNothingMore() {
         hostDialog()
         field(R.string.field_name).assert(ime(ImeAction.Next))
         field(R.string.field_address).performClick().performTextReplacement("ws://127.0.0.1:7297")
@@ -108,7 +108,7 @@ class TextFieldsTest {
     }
 
     @Test
-    fun `an ssh host goes on to its account and saves from the password`() {
+    fun anSshHostGoesOnToItsAccountAndSavesFromThePassword() {
         hostDialog()
         field(R.string.field_address).performClick().performTextReplacement("ssh://desk.example")
         compose.waitForIdle()
@@ -125,7 +125,7 @@ class TextFieldsTest {
     }
 
     @Test
-    fun `Enter in the rename dialog saves`() {
+    fun enterInTheRenameDialogSaves() {
         assumeFalse("a text field in a dialog never idles on Robolectric", onRobolectric)
         assumeTrue("libghostty is not built for this computer", ghosttyLoads())
         val acts = mutableListOf<suspend PocketSession.() -> Unit>()
