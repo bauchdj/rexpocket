@@ -98,6 +98,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   The host key is shown and pinned on the first connection; a changed one stops the connection
   until you confirm it. A tailnet address is still dialed through the built-in node. The host
   dialog can generate a key on the phone and show its public half for `authorized_keys`.
+- **Test connection.** The host dialog tries the host as typed, step by step - the tailnet or the
+  name, the port, the SSH host key and sign-in, Rex and its API revision - says in plain words
+  which step failed and what to do, and offers to trust a new SSH host key for the test. Nothing is
+  saved until Save.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:
