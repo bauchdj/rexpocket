@@ -25,12 +25,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
+import me.leaver.rexpocket.alerts.AlertAction
+import me.leaver.rexpocket.alerts.AlertOutcome
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.alertText
+import me.leaver.rexpocket.alerts.noteText
+import me.leaver.rexpocket.alerts.replyOffered
+import me.leaver.rexpocket.core.AlertKind
+import me.leaver.rexpocket.core.AlertMove
+import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundKeep
+import me.leaver.rexpocket.core.BellMove
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.PaneSignal
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -110,6 +120,9 @@ internal class Connections private constructor(private val app: Application) {
     /** Opt-in: also raise a background alert when an actively working pane enters done or idle. */
     val alertOnFinished = MutableStateFlow(store.alertOnFinished())
 
+    /** Which kinds of alert are on. */
+    val alertPrefs = MutableStateFlow(store.alertPrefs())
+
     /** The networks this build can join, for the dialog to offer; one means there is nothing to choose. */
     val tailnetBackends: List<TailnetBackend> by lazy { nodes.available }
 
@@ -181,6 +194,7 @@ internal class Connections private constructor(private val app: Application) {
     }.also { it.start() }
 
     init {
+        Alerts.actions = { target, action -> onAlertAction(target, action) }
         Alerts.enabled.value = store.alerts()
         // The watch notification's Stop turns alerts off from outside the app; the setting follows.
         scope.launch {
@@ -541,18 +555,20 @@ internal class Connections private constructor(private val app: Application) {
         if (BuildConfig.DEBUG) launch { logConnection(s) }
         launch { raiseAlerts(c, s) }
         launch { followDeskLooks(c, s) }
+        launch { s.signals.collect { onSignal(c, s, it) } }
     }
 
     /**
-     * Turns the panes' status into alerts. Every change is noted, so a request already on screen is
-     * not news later; only one that arrives while the app is away is raised. An alert goes once its
-     * pane stops waiting, or once the person opens that pane.
+     * Turns the panes' status into alerts, one notification per pane (see [me.leaver.rexpocket.core.AlertPlanner]).
+     * Every change is noted, so a request already on screen is not news later; only one that
+     * arrives while the app is away is raised. An alert goes once its pane stops waiting, or once
+     * the person opens that pane.
      */
     private suspend fun raiseAlerts(c: HostConnection, s: PocketSession) {
         val hostId = c.target.id
-        combine(s.state, shownHost, foreground, alertOnFinished) { st, shown, visible, onFinished ->
-            AlertEvaluation(st, shown == hostId, visible, onFinished)
-        }.collect { (st, shown, visible, onFinished) ->
+        combine(s.state, shownHost, foreground, alertOnFinished, alertPrefs) { st, shown, visible, onFinished, prefs ->
+            AlertEvaluation(st, shown == hostId, visible, onFinished, prefs)
+        }.collect { (st, shown, visible, onFinished, prefs) ->
             if (!registry.isCurrent(c)) return@collect
             if (st.phase != Phase.Live) {
                 // The last notification is not a current status while this host is offline.
@@ -561,19 +577,17 @@ internal class Connections private constructor(private val app: Application) {
             }
             val known = st.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
             val completeViews = st.sessions.all { it.id in st.views }
-            val absent = st.statusKnown + if (completeViews) c.attention.pendingBlocks() - known else emptySet()
-            val changes = c.attention.observe(
-                st.blockStatus.filterKeys { it in known },
-                absent,
-                alertOnFinished = onFinished,
-            )
-            changes.settled.forEach { Alerts.settle(app, hostId, it) }
+            val absent = st.statusKnown + if (completeViews) c.alerts.pendingBlocks() - known else emptySet()
+            // System notifications are background-only.
+            val away = !visible && Alerts.enabled.value
+            val moves = c.alerts.status(st.blockStatus.filterKeys { it in known }, away, prefs, absent, onFinished)
+            for (move in moves) apply(st, c.target, move)
             if (shown && visible) {
-                shownPane(st)?.let { (_, block) -> seen(hostId, block, st) }
+                shownPane(st)?.let { (_, block) ->
+                    c.alerts.seen(block)
+                    seen(hostId, block, st)
+                }
             }
-            // Preserve upstream policy: system notifications are background-only.
-            if (visible || !Alerts.enabled.value) return@collect
-            for (block in changes.raised) alertFor(st, c.target, block)?.let { Alerts.raise(app, it) }
         }
     }
 
@@ -598,6 +612,36 @@ internal class Connections private constructor(private val app: Application) {
         }
     }
 
+    /** A planned move, done: a notification taken down, or put up. */
+    private fun apply(st: PocketState, target: SavedHost, move: AlertMove, message: String? = null) {
+        when (move) {
+            is AlertMove.Cancel -> Alerts.settle(app, target.id, move.block)
+            is AlertMove.Post -> alertFor(st, target, move, message)?.let { Alerts.raise(app, it) }
+        }
+    }
+
+    /** A bell or a desktop notification a pane's program sent. */
+    private fun onSignal(c: HostConnection, s: PocketSession, signal: PaneSignal) {
+        if (!registry.isCurrent(c)) return
+        val st = s.state.value
+        val prefs = alertPrefs.value
+        val away = !foreground.value && Alerts.enabled.value
+        when (signal) {
+            is PaneSignal.Bell -> {
+                val onScreen = foreground.value && shownHost.value == c.target.id && shownPane(st)?.second == signal.blockId
+                when (c.alerts.bell(signal.blockId, onScreen, away, prefs)) {
+                    BellMove.Vibrate -> Alerts.buzz(app)
+                    BellMove.Notify -> apply(st, c.target, AlertMove.Post(signal.blockId, AlertKind.Message, loud = true, bell = true), app.getString(R.string.alerts_bell))
+                    BellMove.Nothing -> Unit
+                }
+            }
+            is PaneSignal.Note -> {
+                val move = c.alerts.message(signal.blockId, away, prefs) ?: return
+                apply(st, c.target, move, noteText(signal.title, signal.body) ?: return)
+            }
+        }
+    }
+
     /**
      * The person is looking at [block] of [hostId]: whatever its notification said, they see it now.
      * Every report of the pane in [st] is marked seen, or, with [only], those that mark covers
@@ -612,14 +656,51 @@ internal class Connections private constructor(private val app: Application) {
         marks.mark(mapOf(key to next))
     }
 
-    private fun alertFor(st: PocketState, target: SavedHost, block: String): Alert? {
-        val record = st.blockStatus[block] ?: return null
+    /** The alert a planned post is, in the person's words: [message] says it when there is one, else the pane's status does. */
+    private fun alertFor(st: PocketState, target: SavedHost, move: AlertMove.Post, message: String? = null): Alert? {
+        val block = move.block
+        val record = st.blockStatus[block]
         val view = st.views.values.firstOrNull { v -> v.allBlocks().any { it.id == block } } ?: return null
         val info = view.allBlocks().first { it.id == block }
         val name = paneTitle(info, record, st.programs[block])
-        val state = statusWordRes(record)?.let { app.getString(it) } ?: app.getString(R.string.alerts_failed)
-        val text = record.msg?.takeIf { it.isNotBlank() }?.let { "$state: $it" } ?: state
-        return Alert(AlertTarget(target.id, view.sessionId, block), "$name · ${view.label}", text, target.label)
+        val text = message ?: run {
+            record ?: return null
+            val word = statusWordRes(record)?.let { app.getString(it) } ?: app.getString(R.string.alerts_failed)
+            alertText(word, record.msg)
+        }
+        return Alert(
+            target = AlertTarget(target.id, view.sessionId, block),
+            title = "$name · ${view.label}",
+            text = text,
+            host = target.label,
+            kind = move.kind,
+            loud = move.loud,
+            reply = replyOffered(move.kind, record),
+            // Ctrl+C means something to a program that is working or waiting.
+            interrupt = record?.state == "working" || record?.state == "blocked",
+            windowId = view.windows.firstOrNull { w -> w.blocks.any { it.id == block } }?.id,
+        )
+    }
+
+    /**
+     * A notification's Reply or Interrupt, sent on the connection to the host it came from: a
+     * connection that is redialing is given [ACTION_CONNECT_MS] to come back.
+     */
+    private suspend fun onAlertAction(target: AlertTarget, action: AlertAction): AlertOutcome {
+        val c = withContext(Dispatchers.Main.immediate) { registry[target.hostId] }
+        val s = c?.session
+        val sent = s != null && run {
+            s.retryNow()
+            withTimeoutOrNull(ACTION_CONNECT_MS) { s.state.first { it.phase == Phase.Live } } != null &&
+                when (action) {
+                    is AlertAction.Reply -> s.replyTo(target.sessionId, target.blockId, action.text)
+                    AlertAction.Interrupt -> s.interrupt(target.sessionId, target.blockId)
+                }
+        }
+        val outcome = if (sent) AlertOutcome.Sent else AlertOutcome.NotSent
+        Diagnostics.event(CONN_TAG, "alert ${if (action is AlertAction.Reply) "reply" else "interrupt"}: $outcome")
+        if (sent) c?.alerts?.seen(target.blockId)
+        return outcome
     }
 
     /** Connection diagnostics for `adb logcat -s RexPocketConn`: each phase change, and how long the first live state took. */
@@ -663,9 +744,13 @@ internal const val NODE_READY_MS = 30_000L
 /** How long a running node may take to list the host as a peer before it is dialed anyway. */
 private const val PEER_READY_MS = 10_000L
 
+/** How long a notification's Reply or Interrupt waits for a connection that is redialing. */
+private const val ACTION_CONNECT_MS = 6_000L
+
 private data class AlertEvaluation(
     val state: PocketState,
     val shown: Boolean,
     val visible: Boolean,
     val alertOnFinished: Boolean,
+    val prefs: AlertPrefs,
 )

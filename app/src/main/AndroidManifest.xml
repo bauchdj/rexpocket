@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- The app lock: the phone's own prompt (BiometricPrompt), which Android refuses without it. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- A bell in the pane on screen buzzes, as the system's notification vibration allows. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Background alerts come back after the phone restarts or the app is updated. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
@@ -73,6 +75,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the connection to the user's own Rex terminal server open while the app is in the background, to notify when a program in a terminal is waiting for the user." />
         </service>
+        <!-- A notification's Reply, Interrupt and Mute; only the app's own notifications reach it. -->
+        <receiver
+            android:name=".alerts.AlertActionReceiver"
+            android:exported="false" />
         <!-- Background alerts after a reboot or an update; not direct-boot aware, see BootReceiver. -->
         <receiver
             android:name=".alerts.BootReceiver"
