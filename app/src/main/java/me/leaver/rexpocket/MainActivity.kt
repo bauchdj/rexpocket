@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import me.leaver.rexpocket.alerts.AlertLink
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -73,18 +75,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * A tapped notification opens its pane, or its host's group; an alert link the app cannot check
+     * (one from before a reinstall) opens the home and says it expired. A host link opens Add host.
+     */
     private fun accept(intent: Intent) {
-        if (activityOwners.current === this && !isFinishing && !isDestroyed) {
-            Alerts.consume(intent)?.let(model::openAlert)
-            // A launch from Recents carries the intent the task started with: not a new link.
-            val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-            if (!fromHistory) {
-                if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
-                    model.openHostLink(intent.dataString.orEmpty())
-                } else {
-                    // "Open with" on a host list: the import shows what it would change.
-                    hostListToOpen(this, intent)?.let(model.hostImport::readUri)
-                }
+        if (activityOwners.current !== this || isFinishing || isDestroyed) return
+        when (val link = Alerts.linkOf(this, intent)) {
+            is AlertLink.Pane -> model.openAlert(link.target)
+            is AlertLink.Host -> model.openHostAlerts(link.hostId)
+            AlertLink.Expired -> {
+                model.alertExpired()
+                Toast.makeText(this, R.string.alerts_expired, Toast.LENGTH_LONG).show()
+            }
+            null -> Unit
+        }
+        // A launch from Recents carries the intent the task started with: not a new link.
+        val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!fromHistory) {
+            if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
+                model.openHostLink(intent.dataString.orEmpty())
+            } else {
+                // "Open with" on a host list: the import shows what it would change.
+                hostListToOpen(this, intent)?.let(model.hostImport::readUri)
             }
         }
     }

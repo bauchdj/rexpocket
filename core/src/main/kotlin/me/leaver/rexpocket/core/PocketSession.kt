@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
@@ -16,7 +17,9 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
@@ -158,6 +161,18 @@ data class ClosedPane(
  * a signal ended it) and Rex's words for a failure, such as `exit status 3`.
  */
 data class PaneExit(val code: Int, val error: String?)
+ * A program in a pane calling for the person outside its status: its bell (`terminal.bell`), or a
+ * desktop notification it asked for with OSC 9 or OSC 777 (`terminal.desktop_notification`; OSC 9
+ * has no title, which Rex sends as ""). Both are as the program wrote them: untrusted text.
+ */
+sealed interface PaneSignal {
+    val sessionId: String
+    val blockId: String
+
+    data class Bell(override val sessionId: String, override val blockId: String) : PaneSignal
+
+    data class Note(override val sessionId: String, override val blockId: String, val title: String, val body: String) : PaneSignal
+}
 
 /**
  * Phone-side session: bootstrap, sidebar model, and a polled VT screen.
@@ -196,6 +211,11 @@ class PocketSession(
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
     val state: StateFlow<PocketState> = _state
+
+    private val _signals = MutableSharedFlow<PaneSignal>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Every pane's bells and desktop notifications, from any session; what to do with them is the app's. */
+    val signals: SharedFlow<PaneSignal> = _signals
 
     private val clientRef = AtomicReference<RexClient?>(null)
     private val sizeSync = PaneSizeSync()
@@ -1005,13 +1025,7 @@ class PocketSession(
     suspend fun paste(text: String) {
         if (text.isEmpty()) return
         val (sid, block) = requireBlock()
-        enqueueInput(
-            "block.event",
-            JSONObject()
-                .put("session_id", sid)
-                .put("block_id", block)
-                .put("event", JSONObject().put("type", "paste").put("payload", JSONObject().put("text", text))),
-        ).await()
+        enqueueInput("block.event", pastePayload(sid, block, text)).await()
     }
 
     /**
@@ -1090,24 +1104,56 @@ class PocketSession(
         consumedMods: String = "",
     ) {
         val (sid, block) = requireBlock()
-        enqueueInput(
-            "client.key",
-            JSONObject()
-                .put("session_id", sid)
-                .put("block_id", block)
-                .put(
-                    "key",
-                    JSONObject()
-                        .put("key", code)
-                        .put("mods", mods)
-                        .put("consumed_mods", consumedMods)
-                        .put("text", text)
-                        .put("unshifted_codepoint", codepoint)
-                        .put("composing", false)
-                        .put("action", "press"),
-                ),
-        ).await()
+        enqueueInput("client.key", keyPayload(sid, block, code, mods, text, codepoint, consumedMods)).await()
     }
+
+    /**
+     * Answers the program in [blockId] of [sessionId] - shown or not - from a notification: [text]
+     * pasted, as the key bar's Paste does, so the terminal brackets it when the program asked for
+     * that, then Enter. False when the pane could not be reached.
+     */
+    suspend fun replyTo(sessionId: String, blockId: String, text: String, enter: Boolean = true): Boolean =
+        sendToPane("reply") {
+            if (text.isNotEmpty()) enqueueInput("block.event", pastePayload(sessionId, blockId, text)).await()
+            if (enter) enqueueInput("client.key", keyPayload(sessionId, blockId, "enter", "", "", 0, "")).await()
+        }
+
+    /** Ctrl+C to the program in [blockId] of [sessionId]: a notification's Interrupt. False when the pane could not be reached. */
+    suspend fun interrupt(sessionId: String, blockId: String): Boolean =
+        sendToPane("interrupt") {
+            enqueueInput("client.key", keyPayload(sessionId, blockId, "key_c", "ctrl", "c", 'c'.code, "")).await()
+        }
+
+    /** Runs [send] for a notification's action: false, not an error, when the connection or the pane is not there. */
+    private suspend fun sendToPane(what: String, send: suspend () -> Unit): Boolean = try {
+        send()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        trace("notification $what failed: ${e.message}")
+        false
+    }
+
+    private fun pastePayload(sid: String, block: String, text: String) = JSONObject()
+        .put("session_id", sid)
+        .put("block_id", block)
+        .put("event", JSONObject().put("type", "paste").put("payload", JSONObject().put("text", text)))
+
+    private fun keyPayload(sid: String, block: String, code: String, mods: String, text: String, codepoint: Int, consumedMods: String) = JSONObject()
+        .put("session_id", sid)
+        .put("block_id", block)
+        .put(
+            "key",
+            JSONObject()
+                .put("key", code)
+                .put("mods", mods)
+                .put("consumed_mods", consumedMods)
+                .put("text", text)
+                .put("unshifted_codepoint", codepoint)
+                .put("composing", false)
+                .put("action", "press"),
+        )
 
     private fun enqueueWrite(text: String, target: Pair<String, String> = requireBlock()): CompletableDeferred<Unit> {
         val (sid, block) = target
@@ -1606,6 +1652,11 @@ class PocketSession(
     /** A pane's own news: a program's status, or the directory its shell moved to. */
     private fun onBlockEvent(sid: String, event: JSONObject) {
         val block = event.optNullableString("block_id") ?: return
+        // Rex sends a bell with an empty payload; an event with none at all is the same bell.
+        if (event.optString("name") == "bell") {
+            _signals.tryEmit(PaneSignal.Bell(sid, block))
+            return
+        }
         val body = event.optJSONObject("payload") ?: return
         val name = event.optString("name")
         when (name) {
@@ -1614,6 +1665,12 @@ class PocketSession(
             "child_exited" -> {
                 setProgress(block, null)
                 onChildExited(block, body)
+                return
+            }
+            "desktop_notification" -> {
+                // OSC 9;4 is a progress bar, which shares OSC 9's number: never a notification.
+                if (body.optString("title").isEmpty() && OSC_PROGRESS.matches(body.optString("body"))) return
+                _signals.tryEmit(PaneSignal.Note(sid, block, body.optString("title"), body.optString("body")))
                 return
             }
         }
@@ -2829,6 +2886,8 @@ const val MAX_TEXT_BYTES = 128 * 1024
 private const val TEXT_PART_BYTES = 48 * 1024
 /** How soon after its program's exit a pane closing is taken to be closed by that exit. */
 private const val EXIT_CLOSES_NS = 5_000_000_000L
+/** OSC 9;4 as Rex sends it in a desktop notification: a progress state 0-4 and, for most, a value. */
+private val OSC_PROGRESS = Regex("4;[0-4](;\\d*)?")
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)

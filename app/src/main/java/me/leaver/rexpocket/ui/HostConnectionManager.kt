@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import me.leaver.rexpocket.core.AttentionLedger
+import me.leaver.rexpocket.core.AlertPlanner
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -27,7 +27,7 @@ internal class HostConnection(val target: SavedHost, cached: List<ListedSession>
     var watch: Job? = null
     var pathJob: Job? = null
     val ready = CompletableDeferred<PocketSession>()
-    val attention = AttentionLedger()
+    val alerts = AlertPlanner()
 }
 
 /**

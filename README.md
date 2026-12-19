@@ -82,7 +82,9 @@ sends with the window, so a pane that spans two rows is drawn that way.
   how far along it is. A bar goes when the program removes it, exits, or stops reporting for 15
   seconds.
 - **Background alerts.** Optional: the app stays connected while it is away and notifies you when a
-  program waits for approval, an answer or a login, or fails. Tap the alert to open that pane.
+  program waits for approval, an answer or a login, fails, finishes, or asks for a notification. A
+  pane has one notification, which **Reply** answers and **Interrupt** stops without opening the
+  app. Tap the alert to open that pane.
 - **Private when you want.** Settings › Security locks the app behind the phone's fingerprint, face or
   screen lock, after the wait you choose, and can block screenshots and the picture in recent apps.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
