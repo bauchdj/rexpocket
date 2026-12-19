@@ -1,0 +1,127 @@
+package me.leaver.rexpocket.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import kotlinx.coroutines.runBlocking
+import me.leaver.rexpocket.core.Desk
+import me.leaver.rexpocket.core.Phase
+import me.leaver.rexpocket.core.ScriptedRex
+import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.data.SavedHost
+import org.junit.Assert.assertEquals
+
+// The whole app on the fake Rex the scenarios in core run on (ScriptedRex), with a desk that made
+// the sessions beforehand: RexPocketApp on the real RexViewModel and HostStore, connecting over a
+// real socket. These tests run on the JVM with Robolectric and on a device.
+
+internal typealias AppRule = AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>
+
+/** True where libghostty is there to draw a pane: on a device, and on a computer that built it. */
+internal fun ghosttyLoads(): Boolean = runCatching { System.loadLibrary("ghostty_jni") }.isSuccess
+
+/** The app, with nothing stored yet: the preferences every setting is read from, emptied. */
+internal fun freshApp(): Application {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    app.getSharedPreferences("rexpocket", Context.MODE_PRIVATE).edit().clear().commit()
+    return app
+}
+
+internal class RexOnDesk(
+    /** The label of each session the desk makes, in order; each has two tabs. */
+    labels: List<String> = listOf("build", "deploy"),
+) : AutoCloseable {
+    val rex = ScriptedRex()
+    private val desk = Desk(rex.endpoint)
+
+    /** Each session the desk made, in order. */
+    val ids: List<String>
+
+    init {
+        ids = runBlocking {
+            desk.connect()
+            labels.map { label ->
+                desk.newSession(tabs = 2).first.also { desk.rename(it, label) }
+            }
+        }
+    }
+
+    /** The labels of [session]'s tabs, in order. */
+    fun tabs(session: String): List<String> = runBlocking { desk.view(session).windows.map { it.label } }
+
+    /** The id of the pane of [session]'s tab number [index]. */
+    fun paneOf(session: String, index: Int): String = runBlocking { desk.view(session).windows[index].blocks.first().id }
+
+    /** Ends [session] at the desk. */
+    fun end(session: String) = runBlocking { desk.destroy(session) }
+
+    val host = SavedHost(id = "desk-host", label = "desk", host = "127.0.0.1", port = rex.endpoint.port, plaintext = true)
+
+    /**
+     * The app as it is after an earlier run: this host saved, and the home the person left it on.
+     * No update check, which would ask GitHub.
+     */
+    fun saveFor(app: Application): HostStore {
+        val store = HostStore(app)
+        store.upsert(host)
+        store.setLastHost(host.id, terminalOpen = false)
+        app.getSharedPreferences("rexpocket", Context.MODE_PRIVATE).edit()
+            .putLong("update.checkedAt", System.currentTimeMillis()).commit()
+        return store
+    }
+
+    override fun close() {
+        desk.close()
+        rex.close()
+    }
+}
+
+/** A view model as Android makes one on a fresh start. */
+internal fun launchedModel(compose: AppRule, app: Application): RexViewModel {
+    lateinit var model: RexViewModel
+    compose.runOnUiThread { model = RexViewModel(app) }
+    return model
+}
+
+/** Waits until [model]'s host with the id [hostId] is live and has [session] in its list. */
+internal fun AppRule.awaitLive(model: RexViewModel, hostId: String, session: String) {
+    try {
+        awaitThat {
+            val st = model.hostStates.value[hostId]
+            st != null && st.phase == Phase.Live && st.sessions.any { it.id == session }
+        }
+    } catch (e: Throwable) {
+        val st = model.hostStates.value[hostId]
+        throw AssertionError("not live on $session: ${st?.phase} ${st?.problem} sessions=${st?.sessions?.map { it.id }}", e)
+    }
+    waitForIdle()
+}
+
+/**
+ * Waits for [condition], letting the main thread run in between. Compose's own waitUntil does not
+ * always let Robolectric's main looper run what the network posted to it once a touch went in.
+ */
+internal fun AppRule.awaitThat(ms: Long = CONNECT_MS, condition: () -> Boolean) {
+    val until = System.currentTimeMillis() + ms
+    while (true) {
+        waitForIdle()
+        if (condition()) return
+        if (System.currentTimeMillis() > until) throw AssertionError("still waiting after $ms ms")
+        Thread.sleep(20)
+    }
+}
+
+/** Watches [model] for [ms] and fails as soon as the terminal comes up. */
+internal fun AppRule.assertStaysHome(model: RexViewModel, ms: Long = 2_000) {
+    val until = System.currentTimeMillis() + ms
+    while (System.currentTimeMillis() < until) {
+        waitForIdle()
+        assertEquals("the app went to the terminal on its own", Route.Home, model.terminalUi.value.route)
+        Thread.sleep(50)
+    }
+}
+
+internal const val CONNECT_MS = 15_000L
