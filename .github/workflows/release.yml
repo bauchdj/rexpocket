@@ -61,6 +61,9 @@ concurrency:
 
 jobs:
   release:
+    # Upstream's own release, signed with upstream's key: the fork's version tags
+    # (v<major>.<minor>.<patch>) match `v*` too and must never run it there.
+    if: github.repository == 'leizhiyuan/rexpocket'
     name: Build, Sign & Publish
     runs-on: ubuntu-latest
     timeout-minutes: 60
