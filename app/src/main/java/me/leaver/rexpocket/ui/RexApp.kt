@@ -81,6 +81,9 @@ fun RexPocketApp(model: RexViewModel) {
     val tailnetError by model.tailnetError.collectAsState()
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
+    val homeFilter by model.homeFilter.collectAsState()
+    val activityPrefs by model.activityPrefs.collectAsState()
+    val seenMarks by model.seenMarks.collectAsState()
     val alerts by model.alerts.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
     val background by model.background.collectAsState()
@@ -187,10 +190,18 @@ fun RexPocketApp(model: RexViewModel) {
                         tailnetName = tailscale.backend.displayName,
                         opening = opening,
                         cachedHome = model::cachedHome,
+                        filter = homeFilter,
+                        onHomeFilter = model::setHomeFilter,
+                        activityPrefs = activityPrefs,
+                        onActivityPrefs = model::setActivityPrefs,
+                        seenMarks = seenMarks,
+                        onMarkSeen = { hostId, blockIds -> model.markSeen(hostId, blockIds) },
+                        onRestoreSeen = model::restoreSeen,
                         onBrowse = model::browseHome,
                         onConnect = { model.connect(it) },
                         onOpenSession = model::openSessionOn,
                         onOpenTab = model::openTabOn,
+                        onOpenPane = model::openPaneOn,
                         onNewSession = model::createSessionOn,
                         onNewTab = model::newTabOn,
                         onDisconnect = model::disconnect,

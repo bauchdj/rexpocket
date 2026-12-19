@@ -2,8 +2,10 @@ package me.leaver.rexpocket.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -52,8 +59,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -67,18 +77,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterIsInstance
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.BlockInfo
+import me.leaver.rexpocket.core.ActivityGroup
+import me.leaver.rexpocket.core.ActivitySection
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
-import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.SeenCheck
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.tabProgress
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TabAttention
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.paneRecords
-import me.leaver.rexpocket.core.summarizeStatus
+import me.leaver.rexpocket.core.markCovers
+import me.leaver.rexpocket.core.markable
+import me.leaver.rexpocket.core.tabAttention
+import me.leaver.rexpocket.core.tabDetails
 import me.leaver.rexpocket.data.CachedHome
+import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.SavedHost
 
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
@@ -104,7 +120,7 @@ private data class HomeSession(
     val session: ListedSession,
     val view: SessionView?,
     val tabs: List<WindowInfo>,
-    val activity: Boolean,
+    val chip: ActivityGroup?,
     val fresh: Boolean,
     val settled: Boolean,
 )
@@ -117,12 +133,14 @@ internal fun isSessionSettled(state: PocketState, displayPhase: Phase, sessionId
     state.hasFreshView(sessionId) ||
         (displayPhase == Phase.Live && state.phase == Phase.Reconnecting && sessionId in state.views)
 
-/**
- * A pane that is working or waiting is what the eye filters on: its working and blocked records,
- * whatever its summary shows (a pane whose child record is done while the root works is done).
- */
-private fun PocketState.activityOf(block: BlockInfo): ProgramRecord? =
-    summarizeStatus(paneRecords(this, block.id).filter { it.state == "working" || it.state == "blocked" })
+/** A tab of a host, for its sheet and its Status details. */
+private data class TabRef(val hostId: String, val sessionId: String, val windowId: String)
+
+/** The panes of [windows] with a done, failed or idle report not seen yet. */
+private fun unseenPanes(state: PocketState, seen: SeenCheck, windows: List<WindowInfo>): List<String> =
+    windows.flatMap { it.blocks }.mapNotNull { block ->
+        block.id.takeIf { paneRecords(state, block.id).any { record -> markable(record) && !seen(block.id, record) } }
+    }
 
 /** The folds of the list, as one saveable value: which hosts and sessions are open. */
 private val StringSetSaver = Saver<Set<String>, List<String>>(
@@ -152,10 +170,23 @@ internal fun HomeScreen(
     tailnetName: String,
     opening: Opening?,
     cachedHome: (String) -> CachedHome,
+    /** Which list shows: every host's tree, the Activity view, Needs you or Running. */
+    filter: HomeFilter,
+    onHomeFilter: (HomeFilter) -> Unit,
+    /** The Activity view's arrangement and Include idle. */
+    activityPrefs: ActivityPrefs,
+    onActivityPrefs: (ActivityPrefs) -> Unit,
+    /** Which done and failed panes were seen, by host and pane ([HomeMarks.key]). */
+    seenMarks: Map<String, String>,
+    /** Marks panes seen; gives back the marks they had, for the Undo. */
+    onMarkSeen: (hostId: String, blockIds: List<String>) -> Map<String, String?>,
+    onRestoreSeen: (Map<String, String?>) -> Unit,
     onBrowse: () -> Unit,
     onConnect: (SavedHost) -> Unit,
     onOpenSession: (SavedHost, String) -> Unit,
     onOpenTab: (SavedHost, String, String) -> Unit,
+    /** Opens one pane of a tab: an activity row opens the pane whose program reported. */
+    onOpenPane: (SavedHost, String, String, String) -> Unit,
     onNewSession: (SavedHost) -> Unit,
     onNewTab: (SavedHost, String) -> Unit,
     onDisconnect: (String) -> Unit,
@@ -169,11 +200,28 @@ internal fun HomeScreen(
 ) {
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
     var hostFilterOpen by remember { mutableStateOf(false) }
+    // The tab whose sheet is open, and the one whose Status details are.
+    var tabSheet by remember { mutableStateOf<TabRef?>(null) }
+    var statusDetails by remember { mutableStateOf<TabRef?>(null) }
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val snackScope = rememberCoroutineScope()
+    // One message at a time, the newest: an Undo belongs to what was just done.
+    fun snack(message: String, action: String? = null, onAction: () -> Unit = {}) {
+        snackScope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(message, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
+    fun seenOn(hostId: String): SeenCheck = { block, record -> markCovers(seenMarks[HomeMarks.key(hostId, block)], record) }
+    val markSeen: (String, List<String>) -> Unit = { hostId, blocks ->
+        val before = onMarkSeen(hostId, blocks)
+        snack(context.getString(R.string.home_marked_seen), context.getString(R.string.action_undo)) { onRestoreSeen(before) }
+    }
     // What the person was looking at survives the window being rebuilt under it, which a resize in
     // a free-form window does: the search stays open on its query, and the folds stay folded.
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var activeOnly by rememberSaveable { mutableStateOf(false) }
     var hostFilter by rememberSaveable(stateSaver = HostFilterSaver) { mutableStateOf(HostFilter()) }
     var collapsedHosts by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
     var collapsedSessions by rememberSaveable(stateSaver = StringSetSaver) { mutableStateOf(emptySet<String>()) }
@@ -211,7 +259,8 @@ internal fun HomeScreen(
         }
         // Visibility is independent from the connections and alerts owned by the model.
         val visibleHosts = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
-        val rows = visibleHosts.mapNotNull { host ->
+        // The tree is the All list; a filter lists rows of its own.
+        val rows: List<Pair<SavedHost, List<HomeSession>>> = if (filter != HomeFilter.All) emptyList() else visibleHosts.mapNotNull { host ->
             val state = hostStates[host.id] ?: PocketState()
             val displayPhase = settledPhases[host.id] ?: state.phase
             val cached = cachedHome(host.id)
@@ -220,25 +269,57 @@ internal fun HomeScreen(
             val sessions = allSessions.mapNotNull { session ->
                 val view = state.views[session.id] ?: cached.views[session.id]
                 val tabs = view?.windows.orEmpty()
-                val sessionActivity = tabs.any { window -> window.blocks.any { state.activityOf(it) != null } }
-                if (activeOnly && !sessionActivity) return@mapNotNull null
                 val labelMatch = hostMatch || session.label.lowercase().contains(q)
-                // The eye keeps the tabs that are doing something; search then narrows by name.
-                val activeTabs = if (activeOnly) tabs.filter { window -> window.blocks.any { state.activityOf(it) != null } } else tabs
-                val shownTabs = if (labelMatch || view == null) activeTabs else activeTabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
+                val shownTabs = if (labelMatch || view == null) tabs else tabs.filter { tabTitle(view, it, state).text.lowercase().contains(q) }
                 if (!labelMatch && shownTabs.isEmpty()) return@mapNotNull null
                 val fresh = state.hasFreshView(session.id)
                 val settled = isSessionSettled(state, displayPhase, session.id)
-                HomeSession(session, view, shownTabs, sessionActivity, fresh = fresh, settled = settled)
+                HomeSession(session, view, shownTabs, sessionChip(tabs, state, seenOn(host.id)), fresh = fresh, settled = settled)
             }
-            if (sessions.isEmpty() && (activeOnly || !hostMatch)) return@mapNotNull null
+            if (sessions.isEmpty() && !hostMatch) return@mapNotNull null
             host to sessions
         }
+        // The filters list the connected hosts the host filter shows: only a live connection hears a host's programs.
+        val connectedHosts = visibleHosts.filter { it.id in hostStates }
+        // Hosts the filters do not hear: not connected, or asked to and not getting through (a
+        // connection that failed, or keeps dialing and says why). One just on its way is not.
+        val unheard = visibleHosts.filter { host ->
+            val st = hostStates[host.id]
+            st == null || (st.phase != Phase.Live && (st.phase == Phase.Failed || st.problem != null))
+        }
+        val needsYou = connectedHosts.sumOf { h -> filterSections(hostStates.getValue(h.id), HomeFilter.NeedsYou, seenOn(h.id)).sumOf { it.items.size } }
+        val running = connectedHosts.sumOf { h -> filterSections(hostStates.getValue(h.id), HomeFilter.Running, seenOn(h.id)).sumOf { it.items.size } }
+        val filtered: Map<String, List<ActivitySection>> = if (filter == HomeFilter.All) {
+            emptyMap()
+        } else {
+            connectedHosts.associate { h ->
+                val st = hostStates.getValue(h.id)
+                h.id to searched(filterSections(st, filter, seenOn(h.id), activityPrefs), st, query)
+            }
+        }
+        // What a filtered row's buttons do, on its host.
+        fun opsFor(host: SavedHost) = AttentionOps(
+            open = { item -> onOpenPane(host, item.sessionId, item.window.id, item.block.id) },
+            manage = { item -> onBrowse(); tabSheet = TabRef(host.id, item.sessionId, item.window.id) },
+            dismiss = { item ->
+                hostStates[host.id]?.let { st ->
+                    unseenPanes(st, seenOn(host.id), listOf(item.window)).takeIf { it.isNotEmpty() }?.let { markSeen(host.id, it) }
+                }
+            },
+        )
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().imePadding()) {
             if (searchOpen) {
                 SearchBar(query = query, focus = focus, onQuery = { query = it }, onClose = closeSearch)
             }
+            FilterChips(
+                filter = filter,
+                needsYou = needsYou,
+                running = running,
+                onFilter = { onBrowse(); onHomeFilter(it) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 4.dp),
+                partial = unheard.isNotEmpty(),
+            )
             Box(Modifier.weight(1f)) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
@@ -251,6 +332,20 @@ internal fun HomeScreen(
                         bottom = if (searchOpen) 16.dp else navBottom + 104.dp,
                     ),
                 ) {
+                    if (filter != HomeFilter.All) {
+                        filteredHome(
+                            filter = filter,
+                            prefs = activityPrefs,
+                            onPrefs = onActivityPrefs,
+                            hosts = connectedHosts.map { h -> FilteredHost(h, hostStates.getValue(h.id), seenOn(h.id), filtered.getValue(h.id)) },
+                            searching = q.isNotEmpty(),
+                            unheard = unheard,
+                            connected = { it in hostStates },
+                            opsFor = { opsFor(it) },
+                            onConnect = onConnect,
+                            onRetry = onRetry,
+                        )
+                    }
                     rows.forEachIndexed { index, (host, sessions) ->
                         val state = hostStates[host.id] ?: PocketState()
                         val displayPhase = settledPhases[host.id] ?: state.phase
@@ -317,7 +412,9 @@ internal fun HomeScreen(
                                                 state = state,
                                                 opening = sessionOpening,
                                                 open = detail && row.settled && selectedHostId == host.id && state.activeSessionId == row.session.id,
+                                                seen = seenOn(host.id),
                                                 onOpen = { windowId -> onOpenTab(host, row.session.id, windowId) },
+                                                onManage = { windowId -> onBrowse(); tabSheet = TabRef(host.id, row.session.id, windowId) },
                                             )
                                         }
                                         Spacer(Modifier.height(4.dp))
@@ -326,19 +423,17 @@ internal fun HomeScreen(
                             }
                         }
                     }
-                    if (rows.isEmpty()) {
+                    if (filter == HomeFilter.All && rows.isEmpty()) {
                         item(key = "no-matching-hosts") {
                             NotFound(
                                 text = stringResource(when {
                                     visibleHosts.isEmpty() && hostFilter.mode == HostFilterMode.Online -> R.string.host_filter_no_online
                                     visibleHosts.isEmpty() && hostFilter.mode == HostFilterMode.Selected -> R.string.host_filter_no_selected
-                                    activeOnly -> R.string.no_activity
                                     else -> R.string.search_none
                                 }),
                                 onReset = {
                                     onBrowse()
                                     hostFilter = hostFilter.copy(mode = HostFilterMode.All)
-                                    activeOnly = false
                                     closeSearch()
                                 },
                             )
@@ -346,7 +441,7 @@ internal fun HomeScreen(
                     }
                     // The list is the only place a host is added from, so the way to add one is at
                     // the end of it - above it, there is nothing until a host exists.
-                    if (!searchOpen && hosts.isNotEmpty()) {
+                    if (!searchOpen && filter == HomeFilter.All && hosts.isNotEmpty()) {
                         item(key = "add-host") {
                             Spacer(Modifier.height(12.dp))
                             AddHostRow(onClick = { onBrowse(); onAddHost() })
@@ -355,22 +450,16 @@ internal fun HomeScreen(
                     }
                 }
                 if (!searchOpen) {
-                    val hasAnyActivity = hostStates.values.any { st ->
-                        st.phase == Phase.Live && st.views.values.any { v ->
-                            v.windows.any { w -> w.blocks.any { st.activityOf(it) != null } }
-                        }
-                    }
                     FloatingControls(
-                        activeOnly = activeOnly,
-                        hasAnyActivity = hasAnyActivity,
                         hostFilterMode = hostFilter.mode,
                         onHostFilter = { onBrowse(); hostFilterOpen = true },
                         onSettings = { onBrowse(); onOpenSettings() },
-                        onEye = { onBrowse(); activeOnly = !activeOnly },
                         onSearch = { onBrowse(); searchOpen = true },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
+                // Clear of the floating controls while they are up.
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (searchOpen) 8.dp else navBottom + 96.dp))
             }
         }
     }
@@ -384,6 +473,36 @@ internal fun HomeScreen(
             onToggle = { hostFilter = hostFilter.toggle(it, hosts.map { host -> host.id }) },
             onDismiss = { hostFilterOpen = false },
         )
+    }
+
+    tabSheet?.let { ref ->
+        val host = hosts.firstOrNull { it.id == ref.hostId }
+        val state = hostStates[ref.hostId]
+        val view = state?.views?.get(ref.sessionId)
+        val window = view?.windows?.firstOrNull { it.id == ref.windowId }
+        if (host != null && state != null && view != null && window != null) {
+            val unseen = unseenPanes(state, seenOn(host.id), listOf(window))
+            ActionSheet(onDismiss = { tabSheet = null }, title = tabTitle(view, window, state).text) {
+                Group {
+                    SheetItem(stringResource(R.string.home_action_open), icon = R.drawable.ic_open_in_new) {
+                        onOpenTab(host, ref.sessionId, ref.windowId)
+                    }
+                    if (unseen.isNotEmpty()) {
+                        SheetItem(stringResource(R.string.home_mark_seen), icon = R.drawable.ic_check) { markSeen(host.id, unseen) }
+                    }
+                    SheetItem(stringResource(R.string.status_details), icon = R.drawable.ic_eye) { statusDetails = ref }
+                }
+            }
+        }
+    }
+
+    statusDetails?.let { ref ->
+        val state = hostStates[ref.hostId]
+        val view = state?.views?.get(ref.sessionId)
+        val details = state?.let { tabDetails(it, ref.windowId) { block -> seenMarks[HomeMarks.key(ref.hostId, block)] } }
+        if (state != null && view != null && details != null) {
+            StatusDetailsSheet(tabTitle(view, details.window, state).text, details) { statusDetails = null }
+        }
     }
 
     menuHost?.let { host ->
@@ -565,7 +684,7 @@ private fun HostStatus(
 
 /**
  * A session under its host, as the reference writes it: a quiet group label with its tab count, the
- * plus that makes a tab in it, and the fold. A blue dot says something in it is working.
+ * plus that makes a tab in it, and the fold. A chip says its most pressing state.
  */
 @Composable
 private fun SessionHeader(
@@ -598,9 +717,9 @@ private fun SessionHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (row.activity) {
+            row.chip?.let {
                 Spacer(Modifier.width(8.dp))
-                Dot(Colors.accent, 6.dp)
+                StateChip(it)
             }
             if (detail != null) {
                 Spacer(Modifier.width(8.dp))
@@ -628,14 +747,19 @@ private fun TabCard(
     opening: Opening?,
     /** True for the session whose tab the pane beside the list is showing. */
     open: Boolean,
+    /** Tells whether one report of a pane was seen, as the home's marks have it. */
+    seen: SeenCheck,
     onOpen: (String) -> Unit,
+    onManage: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)) {
         row.tabs.forEachIndexed { index, window ->
             if (index > 0) {
                 Box(Modifier.padding(start = KEY_TEXT).fillMaxWidth().height(1.dp).background(Colors.line))
             }
-            val activity = window.blocks.firstNotNullOfOrNull { state.activityOf(it) }
+            // What is news; failing that, a done or failed report that was seen, said quietly.
+            val fresh = tabAttention(window, state, seen)
+            val attention = fresh ?: tabAttention(window, state)
             val focusedBlockId = window.focusedBlock()?.id
             val directory = focusedBlockId?.let { state.directories[it]?.displayPath }
             TabRow(
@@ -643,12 +767,14 @@ private fun TabCard(
                 directory = directory,
                 window = window,
                 state = state,
-                activity = activity,
+                attention = attention,
+                seen = fresh == null && attention != null,
                 enabled = row.fresh,
                 settled = row.settled,
                 opening = opening?.blocks(Opening.Existing(hostId, row.session.id, window.id)) == true,
                 open = open && window.id == state.view?.activeWindowId,
                 onOpen = { onOpen(window.id) },
+                onManage = { onManage(window.id) },
             )
         }
     }
@@ -660,45 +786,56 @@ private fun TabCard(
  * compact attention/multi-pane subtitle only when relevant.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun TabRow(
     title: TabTitle,
     directory: String?,
     window: WindowInfo,
     state: PocketState,
-    activity: ProgramRecord?,
+    /** What the tab is doing: its most pressing report that is news, else a seen one (see [seen]); null if none. */
+    attention: TabAttention?,
+    /** True for a done or failed tab whose report was seen: no dot, its word quiet. */
+    seen: Boolean,
     enabled: Boolean,
     settled: Boolean,
     opening: Boolean,
     /** True for the tab the pane beside the list is showing. */
     open: Boolean,
     onOpen: () -> Unit,
+    /** Opens the tab's sheet: a long press, and TalkBack's action. */
+    onManage: () -> Unit,
 ) {
     val selected = stringResource(R.string.state_selected)
-    val busy = activity != null
-    val waitingWord = activity?.takeIf { it.state == "blocked" }?.let { statusWord(it) }
+    val manageLabel = stringResource(R.string.manage_actions_for, title.text)
     // The working directory rides beside the title when it says something the title does not.
     val inlinePath = directory?.takeIf { !title.fromDirectory && !title.text.contains(it) }
-    val secondaryText = buildList {
-        if (window.blocks.size > 1) add(pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size))
-        activity?.let { statusWord(it) }?.let { add(it) }
-    }.joinToString(" · ")
+    val detail = tabDetail(window.blocks.size, attention, seen)
+    val message = attention?.takeIf { !seen && (it.group == ActivityGroup.Waiting || it.group == ActivityGroup.Failed) }?.record?.msg?.let(::firstLine)
     val progress = tabProgress(window, state.progress)
 
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .background(if (open) Colors.keyOn else Color.Transparent)
             .alpha(if (settled) 1f else 0.6f)
-            .clickable(enabled = enabled && !opening, role = Role.Button, onClick = onOpen)
-            .semantics { if (open) stateDescription = selected }
+            .combinedClickable(
+                enabled = enabled && !opening,
+                role = Role.Button,
+                onLongClickLabel = manageLabel,
+                onLongClick = onManage,
+                onClick = onOpen,
+            )
+            .semantics {
+                if (open) stateDescription = selected
+                customActions = listOf(CustomAccessibilityAction(manageLabel) { onManage(); true })
+            }
             .padding(start = KEY_MARK, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
             val surface = if (open) Colors.keyOn else Colors.surface
             TabPaneIcons(window, state, size = TILE, outline = surface)
-            if (busy) {
-                Dot(if (activity.state == "blocked") Colors.amber else Colors.accent, 8.dp,
-                    Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
+            if (attention != null && !seen) {
+                Dot(activityTint(attention.group), 8.dp, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), ring = surface)
             }
         }
         Spacer(Modifier.width(KEY_TEXT - KEY_MARK - TILE))
@@ -722,17 +859,24 @@ private fun TabRow(
                     )
                 }
             }
-            if (secondaryText.isNotEmpty()) {
+            if (detail.isNotEmpty()) {
                 Text(
-                    secondaryText,
-                    color = when {
-                        waitingWord != null -> Colors.amber
-                        busy -> Colors.accent
-                        else -> Colors.muted
-                    },
+                    detail,
+                    color = Colors.muted,
                     fontSize = TextStyles.label,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (message != null) {
+                Text(
+                    message,
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(Colors.key)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
             if (progress != null) ProgressLine(progress, Modifier.padding(top = 6.dp, end = 8.dp))
@@ -790,22 +934,16 @@ private fun NotFound(text: String, onReset: () -> Unit) {
 
 /**
  * Bottom floating controls inspired by Rex iOS in Material 3 style: a standalone circular Settings
- * button on the bottom-left, paired with a Search + Filter pill and a standalone circular Active-only
- * Eye button (with a live activity dot) on the bottom-right.
+ * button on the bottom-left, paired with a Search + Filter pill on the bottom-right.
  */
 @Composable
 private fun FloatingControls(
-    activeOnly: Boolean,
-    hasAnyActivity: Boolean,
     hostFilterMode: HostFilterMode,
     onHostFilter: () -> Unit,
     onSettings: () -> Unit,
-    onEye: () -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val on = stringResource(R.string.filter_on)
-    val off = stringResource(R.string.filter_off)
     val filtered = hostFilterMode != HostFilterMode.All
     val filterLabel = hostFilterLabel(hostFilterMode)
     Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = PAGE, vertical = 16.dp)) {
@@ -843,26 +981,6 @@ private fun FloatingControls(
                     size = 48.dp,
                     iconSize = 24.dp,
                 )
-            }
-            Box {
-                RoundButton(
-                    if (activeOnly) R.drawable.ic_eye_filled else R.drawable.ic_eye,
-                    stringResource(R.string.action_show_active),
-                    onEye,
-                    modifier = Modifier.floating().semantics { stateDescription = if (activeOnly) on else off },
-                    tint = if (activeOnly) Colors.accent else Colors.ink,
-                    plate = if (activeOnly) Colors.keyOn else null,
-                    size = 56.dp,
-                    iconSize = 24.dp,
-                )
-                if (hasAnyActivity && !activeOnly) {
-                    Dot(
-                        Colors.accent,
-                        8.dp,
-                        Modifier.align(Alignment.TopEnd).offset((-8).dp, 8.dp),
-                        ring = Colors.raised,
-                    )
-                }
             }
         }
     }
