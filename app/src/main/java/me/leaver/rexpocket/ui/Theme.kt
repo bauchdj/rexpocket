@@ -38,6 +38,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.TextSize
@@ -338,10 +339,41 @@ object Colors {
     var terminalPreset by mutableStateOf(TerminalThemePreset.Auto)
         private set
 
-    internal fun use(dark: Boolean, preset: TerminalThemePreset = TerminalThemePreset.Auto) {
+    /**
+     * Settings › Themes › Terminal colours: the pane's own appearance, which can be set apart from
+     * the app's, a dark terminal in a light app or the other way round. Only the pane follows it;
+     * [TerminalColors.MatchApp] is the theme's own terminal colours, preset or not.
+     */
+    var terminalColors by mutableStateOf(TerminalColors.MatchApp)
+        private set
+
+    /** The terminal's default colours for the pane's appearance; see [terminalTheme]. */
+    internal fun paneColors(): TerminalThemeColors = when (terminalColors) {
+        TerminalColors.MatchApp -> terminalPreset.colors(isDark)
+        TerminalColors.Dark -> TerminalThemePreset.Auto.colors(dark = true)
+        TerminalColors.Light -> TerminalThemePreset.Auto.colors(dark = false)
+    }
+
+    /** The pane's paper while a terminal is on it: [terminal], or the other appearance's. */
+    val pane: Color get() = paneColors().background
+
+    /** Secondary words drawn on [pane], such as the line a pane shows before its first picture. */
+    val paneMuted: Color
+        get() = when (terminalColors) {
+            TerminalColors.MatchApp -> palette.muted
+            TerminalColors.Dark -> Dark.muted
+            TerminalColors.Light -> Light.muted
+        }
+
+    internal fun use(
+        dark: Boolean,
+        preset: TerminalThemePreset = TerminalThemePreset.Auto,
+        colors: TerminalColors = TerminalColors.MatchApp,
+    ) {
         val next = preset.palette ?: if (dark) Dark else Light
         if (palette != next) palette = next
         if (terminalPreset != preset) terminalPreset = preset
+        if (terminalColors != colors) terminalColors = colors
     }
 }
 
@@ -351,13 +383,16 @@ object Colors {
  * press, a dialog, a menu - look like the rest of the app.
  *
  * [textSize] scales the app's text on top of the phone's font size, live as well: see
- * [AppTextScale]. The terminal's text is drawn by its own view and does not follow.
+ * [AppTextScale]. The terminal's text is drawn by its own view and does not follow. The pane's
+ * colours follow [terminalColors] (see [Colors.terminalColors]) instead of the theme when it is
+ * not [TerminalColors.MatchApp].
  */
 @Composable
 fun RexTheme(
     designMode: DesignMode,
     themePreset: TerminalThemePreset = TerminalThemePreset.Auto,
     textSize: TextSize = TextSize.System,
+    terminalColors: TerminalColors = TerminalColors.MatchApp,
     content: @Composable () -> Unit,
 ) {
     val designDark = when (designMode) {
@@ -382,7 +417,7 @@ fun RexTheme(
             surfaceContainerHighest = p.key, error = p.danger, scrim = p.scrim,
         )
     }
-    SideEffect { Colors.use(dark, themePreset) }
+    SideEffect { Colors.use(dark, themePreset, terminalColors) }
     SystemBarAppearance(dark)
     val fontScale = textSize.fontScale(LocalDensity.current.fontScale)
     CompositionLocalProvider(LocalTextScale provides fontScale) {
@@ -609,7 +644,7 @@ internal fun TerminalThemePreset.colors(dark: Boolean): TerminalThemeColors = wh
 }
 
 internal fun terminalTheme(): TerminalTheme {
-    val c = Colors.terminalPreset.colors(Colors.isDark)
+    val c = Colors.paneColors()
     return TerminalTheme(
         foreground = c.foreground.toArgb(),
         background = c.background.toArgb(),
