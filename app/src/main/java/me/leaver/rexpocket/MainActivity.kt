@@ -1,15 +1,25 @@
 package me.leaver.rexpocket
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.diagnostics.Diagnostics
+import me.leaver.rexpocket.ui.AuthResult
+import me.leaver.rexpocket.ui.LockGate
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
+import me.leaver.rexpocket.ui.rememberDeviceAuthenticator
 
 class MainActivity : ComponentActivity() {
     private val model: RexViewModel by viewModels()
@@ -30,7 +40,34 @@ class MainActivity : ComponentActivity() {
         Diagnostics.install(this)
         // A tapped alert opens its pane; a recreated activity has already acted on its intent.
         if (savedInstanceState == null) acceptAlert(intent)
-        setContent { RexPocketApp(model) }
+        // The hosts start connecting now, not after the first frame or the app lock's prompt: the
+        // app itself is left out of the composition while locked. Once per view model.
+        model.restore()
+        // Block screenshots is FLAG_SECURE on the window: screenshots, screen recordings and the
+        // picture in recent apps show nothing of the app. With the app lock on, recent apps get no
+        // picture either (Android 13 and later). Followed as the settings change.
+        lifecycleScope.launch {
+            model.security.collect { prefs ->
+                if (prefs.blockScreenshots) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(prefs.recentsPicture)
+            }
+        }
+        setContent {
+            // Outside the lock gate, which leaves the app out of the composition while locked: the
+            // hosts keep their foreground state (and so their background behaviour) either way.
+            LifecycleStartEffect(model) {
+                model.setForeground(true)
+                onStopOrDispose { model.setForeground(false) }
+            }
+            val locked by model.locked.collectAsState()
+            LockGate(
+                locked = locked,
+                authenticate = rememberDeviceAuthenticator(),
+                onAsking = model::lockAsking,
+                onResult = { result -> if (result == AuthResult.Confirmed) model.unlocked() else model.lockNotConfirmed() },
+            ) { RexPocketApp(model) }
+        }
     }
 
     private fun acceptAlert(intent: Intent) {
@@ -49,11 +86,18 @@ class MainActivity : ComponentActivity() {
     // moment it happens belongs in the diagnostics next to the node's own log.
     override fun onStart() {
         super.onStart()
-        if (activityOwners.current === this) Diagnostics.event(LIFECYCLE_TAG, "foreground")
+        if (activityOwners.current === this) {
+            Diagnostics.event(LIFECYCLE_TAG, "foreground")
+            // Back after long enough away, with the app lock on: locked until the phone says who it is.
+            model.lockBack()
+        }
     }
 
     override fun onStop() {
-        if (activityOwners.current === this) Diagnostics.event(LIFECYCLE_TAG, "background")
+        if (activityOwners.current === this) {
+            Diagnostics.event(LIFECYCLE_TAG, "background")
+            model.lockAway()
+        }
         super.onStop()
     }
 
