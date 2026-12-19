@@ -80,6 +80,7 @@ fun RexPocketApp(model: RexViewModel) {
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val homeFilter by model.homeFilter.collectAsState()
+    val launchTemplates by model.launchTemplates.collectAsState()
     val activityPrefs by model.activityPrefs.collectAsState()
     val seenMarks by model.seenMarks.collectAsState()
     val alerts by model.alerts.collectAsState()
@@ -195,6 +196,9 @@ fun RexPocketApp(model: RexViewModel) {
                         onOpenPane = model::openPaneOn,
                         onNewSession = model::createSessionOn,
                         onNewTab = model::newTabOn,
+                        launchTemplates = launchTemplates,
+                        onLaunchTemplates = model::setLaunchTemplates,
+                        onRunTemplate = model::runTemplate,
                         onDisconnect = model::disconnect,
                         onRetry = model::retryNow,
                         onProbePath = model::probeTailnetPath,
@@ -271,6 +275,8 @@ fun RexPocketApp(model: RexViewModel) {
                     onOpenSession = { model.openSession(epoch, it) },
                     onOpenTab = { sessionId, windowId -> model.openTab(epoch, sessionId, windowId) },
                     onNewTab = { sessionId -> model.newTab(epoch, sessionId) },
+                    templates = terminalHostId?.let { launchTemplates[it] }.orEmpty(),
+                    onTemplates = { next -> terminalHostId?.let { model.setLaunchTemplates(it, next) } },
                     watchPane = { model.watchPane(epoch, target, it) },
                     onRetry = { terminalHostId?.let(model::retryNow) },
                     onDismissNotice = { model.dismissNotice(epoch, it) },

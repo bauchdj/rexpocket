@@ -705,19 +705,17 @@ class PocketSession(
         }
     }
 
-    suspend fun createShell(label: String?) {
-        val body = JSONObject().put(
-            "initial_windows",
-            JSONArray().put(
-                JSONObject().put(
-                    "layout",
-                    JSONObject().put(
-                        "block",
-                        JSONObject().put("flavor", "com.superlogical.terminal.shell"),
-                    ),
-                ),
+    /** Creates a session with one tab, a shell or [template]'s tab (see [LaunchTemplate]), and shows it. */
+    suspend fun createShell(label: String?, template: LaunchTemplate? = null) {
+        val window = JSONObject().put(
+            "layout",
+            JSONObject().put(
+                "block",
+                template?.block() ?: JSONObject().put("flavor", "com.superlogical.terminal.shell"),
             ),
         )
+        template?.tabLabel?.takeIf { it.isNotEmpty() }?.let { window.put("window_label", it) }
+        val body = JSONObject().put("initial_windows", JSONArray().put(window))
         if (!label.isNullOrBlank()) body.put("label", label.trim())
         val client = liveClient()
         val id = structure.withLock {
@@ -732,22 +730,24 @@ class PocketSession(
         openSession(id)
     }
 
-    /** Makes a tab and shows it on the phone; the desktop stays on the tab it has. */
-    suspend fun newWindow() {
+    /**
+     * Makes a tab and shows it on the phone; the desktop stays on the tab it has. With [template],
+     * the tab starts in its directory running its command, labelled with its name.
+     */
+    suspend fun newWindow(template: LaunchTemplate? = null) {
         val sid = requireSession()
-        val made = rpc(
-            "session.new_window",
-            JSONObject()
-                .put("session_id", sid)
-                .put("focus", false)
-                .put(
-                    "layout",
-                    JSONObject().put(
-                        "block",
-                        JSONObject().put("flavor", "com.superlogical.terminal.shell"),
-                    ),
+        val body = JSONObject()
+            .put("session_id", sid)
+            .put("focus", false)
+            .put(
+                "layout",
+                JSONObject().put(
+                    "block",
+                    template?.block() ?: JSONObject().put("flavor", "com.superlogical.terminal.shell"),
                 ),
-        )
+            )
+        template?.tabLabel?.takeIf { it.isNotEmpty() }?.let { body.put("window_label", it) }
+        val made = rpc("session.new_window", body)
         val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
         places[sid] = block
         // The view event that announces the tab may already have come; this one surely has it.

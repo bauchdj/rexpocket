@@ -91,6 +91,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
+import me.leaver.rexpocket.core.LaunchTemplate
 import me.leaver.rexpocket.core.keyPressFor
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
@@ -180,6 +181,8 @@ internal sealed interface Sheet {
     data object Actions : Sheet
     data object Navigator : Sheet
     data object CommandPalette : Sheet
+    /** New tab: a blank tab, one of the host's launch templates, or Add template…. */
+    data object NewTab : Sheet
     data class PaneActions(val blockId: String) : Sheet
 }
 
@@ -193,6 +196,9 @@ internal fun TermScreen(
     onOpenSession: (String) -> Unit,
     onOpenTab: (sessionId: String, windowId: String) -> Unit = { sessionId, _ -> onOpenSession(sessionId) },
     onNewTab: (sessionId: String) -> Unit = { sessionId -> onOpenSession(sessionId) },
+    /** The host's launch templates, which New tab offers; and saving them, for Add template… (null leaves it out). */
+    templates: List<LaunchTemplate> = emptyList(),
+    onTemplates: ((List<LaunchTemplate>) -> Unit)? = null,
     watchPane: (String) -> Flow<TerminalFeed>,
     onRetry: () -> Unit,
     onDismissNotice: (Long) -> Unit,
@@ -240,6 +246,7 @@ internal fun TermScreen(
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var gridTabActions by remember { mutableStateOf<TabActionTarget?>(null) }
     var gridSessionActionsId by remember { mutableStateOf<String?>(null) }
+    var addingTemplate by remember { mutableStateOf(false) }
     var mods by remember(keyBarShift, keyBarAlt) { mutableStateOf(KeyModifiers()) }
     var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
@@ -625,7 +632,7 @@ internal fun TermScreen(
             if (view != null && tab != null) {
                 val activeTabTitle = tabTitle(view, tab, state).text
                 Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { onAct { newWindow() } }
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { sheet = Sheet.NewTab }
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Tab, tab.id, tab.label)
                     }
@@ -675,6 +682,10 @@ internal fun TermScreen(
                 }
                 if (view != null) {
                     add(PaletteCommand(tabsGroup, stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, keywords = "new tab window") { onAct { newWindow() } })
+                    // Each launch template of the host, as New tab's sheet offers them.
+                    templates.forEach { t ->
+                        add(PaletteCommand(tabsGroup, stringResource(R.string.palette_new_tab_template, t.name), icon = R.drawable.ic_command, keywords = "template launch ${t.directory} ${t.command}") { onAct { newWindow(t) } })
+                    }
                     if (view.windows.size > 1 && tab != null) {
                         val idx = view.windows.indexOfFirst { it.id == tab.id }
                         if (idx > 0) {
@@ -817,6 +828,22 @@ internal fun TermScreen(
                 onOpenActions = { sessionId -> gridSessionActionsId = sessionId },
             )
         }
+        Sheet.NewTab -> ActionSheet(onDismiss = { sheet = null }, title = stringResource(R.string.menu_new_tab)) {
+            Group {
+                SheetItem(stringResource(R.string.new_tab_blank), icon = R.drawable.ic_add, supporting = stringResource(R.string.new_tab_blank_detail)) {
+                    onAct { newWindow() }
+                }
+                templates.forEach { t ->
+                    SheetItem(t.name, icon = R.drawable.ic_command, supporting = templateSummary(t)) { onAct { newWindow(t) } }
+                }
+            }
+            if (onTemplates != null) {
+                // With none yet, what a template is, with an example, over the way to make one.
+                Group(stringResource(R.string.template_none).takeIf { templates.isEmpty() }) {
+                    SheetItem(stringResource(R.string.template_add), icon = R.drawable.ic_add) { addingTemplate = true }
+                }
+            }
+        }
         is Sheet.PaneActions -> {
             val block = tab?.blocks?.firstOrNull { it.id == open.blockId }
             if (tab != null && block != null) {
@@ -885,6 +912,15 @@ internal fun TermScreen(
             }
         } else {
             SideEffect { gridSessionActionsId = null }
+        }
+    }
+
+    if (addingTemplate && onTemplates != null) {
+        TemplateDialog(initial = null, onDismiss = { addingTemplate = false }) { saved ->
+            onTemplates((templates + saved).take(LaunchTemplate.MAX_ITEMS))
+            addingTemplate = false
+            // Back to New tab, where the new template now waits for its tap.
+            sheet = Sheet.NewTab
         }
     }
 

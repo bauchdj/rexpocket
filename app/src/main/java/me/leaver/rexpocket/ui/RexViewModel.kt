@@ -14,6 +14,7 @@ import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
+import me.leaver.rexpocket.core.LaunchTemplate
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -35,6 +36,7 @@ import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.toProblem
 import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.ClipboardReadPolicy
+import me.leaver.rexpocket.data.LaunchTemplateStore
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.HostStore
@@ -179,6 +181,16 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setHomeFilter(filter: HomeFilter) {
         connections.marks.setFilter(filter.name)
         homeFilter.value = filter
+    }
+
+    private val templateStore = LaunchTemplateStore(app)
+
+    /** Each host's launch templates, by host id, in the person's order. */
+    val launchTemplates = MutableStateFlow(templateStore.all())
+
+    fun setLaunchTemplates(hostId: String, next: List<LaunchTemplate>) {
+        templateStore.set(hostId, next)
+        launchTemplates.value = (launchTemplates.value - hostId) + (if (next.isEmpty()) emptyMap() else mapOf(hostId to next))
     }
 
     private val _selectedHostId = MutableStateFlow<String?>(null)
@@ -703,6 +715,21 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             openSession(sessionId, store.lastPane(target.id, sessionId))
             newWindow()
         }
+
+    /**
+     * Runs [template] on [target]: a new tab in [sessionId] that starts in its directory with its
+     * command, shown on the phone; a new session with that tab when no session is given.
+     */
+    fun runTemplate(target: SavedHost, sessionId: String?, template: LaunchTemplate) {
+        if (sessionId == null) {
+            enterSession(target, Opening.New(target.id)) { createShell(null, template) }
+        } else {
+            enterSession(target, Opening.NewTab(target.id, sessionId)) {
+                openSession(sessionId, store.lastPane(target.id, sessionId))
+                newWindow(template)
+            }
+        }
+    }
 
     internal fun cachedHome(hostId: String): CachedHome = store.cachedHome(hostId)
 
