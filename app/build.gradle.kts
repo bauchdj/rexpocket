@@ -106,10 +106,20 @@ tasks.named("preBuild") { dependsOn(buildGhostty) }
 
 // The tsnet library behind the tailnet/ Go module, built from the versions its go.mod pins by
 // tools/build-tailnet.sh. The AAR lands in libs, which is not tracked.
+//
+// The Netbird client adds about 30 MB to the APK, so it is a build choice: -Prexpocket.netbird=true
+// builds libs/tailnet-netbird.aar, which also holds Netbird's node, and compiles the app's Netbird
+// node (src/netbird) in place of the stub that offers none (src/stock).
+val withNetbird = (findProperty("rexpocket.netbird") as String?).toBoolean()
+val tailnetLibrary = if (withNetbird) "libs/tailnet-netbird.aar" else "libs/tailnet.aar"
+android.sourceSets.getByName("main").java.srcDir(if (withNetbird) "src/netbird/java" else "src/stock/java")
+
 val buildTailnet by tasks.registering(Exec::class) {
     group = "build"
-    description = "Builds libs/tailnet.aar from the tailnet/ Go module."
+    description = "Builds $tailnetLibrary from the tailnet/ Go module."
     commandLine("sh", rootProject.file("tools/build-tailnet.sh").absolutePath)
+    // Always set, so a REXPOCKET_NETBIRD in Gradle's own environment cannot build the other library.
+    environment("REXPOCKET_NETBIRD", if (withNetbird) "1" else "0")
     // ANDROID_HOME may be set only in local.properties, which the script cannot read.
     if (System.getenv("ANDROID_HOME") == null) {
         localProperties.getProperty("sdk.dir")?.let { environment("ANDROID_HOME", it) }
@@ -117,7 +127,7 @@ val buildTailnet by tasks.registering(Exec::class) {
     environment("JAVA_HOME", System.getProperty("java.home"))
     inputs.files(fileTree(rootProject.file("tailnet")) { exclude("**/*_test.go") })
     inputs.files(rootProject.file("tools/build-tailnet.sh"), rootProject.file("tools/check-16kb.sh"))
-    outputs.file(layout.projectDirectory.file("libs/tailnet.aar"))
+    outputs.file(layout.projectDirectory.file(tailnetLibrary))
 }
 tasks.named("preBuild") { dependsOn(buildTailnet) }
 
@@ -174,5 +184,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     // The official tailscale.com tsnet library behind the tailnet/ Go module, see tools/build-tailnet.sh.
-    implementation(files("libs/tailnet.aar"))
+    implementation(files(tailnetLibrary))
 }

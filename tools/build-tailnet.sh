@@ -8,6 +8,11 @@
 # The versions are pinned by tailnet/go.mod and tailnet/go.sum, so the same checkout builds the
 # same library.
 #
+# With REXPOCKET_NETBIRD=1 the library also holds the app's Netbird node (Netbird's embedded client,
+# the tailnet/netbird package) and goes to app/libs/tailnet-netbird.aar instead, so the default
+# library stays as it is. The Netbird client adds about 30 MB to the APK; the Gradle property
+# -Prexpocket.netbird=true builds and links it.
+#
 # Requires: Go (go.mod's toolchain is fetched when GOTOOLCHAIN allows it), JDK 17, an Android NDK
 # and the Android SDK. gomobile is installed into GOBIN by this script. ANDROID_NDK_HOME defaults
 # to the newest NDK in the SDK.
@@ -46,20 +51,32 @@ TAGS="$TAGS,ts_omit_flashappliance,ts_omit_systray,ts_omit_dbus,ts_omit_networkm
 TAGS="$TAGS,ts_omit_resolved,ts_omit_iptables,ts_omit_sdnotify,ts_omit_syslog,ts_omit_completion"
 TAGS="$TAGS,ts_omit_qrcodes,ts_omit_cli"
 
+OUT="$ROOT/app/libs/tailnet.aar"
+PACKAGES="."
+LDFLAGS="-s -w -buildid="
+if [ "${REXPOCKET_NETBIRD:-0}" = 1 ]; then
+    TAGS="$TAGS,netbird"
+    OUT="$ROOT/app/libs/tailnet-netbird.aar"
+    PACKAGES=". ./netbird"
+    # Netbird reaches net's own interface list through go:linkname (github.com/wlynxg/anet), which
+    # Go 1.23 and later refuse to link unless the check is off.
+    LDFLAGS="$LDFLAGS -checklinkname=0"
+fi
+
 mkdir -p "$ROOT/app/libs"
 # One ABI: a phone that runs this app is arm64. Android 15 devices can use 16 KB pages, and a
 # library whose LOAD segments are aligned to 4 KB does not load there, so the linker is told to
 # align to 16 KB; tools/check-16kb.sh checks it.
 gomobile bind \
-    -o "$ROOT/app/libs/tailnet.aar" \
+    -o "$OUT" \
     -target android/arm64 \
     -androidapi 28 \
     -javapkg me.leaver.rexpocket.go \
     -trimpath \
-    -ldflags "-s -w -buildid= -extldflags=-Wl,-z,max-page-size=16384" \
+    -ldflags "$LDFLAGS -extldflags=-Wl,-z,max-page-size=16384" \
     -tags "$TAGS" \
-    .
+    $PACKAGES
 
-rm -f "$ROOT/app/libs/tailnet-sources.jar"
-"$ROOT/tools/check-16kb.sh" "$ROOT/app/libs/tailnet.aar"
-echo "wrote $ROOT/app/libs/tailnet.aar"
+rm -f "${OUT%.aar}-sources.jar"
+"$ROOT/tools/check-16kb.sh" "$OUT"
+echo "wrote $OUT"

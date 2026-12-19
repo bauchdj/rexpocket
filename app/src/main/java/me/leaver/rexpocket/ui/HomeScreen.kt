@@ -142,6 +142,8 @@ internal fun HomeScreen(
     /** True while the open pane stands beside this list, so the tab on the right carries a mark. */
     detail: Boolean = false,
     tailnetPaths: Map<String, TailnetPath>,
+    /** The network the built-in node runs, such as Tailscale, which the path says it is reached through. */
+    tailnetName: String,
     opening: Opening?,
     cachedHome: (String) -> CachedHome,
     onBrowse: () -> Unit,
@@ -268,7 +270,7 @@ internal fun HomeScreen(
                                 onNewSession = { onNewSession(host) },
                                 onMenu = { onBrowse(); menuHost = host },
                             )
-                            if (connected) HostStatus(state, tailnetPaths[host.id],
+                            if (connected) HostStatus(state, tailnetPaths[host.id], tailnetName,
                                 { onRetry(host.id) }, { onProbePath(host.id) }, { onDismissHostNotice(host.id, it) })
                         }
                         if (hostExpanded) {
@@ -501,7 +503,14 @@ private fun HostHeader(
 
 /** The line under a connected host: why it is not live, and how the tailnet carries it. */
 @Composable
-private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Unit, onProbe: () -> Unit, onDismiss: (Long) -> Unit) {
+private fun HostStatus(
+    state: PocketState,
+    path: TailnetPath?,
+    network: String,
+    onRetry: () -> Unit,
+    onProbe: () -> Unit,
+    onDismiss: (Long) -> Unit,
+) {
     val problem = rememberSettledProblem(state.phase, state.problem.takeIf { state.phase != Phase.Live })
     if (problem != null) {
         Row(
@@ -529,11 +538,12 @@ private fun HostStatus(state: PocketState, path: TailnetPath?, onRetry: () -> Un
     if (path != null) {
         val ms = path.latencyMs?.let { " · ${it.toInt()} ms" }.orEmpty()
         val (text, color) = when (path) {
-            is TailnetPath.Direct -> stringResource(R.string.tailnet_path_direct) + ms to Colors.ok
-            is TailnetPath.PeerRelay -> stringResource(R.string.tailnet_path_peer_relay) + ms to Colors.amber
+            is TailnetPath.Direct -> stringResource(R.string.tailnet_path_direct, network) + ms to Colors.ok
+            is TailnetPath.PeerRelay -> stringResource(R.string.tailnet_path_peer_relay, network) + ms to Colors.amber
             is TailnetPath.Derp ->
-                stringResource(R.string.tailnet_path_derp, path.regionCode.ifBlank { path.regionId.toString() }) + ms to Colors.amber
-            is TailnetPath.Unreachable -> stringResource(R.string.tailnet_path_unreachable, path.reason) to Colors.danger
+                stringResource(R.string.tailnet_path_derp, network, path.regionCode.ifBlank { path.regionId.toString() }) + ms to Colors.amber
+            is TailnetPath.Relay -> stringResource(R.string.tailnet_path_relay, network) + ms to Colors.amber
+            is TailnetPath.Unreachable -> stringResource(R.string.tailnet_path_unreachable, network, path.reason) to Colors.danger
         }
         Text(
             text,
