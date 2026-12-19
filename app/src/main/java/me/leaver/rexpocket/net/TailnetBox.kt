@@ -142,7 +142,8 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
         node = started
         running = config
         val bound = started.proxyPort
-        TailnetProxyAuth.register(bound, started.proxyPassword)
+        // A node with no proxy has no port to log in to.
+        if (bound > 0) TailnetProxyAuth.register(bound, started.proxyPassword)
         port = bound
         // No state of its own yet: the node says whether it needs a sign-in or connects straight away.
         _status.value = TailscaleStatus()

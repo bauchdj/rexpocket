@@ -176,7 +176,7 @@ internal class Connections private constructor(private val app: Application) {
     private fun configFor(settings: TailscaleSettings, setupKey: String): TailnetConfig = when (settings.backend) {
         TailnetBackend.Tailscale ->
             TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl)
-        TailnetBackend.Netbird ->
+        TailnetBackend.Netbird, TailnetBackend.NetbirdAddon ->
             NetbirdConfig(setupKey = setupKey, hostname = settings.hostname, managementUrl = settings.managementUrl)
     }
 
@@ -621,7 +621,7 @@ internal class Connections private constructor(private val app: Application) {
         if (settled != "Running") throw CheckRouteException(CheckFailure.TailnetDown, settled.ifBlank { null })
         // A name the netmap does not list yet fails in the node's DNS; a connection waits as long.
         node.awaitPeer(host, PEER_READY_MS)
-        return CheckRoute(socksPort = port)
+        return CheckRoute(socksPort = port, dialer = node.dialer)
     }
 
     /**
@@ -710,6 +710,8 @@ internal class Connections private constructor(private val app: Application) {
             } else {
                 0
             }
+            // A node in another app (the Netbird add-on) has no proxy: it dials for the connection.
+            val dialer = if (useBuiltInTailscale) nodeFor(settings).dialer else null
             val trace = { line: String -> if (BuildConfig.DEBUG) Log.i(CONN_TAG, line) }
             // The SSH tunnel is per host and outlives a reconnect attempt: only the channels under it
             // come and go. Every Rex connection of this host goes through the same route.
@@ -738,13 +740,14 @@ internal class Connections private constructor(private val app: Application) {
                         ),
                         hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
                         socksPort = socksPort,
+                        dialer = dialer,
                     ),
                     trace,
                 ).also { c.sshTunnel = it }
             } else {
                 null
             }
-            val httpFactory: () -> OkHttpClient = { ssh?.http() ?: RexClient.defaultHttp(socksPort) }
+            val httpFactory: () -> OkHttpClient = { ssh?.http() ?: RexClient.defaultHttp(socksPort, dialer) }
             // What `rex client ls` shows for this phone: the build's own version, never a constant.
             val clientInfo = ClientInfo(version = BuildConfig.VERSION_NAME)
             val s = PocketSession(

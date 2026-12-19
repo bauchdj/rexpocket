@@ -2,6 +2,7 @@ package me.leaver.rexpocket.net
 
 import android.content.Context
 import kotlinx.coroutines.flow.StateFlow
+import me.leaver.rexpocket.core.StreamDialer
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetPeer
@@ -62,6 +63,12 @@ interface TailnetNode {
 
     /** Port of the local SOCKS5 proxy while the node runs, 0 otherwise. */
     val proxyPort: Int
+
+    /**
+     * How a node with no proxy is dialed instead: the Netbird add-on dials in its own process.
+     * Null for a node with a SOCKS5 proxy.
+     */
+    val dialer: StreamDialer? get() = null
 
     /** Whether the node can route to [host] yet: an address always, a name once the netmap lists it. */
     fun knows(host: String): Boolean
