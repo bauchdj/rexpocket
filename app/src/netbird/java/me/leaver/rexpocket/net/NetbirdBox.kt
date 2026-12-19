@@ -21,6 +21,9 @@ class NetbirdBox(context: Context) : TailnetBox(context, TailnetBackend.Netbird)
         fun available(): Boolean = Netbird.available()
     }
 
+    /** Netbird does not recover by itself from a control connection that keeps failing: the watchdog restarts it. */
+    override val watched: Boolean get() = true
+
     override fun open(config: TailnetConfig, hostname: String, events: NodeEvents): RunningNode {
         val netbird = config as? NetbirdConfig ?: throw IllegalArgumentException("Netbird needs a Netbird config")
         val node = Netbird.start(
