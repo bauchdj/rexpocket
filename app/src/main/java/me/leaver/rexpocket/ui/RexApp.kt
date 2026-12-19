@@ -70,6 +70,7 @@ fun RexPocketApp(model: RexViewModel) {
     val terminalTypeface by model.terminalTypeface.collectAsState()
     val terminalFont by model.terminalFont.collectAsState()
     var fontSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    var arrangeKeysOpen by rememberSaveable { mutableStateOf(false) }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importTerminalFont(uri)
     }
@@ -88,8 +89,7 @@ fun RexPocketApp(model: RexViewModel) {
     val clipboardReadPrompt by model.clipboardReadPrompt.collectAsState()
     val voiceTyping by model.voiceTyping.collectAsState()
     val autocorrect by model.autocorrect.collectAsState()
-    val keyBarShift by model.keyBarShift.collectAsState()
-    val keyBarAlt by model.keyBarAlt.collectAsState()
+    val keyArrangement by model.keyArrangement.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()
     val keyBar by model.keyBar.collectAsState()
@@ -238,8 +238,7 @@ fun RexPocketApp(model: RexViewModel) {
                         }
                     },
                     gestures = gestures,
-                    keyBarShift = keyBarShift,
-                    keyBarAlt = keyBarAlt,
+                    keyArrangement = keyArrangement,
                     keyBarCtrlC = keyBarCtrlC,
                     state = pocket,
                     fontScale = font,
@@ -323,6 +322,13 @@ fun RexPocketApp(model: RexViewModel) {
                 model.clearTerminalFontError()
             }
         }
+        if (arrangeKeysOpen) {
+            ArrangeKeysSheet(
+                arrangement = keyArrangement,
+                onChange = model::setKeyArrangement,
+                onDismiss = { arrangeKeysOpen = false },
+            )
+        }
         if (creatingHost || editingHost != null) {
             HostDialog(
                 initial = editingHost,
@@ -382,8 +388,6 @@ fun RexPocketApp(model: RexViewModel) {
                 onTextSize = model::setTextSize,
                 fontScale = font,
                 onFontScale = model::setFont,
-                keyBarShift = keyBarShift,
-                keyBarAlt = keyBarAlt,
                 keyBarCtrlC = keyBarCtrlC,
                 voiceTyping = voiceTyping,
                 gestures = gestures,
@@ -391,12 +395,11 @@ fun RexPocketApp(model: RexViewModel) {
                 onVoiceTyping = model::setVoiceTyping,
                 autocorrect = autocorrect,
                 onAutocorrect = model::setAutocorrect,
-                onKeyBarShift = model::setKeyBarShift,
-                onKeyBarAlt = model::setKeyBarAlt,
                 onKeyBarCtrlC = model::setKeyBarCtrlC,
                 keyBar = keyBar,
                 onKeyBar = model::setKeyBar,
                 onFontSettings = { fontSettingsOpen = true },
+                onArrangeKeys = { arrangeKeysOpen = true },
                 clipboardReadPolicy = clipboardReadPolicy,
                 onClipboardReadPolicy = model::setClipboardReadPolicy,
                 recording = recording,

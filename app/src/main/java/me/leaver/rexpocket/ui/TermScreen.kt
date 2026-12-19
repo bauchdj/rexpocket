@@ -96,9 +96,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.BlockInfo
 import me.leaver.rexpocket.core.DirListing
 import me.leaver.rexpocket.core.ClosedPane
+import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
@@ -227,8 +229,8 @@ internal fun TermScreen(
     voiceTyping: Boolean = false,
     autocorrect: Boolean = true,
     gestures: GestureSettings = GestureSettings(),
-    keyBarShift: Boolean = false,
-    keyBarAlt: Boolean = false,
+    /** The key bar's keys, in the person's order. */
+    keyArrangement: KeyArrangement = KeyArrangement(),
     keyBarCtrlC: CtrlCKey = CtrlCKey.Tap,
     /** True when this pane shares the window with the list, which is then the way back. */
     embedded: Boolean = false,
@@ -258,7 +260,10 @@ internal fun TermScreen(
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var gridTabActions by remember { mutableStateOf<TabActionTarget?>(null) }
     var gridSessionActionsId by remember { mutableStateOf<String?>(null) }
-    var mods by remember(keyBarShift, keyBarAlt) { mutableStateOf(KeyModifiers()) }
+    // A Shift or Alt the person can no longer reach is let go, so it never stays held with no key to free it.
+    val shiftShown = keyArrangement.isShown(BarKey.Shift)
+    val altShown = keyArrangement.isShown(BarKey.Alt)
+    var mods by remember(shiftShown, altShown) { mutableStateOf(KeyModifiers()) }
     var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
@@ -714,8 +719,7 @@ internal fun TermScreen(
                             },
                             onKey = { key, own -> paneInput.press(key, own) },
                             onDeskKey = { paneInput.pressDesk(it) },
-                            showShift = keyBarShift,
-                            showAlt = keyBarAlt,
+                            arrangement = keyArrangement,
                             ctrlC = keyBarCtrlC,
                             onNewLine = { paneInput.press(KeyPress("enter", 0), "shift") },
                             onPaste = { pasteClipboard() },

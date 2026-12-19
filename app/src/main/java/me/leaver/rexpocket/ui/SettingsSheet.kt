@@ -107,16 +107,13 @@ internal fun SettingsSheet(
     onAutocorrect: (Boolean) -> Unit,
     gestures: GestureSettings,
     onGestures: (GestureSettings) -> Unit,
-    keyBarShift: Boolean,
-    keyBarAlt: Boolean,
-    onKeyBarShift: (Boolean) -> Unit,
-    onKeyBarAlt: (Boolean) -> Unit,
     keyBarCtrlC: CtrlCKey,
     onKeyBarCtrlC: (CtrlCKey) -> Unit,
     /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
     keyBar: Boolean,
     onKeyBar: (Boolean) -> Unit,
     onFontSettings: () -> Unit,
+    onArrangeKeys: () -> Unit,
     clipboardReadPolicy: ClipboardReadPolicy,
     onClipboardReadPolicy: (ClipboardReadPolicy) -> Unit,
     recording: Boolean,
@@ -375,6 +372,10 @@ internal fun SettingsSheet(
                             onClick = { page = SettingsPage.Security; search = "" },
                         )
                     }
+                }
+                val arrangeLabel = stringResource(R.string.arrange_title)
+                if (arrangeLabel.lowercase().contains(query)) {
+                    add { SheetItem(arrangeLabel, icon = R.drawable.ic_keyboard, onClick = onArrangeKeys) }
                 }
                 val diagLabel = stringResource(R.string.diagnostics)
                 if (diagLabel.lowercase().contains(query)) {
@@ -708,27 +709,17 @@ internal fun SettingsSheet(
                             onClick = { onKeyBar(!keyBar) },
                         )
                         SheetItem(
-                            label = stringResource(R.string.keybar_shift),
-                            icon = R.drawable.ic_shift,
-                            detail = stringResource(if (keyBarShift) R.string.keybar_visible else R.string.keybar_hidden),
-                            keepOpen = true,
-                            onClick = { onKeyBarShift(!keyBarShift) },
-                        )
-                        SheetItem(
-                            label = stringResource(R.string.keybar_alt),
+                            label = stringResource(R.string.arrange_title),
                             icon = R.drawable.ic_keyboard,
-                            detail = stringResource(if (keyBarAlt) R.string.keybar_visible else R.string.keybar_hidden),
-                            keepOpen = true,
-                            onClick = { onKeyBarAlt(!keyBarAlt) },
+                            onClick = onArrangeKeys,
                         )
                         SheetItem(
                             label = stringResource(R.string.keybar_ctrl_c),
                             icon = R.drawable.ic_keyboard,
                             detail = stringResource(
                                 when (keyBarCtrlC) {
-                                    CtrlCKey.Tap -> R.string.keybar_ctrl_c_tap
+                                    CtrlCKey.Tap, CtrlCKey.Hidden -> R.string.keybar_ctrl_c_tap
                                     CtrlCKey.Hold -> R.string.keybar_ctrl_c_hold
-                                    CtrlCKey.Hidden -> R.string.keybar_hidden
                                 },
                             ),
                             keepOpen = true,

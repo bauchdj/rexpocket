@@ -234,6 +234,8 @@ internal fun SheetScope.SheetItem(
     enabled: Boolean = true,
     keepOpen: Boolean = false,
     keepPathEnd: Boolean = false,
+    /** A line under the label, for what the row leads to or why it is as it is. */
+    supporting: String? = null,
     leading: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -250,13 +252,25 @@ internal fun SheetScope.SheetItem(
             Glyph(icon, if (color == Colors.ink) Colors.muted else color, size = 24.dp)
         }
         if (leading != null || icon != null) Spacer(Modifier.width(16.dp))
-        SingleLineLabel(
-            label,
-            color = color,
-            fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
-            keepPathEnd = keepPathEnd,
-            modifier = Modifier.weight(1f),
-        )
+        if (supporting == null) {
+            SingleLineLabel(
+                label,
+                color = color,
+                fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
+                keepPathEnd = keepPathEnd,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                SingleLineLabel(
+                    label,
+                    color = color,
+                    fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
+                    keepPathEnd = keepPathEnd,
+                )
+                Text(supporting, color = Colors.muted, fontSize = TextStyles.label, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
         if (detail != null) {
             Spacer(Modifier.width(12.dp))
             Text(detail, color = Colors.muted, fontSize = TextStyles.label, maxLines = 1)
