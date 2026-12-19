@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.ConnectProgress
+import me.leaver.rexpocket.core.Connectable
 import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.PeerLink
 import me.leaver.rexpocket.core.TailnetBackend
@@ -444,6 +445,8 @@ internal fun TailnetSheet(
             SheetItem(stringResource(R.string.action_tailnet_settings), onClick = onSettings)
         }
         if (backend.accounts) AccountsGroup(usage) { accountEdit = it }
+        val account = usage.accounts.firstOrNull { it.id == usage.account }?.name ?: network
+        TileGroup(Connectable.tailnet(backend.storageKey), tailnetLabel(network, account, usage.accounts.size))
         val peers = status.peers.sortedWith(
             compareBy<TailnetPeer>(
                 { p -> if (hosts.any { p.answersTo(it.host) }) 0 else 1 },

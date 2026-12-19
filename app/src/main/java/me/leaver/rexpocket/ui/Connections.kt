@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,6 +35,8 @@ import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.Endpoint
+import me.leaver.rexpocket.core.Connectable
+import me.leaver.rexpocket.core.ConnectableKind
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
@@ -547,6 +551,46 @@ internal class Connections private constructor(private val app: Application) {
      */
     fun restartTailnet(why: String? = null) {
         if (why == null) control.retry(currentTailnet) else control.restartNode(currentTailnet, why)
+    }
+
+    // What a Quick Settings tile asks of a connection. A tile is bound to a Connectable; the tailnet
+    // is the only kind here. Host tiles join in each of these, as a Connectable.host(id) branch.
+
+    /** Ticks whenever the tailnet's state or name may have changed, which is when a tile draws again. */
+    val changes: Flow<Unit> = merge(tailnetStage, tailscale, profiles).map { }
+
+    /** [item]'s state, in the words every tile shares; a tailnet that is not the one joined is off. */
+    fun stateOf(item: Connectable): LinkState = when (item.kind) {
+        ConnectableKind.Tailnet -> if (nameOf(item) != null) tailnetStage.value.linkState() else LinkState.Off
+        ConnectableKind.Host -> LinkState.Off
+    }
+
+    /** [item]'s name, or null when it is gone: a tailnet left, or its backend changed. */
+    fun nameOf(item: Connectable): String? = when (item.kind) {
+        ConnectableKind.Tailnet -> tailscale.value
+            .takeIf { it.mode == TailscaleMode.BuiltIn && it.enabled && it.backend.storageKey == item.id }
+            ?.backend?.let { tailnetLabel(it.displayName, profiles.value.activeOf(it).name, profiles.value.of(it).size) }
+        ConnectableKind.Host -> null
+    }
+
+    /** What a tile can be bound to: the tailnet joined. */
+    fun connectables(): List<Connectable> = listOfNotNull(Connectable.tailnet(currentTailnet).takeIf { nameOf(it) != null })
+
+    /** Connects [item] by hand, as its Connect does; false when it is gone. */
+    fun connectItem(item: Connectable): Boolean {
+        if (nameOf(item) == null) return false
+        connectTailnet(item.id)
+        return true
+    }
+
+    /** Tries [item] again now after a failure, as its sheet's Try again does. */
+    fun retryItem(item: Connectable) {
+        if (nameOf(item) != null) control.retry(item.id)
+    }
+
+    /** Disconnects [item] by hand: the tailnet and the hosts connected through it. */
+    fun disconnectItem(item: Connectable) {
+        if (nameOf(item) != null) disconnectTailnet(item.id)
     }
 
     private fun setProfiles(next: TailnetProfiles) {

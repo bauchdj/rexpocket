@@ -36,6 +36,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A long press on one of the app's Quick Settings tiles: that tile's page. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
         <!-- The diagnostics report is written to the cache and handed out one file at a time. -->
         <provider
@@ -66,5 +70,45 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Quick Settings: a pool of three tiles, each bound to the tailnet or another connection the
+             person picks (tile services are declared here, so there cannot be one per connection). A
+             long press on one opens MainActivity's QS_TILE_PREFERENCES filter: its page. -->
+        <activity
+            android:name=".alerts.TilePickerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".alerts.RexTile1"
+            android:exported="true"
+            android:icon="@drawable/ic_tailnet"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".alerts.RexTile2"
+            android:exported="true"
+            android:icon="@drawable/ic_tailnet"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".alerts.RexTile3"
+            android:exported="true"
+            android:icon="@drawable/ic_tailnet"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

@@ -128,4 +128,27 @@ class ConnectableTest {
         assertEquals(TailnetStage.Failed("x"), tailnetStage(joined = true, backendState = "", error = "x", running = false))
         assertEquals(TailnetStage.Off, tailnetStage(joined = false, backendState = "", off = true))
     }
+
+    @Test
+    fun aTileTapConnectsWhatIsOffAndDisconnectsWhatIsOn() {
+        val tailnet = Connectable.tailnet("tailscale")
+        assertEquals(TileTap.Pick, tileTap(null, LinkState.Off, 0))
+        assertEquals(TileTap.Connect, tileTap(tailnet, LinkState.Off, 0))
+        assertEquals(TileTap.Disconnect, tileTap(tailnet, LinkState.Connected, 0))
+        assertEquals(TileTap.Disconnect, tileTap(tailnet, LinkState.Connecting, 0))
+    }
+
+    @Test
+    fun aTileTapOnATroubledTailnetSignsInOrTriesAgain() {
+        val tailnet = Connectable.tailnet("tailscale")
+        assertEquals(TileTap.SignIn, tileTap(tailnet, LinkState.NeedsSignIn, 0))
+        assertEquals(TileTap.Retry, tileTap(tailnet, LinkState.Failed, 2))
+    }
+
+    @Test
+    fun aTileTapAsksBeforeTakingHostsOffWithATailnet() {
+        assertEquals(TileTap.ConfirmOff, tileTap(Connectable.tailnet("tailscale"), LinkState.Connected, 2))
+        // A host has no one behind it to ask about.
+        assertEquals(TileTap.Disconnect, tileTap(Connectable.host("a1"), LinkState.Connected, 2))
+    }
 }

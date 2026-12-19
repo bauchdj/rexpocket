@@ -1,12 +1,15 @@
 package me.leaver.rexpocket
 
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.TileStore
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
@@ -35,8 +38,28 @@ class MainActivity : ComponentActivity() {
 
     private fun acceptAlert(intent: Intent) {
         if (activityOwners.current === this && !isFinishing && !isDestroyed) {
-            Alerts.consume(intent)?.let(model::openAlert)
+            if (!acceptTile(intent)) Alerts.consume(intent)?.let(model::openAlert)
         }
+    }
+
+    /**
+     * A Quick Settings tile's long press (its page, or the picker for a tile with nothing on it), a
+     * tap that needs the app, or a tailnet a tile is to disconnect while hosts use it. False for any
+     * other intent.
+     */
+    private fun acceptTile(intent: Intent): Boolean {
+        when (intent.action) {
+            TileService.ACTION_QS_TILE_PREFERENCES -> {
+                @Suppress("DEPRECATION")
+                val component = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)
+                val slot = TileStore.slotOf(component)
+                if (slot != null && TileStore(this).of(slot) == null) startActivity(TileStore.pickerIntent(this, slot)) else model.openTailnetPage()
+            }
+            TileStore.ACTION_OPEN_PAGE -> model.openTailnetPage()
+            TileStore.ACTION_CONFIRM_OFF -> model.askTailnetOff()
+            else -> return false
+        }
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {

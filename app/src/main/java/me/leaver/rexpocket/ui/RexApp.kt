@@ -124,6 +124,16 @@ fun RexPocketApp(model: RexViewModel) {
     val askDisconnectTailnet: () -> Unit = {
         if (tailnetUsage.hosts.isEmpty()) disconnectTailnet() else confirmTailnetOff = true
     }
+    // What a Quick Settings tile asked for: the tailnet's sheet, or the confirm of taking its hosts off with it.
+    val homeRequest by model.homeRequest.collectAsState()
+    LaunchedEffect(homeRequest) {
+        when (homeRequest) {
+            HomeRequest.TailnetPage -> tailnetDetails = true
+            HomeRequest.ConfirmTailnetOff -> if (tailnetUsage.hosts.isNotEmpty()) confirmTailnetOff = true
+            null -> return@LaunchedEffect
+        }
+        model.homeRequest.value = null
+    }
     // A device picked in the tailnet sheet: a new host starts from its name and Rex's port.
     var prefilledHost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingHost by remember { mutableStateOf<SavedHost?>(null) }

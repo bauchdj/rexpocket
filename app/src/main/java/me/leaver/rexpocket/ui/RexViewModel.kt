@@ -129,6 +129,13 @@ data class TailnetLeft(
     val forgotSignIn: Boolean,
 )
 
+/** Something the home is asked to show from outside it; see [RexViewModel.homeRequest]. */
+sealed interface HomeRequest {
+    data object TailnetPage : HomeRequest
+
+    data object ConfirmTailnetOff : HomeRequest
+}
+
 class RexViewModel(app: Application) : AndroidViewModel(app) {
     private val connections = Connections.of(app)
     private val store = connections.store
@@ -580,6 +587,19 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun undoAccountSwitch(switch: AccountSwitch) {
         connections.undoAccountSwitch(switch)
         updateWatchNotification()
+    }
+
+    /** What the home is asked to show from outside it: a tile's long press or tap; see [HomeRequest]. */
+    val homeRequest = MutableStateFlow<HomeRequest?>(null)
+
+    /** Opens the tailnet's sheet over whatever is showing: a tile's long press, or its tap when a sign-in is needed. */
+    fun openTailnetPage() {
+        homeRequest.value = HomeRequest.TailnetPage
+    }
+
+    /** Asks whether to disconnect the tailnet, naming the hosts connected through it: a tile's tap. */
+    fun askTailnetOff() {
+        homeRequest.value = HomeRequest.ConfirmTailnetOff
     }
 
     /**
