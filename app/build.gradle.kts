@@ -32,6 +32,9 @@ val baseVersionCode = 28
 val releaseVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
 val releaseVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode
 
+// Whether this is the build with Netbird embedded, -Prexpocket.netbird=true (see buildTailnet below).
+val withNetbird = (findProperty("rexpocket.netbird") as String?).toBoolean()
+
 android {
     namespace = "me.leaver.rexpocket"
     compileSdk = 36
@@ -46,7 +49,7 @@ android {
         buildConfigField("boolean", "SELF_UPDATE", "true")
         // The update installed is rexpocket.apk; the build with Netbird embedded installs
         // rexpocket-netbird.apk instead (ForkRelease.apkName).
-        buildConfigField("boolean", "EMBEDDED_NETBIRD", "false")
+        buildConfigField("boolean", "EMBEDDED_NETBIRD", withNetbird.toString())
 
         // The tailnet and Ghostty libraries are built for arm64 only, so the APK must not claim the other ABIs either.
         ndk.abiFilters += "arm64-v8a"
@@ -168,7 +171,6 @@ tasks.named("preBuild") { dependsOn(buildGhostty) }
 // The Netbird client adds about 30 MB to the APK, so it is a build choice: -Prexpocket.netbird=true
 // builds libs/tailnet-netbird.aar, which also holds Netbird's node, and compiles the app's Netbird
 // node (src/netbird) in place of the stub that offers none (src/stock).
-val withNetbird = (findProperty("rexpocket.netbird") as String?).toBoolean()
 val tailnetLibrary = if (withNetbird) "libs/tailnet-netbird.aar" else "libs/tailnet.aar"
 android.sourceSets.getByName("main").java.srcDir(if (withNetbird) "src/netbird/java" else "src/stock/java")
 

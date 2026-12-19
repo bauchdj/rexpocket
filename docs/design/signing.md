@@ -38,10 +38,11 @@ The [android-apk workflow](../../.github/workflows/android-apk.yml) publishes th
 | APK | Purpose |
 | --- | --- |
 | `rexpocket.apk` | The optimized app, which the updater installs |
+| `rexpocket-netbird.apk` | The optimized app with Netbird embedded (`-Prexpocket.netbird=true`); it replaces `rexpocket.apk`, and its updater installs this one |
 | `rexpocket-debug.apk` | Debuggable version of the same app |
 
-Both must be signed with the public identity above, and the workflow checks it. They share a
-package and a version, so either installs over the other. See [R8](r8.md) for build-type and
+All must be signed with the public identity above, and the workflow checks it. They share a
+package and a version, so any installs over the others. See [R8](r8.md) for build-type and
 mapping details. The workflow runs for the working branch (`ccr-30ee0e05-w78lcg`), for `queue`
 and for version tags; a push to `queue` builds and checks the APKs but its `release` job is
 skipped, so the queue never publishes. A variant that is built separately (another APK of the
@@ -76,9 +77,10 @@ The `release` job of the [android-apk workflow](../../.github/workflows/android-
 after the `apk` job is green, and only for the working branch or a version tag. It is the one job
 with `contents: write`; the `apk` job and the rest of the workflow keep `contents: read`. The
 release job holds no signing secrets: it downloads the very `rexpocket-apks` artifact the `apk` job
-built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk` has exactly the
-permanent signer (`d98c73b2…55c5bb`), and attaches it to a release. The debug APK is never
-published, so a debuggable build cannot appear in the feed. The release is created as a draft and
+built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk` and
+`rexpocket-netbird.apk` have exactly the permanent signer (`d98c73b2…55c5bb`), and attaches them
+to a release. The debug APK is never published, so a debuggable build cannot appear in the
+feed. The release is created as a draft and
 published after every asset is attached, so the updater never sees it half uploaded.
 
 | Trigger | Release | Channel | `versionName` | `versionCode` |
