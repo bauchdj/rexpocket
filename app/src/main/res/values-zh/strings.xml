@@ -399,4 +399,10 @@
     <string name="keybar_ctrl_c_tap">点一下发送</string>
     <string name="keybar_ctrl_c_hold">空闲时需长按</string>
     <string name="key_ctrl_c_hold_hint">长按 C-c 发送，或按 Ctrl 再按 c</string>
+    <string name="progress_normal">进度 %1$d%%</string>
+    <string name="progress_busy">进行中，进度未知</string>
+    <string name="progress_error">在 %1$d%% 处失败</string>
+    <string name="progress_error_plain">失败</string>
+    <string name="progress_paused">在 %1$d%% 处暂停</string>
+    <string name="progress_paused_plain">已暂停</string>
 </resources>

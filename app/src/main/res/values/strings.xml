@@ -403,4 +403,10 @@
     <string name="keybar_ctrl_c_tap">Tap to send</string>
     <string name="keybar_ctrl_c_hold">Hold unless busy</string>
     <string name="key_ctrl_c_hold_hint">Hold C-c to send it, or use Ctrl then c</string>
+    <string name="progress_normal">Progress %1$d%%</string>
+    <string name="progress_busy">Working, progress unknown</string>
+    <string name="progress_error">Failed at %1$d%%</string>
+    <string name="progress_error_plain">Failed</string>
+    <string name="progress_paused">Paused at %1$d%%</string>
+    <string name="progress_paused_plain">Paused</string>
 </resources>

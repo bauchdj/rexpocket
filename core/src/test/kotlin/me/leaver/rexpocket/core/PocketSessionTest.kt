@@ -599,6 +599,50 @@ class PocketSessionTest {
     }
 
     /**
+     * A program's OSC 9;4 progress bar reaches the phone as the pane's bar, whatever state it is
+     * in, goes when the program removes it, and goes by itself when no report keeps it up.
+     */
+    @Test
+    fun aProgramsProgressBarFollowsItsReports() {
+        val endpoint = testEndpoint()
+        assumeTrue(
+            "rex plaintext listener on ${endpoint.host}:${endpoint.port} (REX_TEST_HOST/REX_TEST_PORT)",
+            portOpen(endpoint.host, endpoint.port),
+        )
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(endpoint, progressStaleMs = 2_000)
+            var sessionId: String? = null
+            try {
+                session.start(scope, preferredSessionId = null)
+                withTimeout(15_000) { session.awaitReady() }
+                session.setSize(80, 24, 8, 16)
+                session.createShell("rexpocket-test-progress-" + System.currentTimeMillis())
+                sessionId = session.state.value.activeSessionId
+                val block = awaitOwnedFocus(session)
+                suspend fun report(osc: String, shown: PaneProgress?) {
+                    session.sendText("printf '\\033]9;4;$osc\\007'\n")
+                    withTimeout(5_000) { while (session.state.value.progress[block] != shown) delay(50) }
+                }
+
+                report("1;42", PaneProgress(ProgressState.Normal, 42))
+                report("4;50", PaneProgress(ProgressState.Paused, 50))
+                report("2;10", PaneProgress(ProgressState.Error, 10))
+                report("3", PaneProgress(ProgressState.Indeterminate))
+                report("0", null)
+
+                // A bar no report keeps up goes by itself: its program may have died.
+                report("1;30", PaneProgress(ProgressState.Normal, 30))
+                withTimeout(5_000) { while (session.state.value.progress[block] != null) delay(50) }
+            } finally {
+                session.stop()
+                scope.cancel()
+                sessionId?.let { destroyQuietly(endpoint, it) }
+            }
+        }
+    }
+
+    /**
      * Rex has one active tab per session, shared by every client. The phone keeps its own place:
      * moving between tabs on the phone must not move the desktop, and the desktop moving must not
      * move the phone. Otherwise each follows the other onto the same pane and they trade it back
