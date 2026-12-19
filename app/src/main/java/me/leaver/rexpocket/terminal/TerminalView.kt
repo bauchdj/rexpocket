@@ -30,6 +30,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import me.leaver.rexpocket.core.opensPalette
 
 internal fun viewportHiddenTopPx(
     frameRows: Int,
@@ -124,6 +125,9 @@ internal class TerminalView(context: Context) : View(context) {
 
     /** A horizontal swipe; true when it went towards the next pane. */
     var onSwipe: ((forward: Boolean) -> Unit)? = null
+
+    /** Ctrl+Shift+P (Meta+Shift+P) from a keyboard: the screen opens its command palette and the program never sees the key. */
+    var onPalette: (() -> Unit)? = null
 
     /** Reported when the lowest visible row with content or the cell height changes. */
     var onContentBoundsChanged: ((contentBottomRow: Int, cellHeightPx: Float) -> Unit)? = null
@@ -890,6 +894,12 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val openPalette = onPalette
+        if (openPalette != null && opensPalette(keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, event.isMetaPressed)) {
+            if (event.repeatCount == 0) openPalette()
+            handled.add(keyCode)
+            return true
+        }
         val active = session ?: return false
         if (event.isShiftPressed && (keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN)) {
             val rows = currentFrame()?.rows ?: return false

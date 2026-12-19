@@ -96,6 +96,8 @@ internal fun TerminalPane(
     keyboardDoubleTap: Boolean = false,
     /** A horizontal swipe across the pane: forward means towards the next pane. */
     onSwipe: ((forward: Boolean) -> Unit)? = null,
+    /** Ctrl+Shift+P from a keyboard: the key the screen takes for its command palette. */
+    onPalette: (() -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
     /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
@@ -116,6 +118,7 @@ internal fun TerminalPane(
     val currentLink = rememberUpdatedState(onLink)
     val currentResize = rememberUpdatedState(onResize)
     val currentSwipe = rememberUpdatedState(onSwipe)
+    val currentPalette = rememberUpdatedState(onPalette)
     val currentContentBounds = rememberUpdatedState(onContentBounds)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
@@ -197,6 +200,7 @@ internal fun TerminalPane(
             // A horizontal swipe moves between the panes of a split, which is what the dots under
             // the card promise. Vertical drags stay the pane's own: history, or the program's wheel.
             view.onSwipe = { forward -> currentSwipe.value?.invoke(forward) }
+            view.onPalette = { currentPalette.value?.invoke() }
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
