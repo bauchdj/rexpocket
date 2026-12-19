@@ -29,6 +29,8 @@ import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.ClientInfo
+import me.leaver.rexpocket.core.ConnectProgress
+import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.Phase
@@ -42,12 +44,15 @@ import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
+import me.leaver.rexpocket.core.explainTailnetProblem
 import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.mergeMarks
 import me.leaver.rexpocket.core.seenMark
 import me.leaver.rexpocket.core.tailnetRoute
+import me.leaver.rexpocket.core.tailnetStage
 import me.leaver.rexpocket.data.BackgroundStore
 import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.HostStore
@@ -92,6 +97,9 @@ internal class Connections private constructor(private val app: Application) {
 
     val states: StateFlow<Map<String, PocketState>> = registry.states
     val paths: StateFlow<Map<String, TailnetPath>> = registry.paths
+
+    /** How far each host still on its way to a live connection has come: see [ConnectProgress]. */
+    val progress: StateFlow<Map<String, ConnectProgress>> = registry.progress
     val values: List<HostConnection> get() = registry.values
     val keys: List<String> get() = registry.keys
     operator fun get(id: String?): HostConnection? = registry[id]
@@ -152,6 +160,23 @@ internal class Connections private constructor(private val app: Application) {
     private val nodeGate = TailnetNodeGate(teardown)
     private val _tailnetError = MutableStateFlow<String?>(null)
     val tailnetError: StateFlow<String?> = _tailnetError
+
+    /**
+     * Where the built-in node is on its way to the network, as the home screen tells it: starting,
+     * signing in, connecting, connected as a device, or why it is not. Off for the phone's own
+     * Tailscale app, which has no node here. See [tailnetStage].
+     */
+    val tailnetStage: StateFlow<TailnetStage> =
+        combine(tailscale, tailscaleStatus, tailnetError) { settings, status, error ->
+            tailnetStage(
+                joined = settings.mode == TailscaleMode.BuiltIn && settings.enabled,
+                backendState = status.backendState,
+                authUrl = status.authUrl,
+                device = status.self?.name.orEmpty(),
+                network = status.networkName,
+                error = error,
+            )
+        }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, TailnetStage.Off)
 
     /** The terminals of the screens that went, still being let go; see [TerminalRetirements]. */
     val retirements = TerminalRetirements(scope)
@@ -431,6 +456,15 @@ internal class Connections private constructor(private val app: Application) {
         val useBuiltInTailscale = tailnet == TailnetRoute.BuiltIn
         Diagnostics.event(CONN_TAG, "connect ${endpoint.label()} tailnet=${settings.mode} ssh=${target.viaSsh}")
         registry.publish(c, PocketState(phase = Phase.Connecting, endpointLabel = endpoint.label(), sessions = cached))
+        registry.startProgress(
+            c,
+            ConnectProgress(
+                host = target.host.substringAfterLast('@'),
+                viaTailnet = useBuiltInTailscale,
+                step = if (useBuiltInTailscale) ConnectStep.StartTailnet else ConnectStep.Reach,
+                startedAt = System.currentTimeMillis(),
+            ),
+        )
         c.connectJob = scope.launch {
             nodeGate.awaitClosed()
             if (!registry.awaitPriorTeardown(c)) return@launch
@@ -462,9 +496,16 @@ internal class Connections private constructor(private val app: Application) {
                 // Running comes before the first netmap, and a MagicDNS name dialed before the
                 // netmap lists that peer fails in the node's DNS: that was the SOCKS error the first
                 // open showed for a moment. Waiting for the peer costs nothing once it is known.
-                if (settled?.backendState == "Running" && !node.awaitPeer(target.host, PEER_READY_MS)) {
-                    Diagnostics.event(CONN_TAG, "${target.host} is not in the netmap yet; dialing anyway")
+                if (settled?.backendState == "Running") {
+                    progress(c, ConnectStep.FindPeer)
+                    // A node that has its device list and no such name is not going to learn it in
+                    // the next ten seconds: dial soon, and let the failure say the name is unknown.
+                    val wait = if (node.status.value.peersKnown) PEER_LISTED_MS else PEER_READY_MS
+                    if (!node.awaitPeer(target.host, wait)) {
+                        Diagnostics.event(CONN_TAG, "${target.host} is not in the netmap yet; dialing anyway")
+                    }
                 }
+                progress(c, ConnectStep.Reach)
                 port
             } else {
                 0
@@ -523,7 +564,21 @@ internal class Connections private constructor(private val app: Application) {
 
     private suspend fun follow(c: HostConnection, s: PocketSession) = coroutineScope {
         val hostId = c.target.id
-        launch { s.state.collect { registry.publish(c, it) } }
+        // The node's view of the host can change while the connection waits to retry - it signs in,
+        // the device comes online - so the problem is told again on either.
+        launch {
+            combine(s.state, tailscaleStatus) { st, _ -> st }.collect { st ->
+                registry.publish(c, explained(st, c.target))
+                // Rex answered the connection: the host was reached, and what is left is its sessions.
+                // (OkHttp's own socket events cannot tell: a WebSocket call drops its event listener.)
+                if (st.clientId != null && st.phase != Phase.Live) progress(c, ConnectStep.OpenRex)
+                if (st.phase == Phase.Live) {
+                    registry.endProgress(c)?.let { p ->
+                        Diagnostics.event(CONN_TAG, "connected in ${System.currentTimeMillis() - p.startedAt}ms: " + p.took.joinToString { "${it.first} ${it.second}ms" })
+                    }
+                }
+            }
+        }
         launch {
             s.state.filter { it.phase == Phase.Live }
                 .distinctUntilChanged { a, b ->
@@ -541,6 +596,27 @@ internal class Connections private constructor(private val app: Application) {
         if (BuildConfig.DEBUG) launch { logConnection(s) }
         launch { raiseAlerts(c, s) }
         launch { followDeskLooks(c, s) }
+    }
+
+    /** Moves the connection of [c] on to [step], and notes how long the step before it took. */
+    private fun progress(c: HostConnection, step: ConnectStep) {
+        val next = registry.advance(c, step, System.currentTimeMillis()) ?: return
+        Diagnostics.event(CONN_TAG, "connect step $step after ${next.took.last().first} ${next.took.last().second}ms")
+    }
+
+    /**
+     * The connection's state with its problem told from what the tailnet node knows, for a host
+     * reached through the built-in node: an offline device, a name the tailnet does not have, a port
+     * nothing listens on, a node that needs a sign-in. See [explainTailnetProblem].
+     */
+    private fun explained(st: PocketState, target: SavedHost): PocketState {
+        val problem = st.problem ?: return st
+        if (!usesBuiltInTailscale(target) || st.phase == Phase.Live) return st
+        val status = tailscaleStatus.value
+        val host = target.host.substringAfterLast('@')
+        val dial = runCatching { nodeFor(tailscale.value).dialError(host) }.getOrNull()
+        val better = explainTailnetProblem(problem, host, target.port, status.backendState, status.peers, status.peersKnown, dial)
+        return if (better == problem) st else st.copy(problem = better)
     }
 
     /**
@@ -662,6 +738,9 @@ internal const val NODE_READY_MS = 30_000L
 
 /** How long a running node may take to list the host as a peer before it is dialed anyway. */
 private const val PEER_READY_MS = 10_000L
+
+/** How long a connection waits for a host its node's device list does not have: a device added a moment ago. */
+private const val PEER_LISTED_MS = 2_000L
 
 private data class AlertEvaluation(
     val state: PocketState,

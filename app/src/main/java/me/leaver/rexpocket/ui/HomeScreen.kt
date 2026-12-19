@@ -79,12 +79,16 @@ import kotlinx.coroutines.flow.filterIsInstance
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.ActivityGroup
 import me.leaver.rexpocket.core.ActivitySection
+import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SeenCheck
 import me.leaver.rexpocket.core.SessionView
+import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetStage
+import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.TabAttention
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.paneRecords
@@ -95,6 +99,7 @@ import me.leaver.rexpocket.core.tabDetails
 import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.net.TailscaleStatus
 
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
 // place to connect from.
@@ -166,7 +171,14 @@ internal fun HomeScreen(
     detail: Boolean = false,
     tailnetPaths: Map<String, TailnetPath>,
     /** The network the built-in node runs, such as Tailscale, which the path says it is reached through. */
-    tailnetName: String,
+    tailnetBackend: TailnetBackend,
+    /** Hosts on a tailnet go through the phone's own Tailscale app, not through a node of this app. */
+    tailnetExternal: Boolean,
+    /** Where the built-in node is on its way to the network; see [TailnetStage]. */
+    tailnetStage: TailnetStage,
+    tailnetStatus: TailscaleStatus,
+    /** The steps of each host's connection while it is on its way, by host id. */
+    connectProgress: Map<String, ConnectProgress>,
     opening: Opening?,
     cachedHome: (String) -> CachedHome,
     /** Which list shows: every host's tree, the Activity view, Needs you or Running. */
@@ -191,6 +203,14 @@ internal fun HomeScreen(
     onDisconnect: (String) -> Unit,
     onRetry: (String) -> Unit,
     onProbePath: (String) -> Unit,
+    /** Opens the node's sign-in page. */
+    onSignIn: (String) -> Unit,
+    /** Starts the joined node again after it failed to start. */
+    onTailnetRetry: () -> Unit,
+    /** The tailnet's details sheet: the node and its devices. */
+    onTailnetDetails: () -> Unit,
+    /** The tailnet's own settings: join, leave, the network and its server. */
+    onTailnetSettings: () -> Unit,
     onDismissHostNotice: (String, Long) -> Unit,
     onAddHost: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
@@ -330,6 +350,23 @@ internal fun HomeScreen(
                         bottom = if (searchOpen) 16.dp else navBottom + 104.dp,
                     ),
                 ) {
+                    // The tailnet's line leads the list it carries, quiet once the phone is on it.
+                    if (filter == HomeFilter.All && q.isEmpty()) {
+                        item(key = "tailnet") {
+                            TailnetStatusCard(
+                                backend = tailnetBackend,
+                                stage = tailnetStage,
+                                status = tailnetStatus,
+                                hostsNeedingTailnet = hosts.count { it.viaTailscale },
+                                onDetails = onTailnetDetails,
+                                onSignIn = onSignIn,
+                                onSettings = onTailnetSettings,
+                                onRetry = onTailnetRetry,
+                                modifier = Modifier.padding(bottom = 12.dp),
+                                external = tailnetExternal,
+                            )
+                        }
+                    }
                     if (filter != HomeFilter.All) {
                         filteredHome(
                             filter = filter,
@@ -370,8 +407,20 @@ internal fun HomeScreen(
                                 onNewSession = { onNewSession(host) },
                                 onMenu = { onBrowse(); menuHost = host },
                             )
-                            if (connected) HostStatus(state, tailnetPaths[host.id], tailnetName,
-                                { onRetry(host.id) }, { onProbePath(host.id) }, { onDismissHostNotice(host.id, it) })
+                            if (connected) HostStatus(
+                                state = state,
+                                path = tailnetPaths[host.id],
+                                network = tailnetBackend.displayName,
+                                progress = connectProgress[host.id],
+                                stage = tailnetStage,
+                                authUrl = tailnetStatus.authUrl,
+                                onRetry = { onRetry(host.id) },
+                                onProbe = { onProbePath(host.id) },
+                                onDismiss = { onDismissHostNotice(host.id, it) },
+                                onSignIn = onSignIn,
+                                onDevices = onTailnetDetails,
+                                onTailnet = onTailnetSettings,
+                            )
                         }
                         if (hostExpanded) {
                             sessions.forEach { row ->
@@ -625,25 +674,58 @@ private fun HostHeader(
     }
 }
 
-/** The line under a connected host: why it is not live, and how the tailnet carries it. */
+/**
+ * The line under a connected host: the step its connection is on while it connects, why it is not
+ * live - with the fix next to Retry when there is one: sign in, the device list, join - and how the
+ * tailnet carries it once it is.
+ */
 @Composable
 private fun HostStatus(
     state: PocketState,
     path: TailnetPath?,
     network: String,
+    progress: ConnectProgress?,
+    stage: TailnetStage,
+    authUrl: String,
     onRetry: () -> Unit,
     onProbe: () -> Unit,
     onDismiss: (Long) -> Unit,
+    onSignIn: (String) -> Unit,
+    onDevices: () -> Unit,
+    onTailnet: () -> Unit,
 ) {
     val problem = rememberSettledProblem(state.phase, state.problem.takeIf { state.phase != Phase.Live })
+    if (problem == null && progress != null && state.phase != Phase.Live) {
+        ConnectProgressLine(progress, stage, network, Modifier.padding(start = KEY_TEXT, end = 12.dp))
+    }
     if (problem != null) {
+        val fix: Pair<String, () -> Unit>? = when (problem.trouble) {
+            Trouble.TailnetNeedsLogin ->
+                if (authUrl.isNotBlank()) stringResource(R.string.action_sign_in) to { onSignIn(authUrl) }
+                else stringResource(R.string.action_devices) to onDevices
+            Trouble.TailnetPeerUnknown, Trouble.TailnetPeerOffline -> stringResource(R.string.action_devices) to onDevices
+            Trouble.TailnetNotJoined -> stringResource(R.string.action_join) to onTailnet
+            Trouble.Tailnet -> stringResource(R.string.action_tailnet_settings) to onTailnet
+            else -> null
+        }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.chip)).clickable(onClick = onRetry)
                 .padding(start = KEY_TEXT, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(problemText(problem, state.endpointLabel), color = Colors.danger, fontSize = TextStyles.label, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
+            Text(problemText(problem, state.endpointLabel, network), color = Colors.danger, fontSize = TextStyles.label, modifier = Modifier.weight(1f))
+            if (fix != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    fix.first,
+                    color = Colors.accent,
+                    fontSize = TextStyles.label,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(Radius.chip)).clickable(role = Role.Button, onClick = fix.second)
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.action_retry_now), color = Colors.accent, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
         }
     }
@@ -660,15 +742,7 @@ private fun HostStatus(
         }
     }
     if (path != null) {
-        val ms = path.latencyMs?.let { " · ${it.toInt()} ms" }.orEmpty()
-        val (text, color) = when (path) {
-            is TailnetPath.Direct -> stringResource(R.string.tailnet_path_direct, network) + ms to Colors.ok
-            is TailnetPath.PeerRelay -> stringResource(R.string.tailnet_path_peer_relay, network) + ms to Colors.amber
-            is TailnetPath.Derp ->
-                stringResource(R.string.tailnet_path_derp, network, path.regionCode.ifBlank { path.regionId.toString() }) + ms to Colors.amber
-            is TailnetPath.Relay -> stringResource(R.string.tailnet_path_relay, network) + ms to Colors.amber
-            is TailnetPath.Unreachable -> stringResource(R.string.tailnet_path_unreachable, network, path.reason) to Colors.danger
-        }
+        val (text, color) = pathText(path, network)
         Text(
             text,
             color = color,

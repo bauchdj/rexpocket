@@ -80,6 +80,7 @@ class TailnetNodesTest {
         override fun knows(host: String): Boolean = false
         override suspend fun awaitPeer(host: String, timeoutMs: Long): Boolean = false
         override fun probePath(host: String): TailnetPath = TailnetPath.Unreachable("no node")
+        override fun dialError(host: String): String? = null
         override fun resetNetwork(reason: String) = Unit
         override fun leave() = Unit
         override fun returned() = Unit

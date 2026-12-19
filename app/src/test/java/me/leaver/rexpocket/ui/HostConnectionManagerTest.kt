@@ -9,11 +9,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import me.leaver.rexpocket.core.ConnectProgress
+import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.data.SavedHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,6 +64,31 @@ class HostConnectionManagerTest {
             assertFalse(entered.isCompleted)
             release.complete()
             withTimeout(1_000) { assertTrue(entered.await()); check.join() }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun eachHostHasItsOwnProgressAndAGoneConnectionCannotMoveIt(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
+        try {
+            val manager = HostConnectionManager(scope, scope)
+            val a = manager.add(host("a"), emptyList())
+            val b = manager.add(host("b"), emptyList())
+            manager.startProgress(a, ConnectProgress("a", viaTailnet = true, ConnectStep.StartTailnet, startedAt = 0))
+            manager.startProgress(b, ConnectProgress("b", viaTailnet = false, ConnectStep.Reach, startedAt = 0))
+
+            assertEquals(ConnectStep.FindPeer, manager.advance(a, ConnectStep.FindPeer, 100)?.step)
+            assertNull("the same step is not a move", manager.advance(a, ConnectStep.FindPeer, 200))
+            assertEquals(listOf(ConnectStep.StartTailnet to 100L), manager.progress.value["a"]?.took)
+            assertEquals(ConnectStep.Reach, manager.progress.value["b"]?.step)
+
+            manager.remove(a, null)
+            assertNull(manager.progress.value["a"])
+            assertNull(manager.advance(a, ConnectStep.Reach, 300))
+            assertEquals(ConnectStep.Reach, manager.endProgress(b)?.step)
+            assertNull(manager.progress.value["b"])
         } finally {
             scope.cancel()
         }

@@ -54,6 +54,9 @@ internal fun HostDialog(
     initial: SavedHost?,
     tailscale: TailscaleSettings,
     existingHosts: List<SavedHost> = emptyList(),
+    /** A new host's name and address to start from, such as a device picked in the tailnet sheet. */
+    prefillLabel: String? = null,
+    prefillAddress: String? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -61,7 +64,7 @@ internal fun HostDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var label by remember { mutableStateOf(initial?.label ?: "") }
+    var label by remember { mutableStateOf(initial?.label ?: prefillLabel.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var address by remember {
@@ -73,7 +76,7 @@ internal fun HostDialog(
                     val scheme = if (host.plaintext) "ws" else "wss"
                     "$scheme://${host.host}:${host.port}"
                 }
-            } ?: "",
+            } ?: prefillAddress.orEmpty(),
         )
     }
     var sshUser by remember { mutableStateOf(initial?.sshUser.orEmpty()) }

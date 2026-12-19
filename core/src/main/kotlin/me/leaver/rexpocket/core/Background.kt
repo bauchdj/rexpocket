@@ -3,14 +3,6 @@ package me.leaver.rexpocket.core
 // Background mode: which hosts stay connected while the app is away, and which connect on their own.
 
 /**
- * What a host does while the app is away.
- * - [Follow], the default: it stays connected if it was connected.
- * - [Always]: it connects at every launch and every restart, even after a Disconnect, and stays.
- * - [Off]: it is let go a while after the app leaves the screen, and comes back with the screen.
- */
-enum class BackgroundKeep { Follow, Always, Off }
-
-/**
  * What one host does in the background. [stay]: it stays connected while the app is away (and
  * after the task is swiped away or Android restarted the app), so its programs can alert; off, it
  * is let go a while after the app leaves the screen and comes back with it. [always]: it connects
@@ -23,7 +15,7 @@ data class HostBackground(
     /** Whether this host is kept connected while the app is away. */
     val kept: Boolean get() = stay || always
 
-    /** These choices as the one choice the settings page shows. */
+    /** These choices as the background choice hosts and tailnets share. */
     val keep: BackgroundKeep
         get() = when {
             always -> BackgroundKeep.Always

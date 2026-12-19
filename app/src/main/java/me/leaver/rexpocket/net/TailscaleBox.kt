@@ -123,6 +123,7 @@ class TailscaleBox(context: Context) : TailnetBox(context, TailnetBackend.Tailsc
         override val proxyPassword: String get() = node.proxyPassword()
         override fun state(): String = node.state()
         override fun ping(ip: String, timeoutMillis: Int): String = node.ping(ip, timeoutMillis)
+        override fun dialError(host: String): String = node.dialError(host)
         override fun networkChanged() = node.networkChanged()
         override fun close() = node.close()
     }

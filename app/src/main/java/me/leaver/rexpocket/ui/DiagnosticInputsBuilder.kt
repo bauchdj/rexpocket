@@ -1,9 +1,11 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ReportedFact
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.activityDigest
 import me.leaver.rexpocket.data.HomeMarks
@@ -29,6 +31,8 @@ internal fun buildDiagnosticInputs(
     tailscale: TailscaleSettings,
     tailnetError: String?,
     tailscaleStatus: TailscaleStatus,
+    tailnetStage: TailnetStage,
+    connectProgress: Map<String, ConnectProgress>,
     tailnetPaths: Map<String, TailnetPath>,
     alerts: Boolean,
     foreground: Boolean,
@@ -101,6 +105,21 @@ internal fun buildDiagnosticInputs(
                 },
             ),
         )
+        // What the node says, by count: device names and addresses stay out of the report.
+        if (tailscale.mode == TailscaleMode.BuiltIn && tailscale.enabled) {
+            add(ReportedFact("tailnet stage", tailnetStage.javaClass.simpleName))
+            val online = tailscaleStatus.peers.count { it.online == true }
+            add(
+                ReportedFact(
+                    "tailnet devices",
+                    "${tailscaleStatus.peers.size}" + if (tailscaleStatus.peers.any { it.online != null }) " · $online online" else "",
+                ),
+            )
+            if (tailscaleStatus.health.isNotEmpty()) add(ReportedFact("tailnet health", tailscaleStatus.health.joinToString(" | ")))
+        }
+        connectProgress.forEach { (id, p) ->
+            add(ReportedFact("connect step", "$id · ${p.step} · ${p.took.joinToString { "${it.first} ${it.second}ms" }}"))
+        }
         tailnetPaths.forEach { (id, path) ->
             add(ReportedFact("tailnet path", "$id · $path"))
         }

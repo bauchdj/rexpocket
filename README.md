@@ -76,6 +76,12 @@ sends with the window, so a pane that spans two rows is drawn that way.
   Netbird node, joined with a setup key from the Netbird dashboard (Netbird Cloud or a management
   server of your own), so a host is reachable by its `host.netbird.cloud` name or `100.x` address.
   Settings › General › Tailscale offers the choice; the default build has only Tailscale.
+- **The tailnet at a glance.** A line at the top of Home says where the node is - starting,
+  signing in, connecting, connected as a named device - and turns into a card with the action
+  (Sign in, Try again) only when you have something to do. Tap it for the node's details and the
+  tailnet's devices; a device that is not a host yet opens Add host filled in. A host that cannot be
+  reached says why: the device is offline, the tailnet has no such name, nothing listens on Rex's
+  port, or the node needs a sign-in. The sign-in page opens by itself only right after you ask for it.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
