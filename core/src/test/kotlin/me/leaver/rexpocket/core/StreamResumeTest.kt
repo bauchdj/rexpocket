@@ -41,7 +41,7 @@ class StreamResumeTest {
 
                 val tickets = AtomicInteger()
                 val traced = CopyOnWriteArrayList<String>()
-                val stream = TerminalStream(rex.endpoint, { RexClient.defaultHttp() }, { traced += it }) {
+                val stream = TerminalStream({ rex.endpoint }, { RexClient.defaultHttp() }, { traced += it }) {
                     tickets.incrementAndGet()
                     control.call(
                         "data.connect",
