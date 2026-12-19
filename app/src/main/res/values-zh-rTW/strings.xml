@@ -1073,5 +1073,4 @@
     <string name="home_failed_move">無法移動：%1$s</string>
     <string name="rename_automatic">自動名稱</string>
     <string name="rename_empty_hint">留空或選擇自動名稱，即恢復 Rex 取的名字。</string>
-    <string name="action_reconnect">重新連線</string>
 </resources>
