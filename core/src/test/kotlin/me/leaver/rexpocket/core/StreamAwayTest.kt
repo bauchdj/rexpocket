@@ -40,7 +40,7 @@ class StreamAwayTest {
     }
 
     private fun stream(p: Pane, visible: MutableStateFlow<Boolean>, traced: MutableList<String>, resumeWindowMs: Long?) =
-        TerminalStream(p.rex.endpoint, { RexClient.defaultHttp() }, { traced += it }, visible, awayGraceMs = 300, resumeWindowMs = resumeWindowMs) {
+        TerminalStream({ p.rex.endpoint }, { RexClient.defaultHttp() }, { traced += it }, visible, awayGraceMs = 300, resumeWindowMs = resumeWindowMs) {
             p.tickets.incrementAndGet()
             p.control.call(
                 "data.connect",

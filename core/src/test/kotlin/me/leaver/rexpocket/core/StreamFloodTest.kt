@@ -44,7 +44,7 @@ class StreamFloodTest {
                 ).getString("session_id")
                 val block = parseView(control.call("session.attach", JSONObject().put("session_id", sid)).getJSONObject("view")).focusedBlock()!!.id
                 val traced = CopyOnWriteArrayList<String>()
-                val stream = TerminalStream(rex.endpoint, { RexClient.defaultHttp() }, { traced += it }) {
+                val stream = TerminalStream({ rex.endpoint }, { RexClient.defaultHttp() }, { traced += it }) {
                     control.call(
                         "data.connect",
                         JSONObject().put("session_id", sid).put("block_id", block)
@@ -161,7 +161,7 @@ class StreamFloodTest {
                 ).getString("session_id")
                 val block = parseView(control.call("session.attach", JSONObject().put("session_id", sid)).getJSONObject("view")).focusedBlock()!!.id
                 var openBeforeTicket = -1
-                val stream = TerminalStream(rex.endpoint, { RexClient.defaultHttp() }) {
+                val stream = TerminalStream({ rex.endpoint }, { RexClient.defaultHttp() }) {
                     // A slow control connection: by the time the ticket comes, the socket is open.
                     withTimeout(5_000) { while (rex.dataSocketsOpened.get() == 0) delay(10) }
                     openBeforeTicket = rex.dataSocketsOpened.get()
