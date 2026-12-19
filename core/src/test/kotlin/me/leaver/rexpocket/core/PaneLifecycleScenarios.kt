@@ -3,6 +3,7 @@ package me.leaver.rexpocket.core
 import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
 import org.junit.Ignore
@@ -78,11 +79,6 @@ abstract class PaneLifecycleScenarios {
         quietFor()
     }
 
-    // On ScriptedRex the phone shows the new tab but never takes it: taking it first sends
-    // session.disown_block without block_ids for newWindow's implicit claims, which also lets go of
-    // the tab the phone just made, and the owner change that follows marks it released. Whether
-    // Rex's own new_window claim survives that is not checked against a real Rex yet.
-    @Ignore("upstream: a tab made on the phone is let go again before it is taken; check on a real Rex")
     @Test
     fun theDeskClosesTheShownTabAndThePhoneMakesANewTab() = scenario {
         val (sid, tabs) = desk.newSession(tabs = 2)
@@ -135,6 +131,30 @@ abstract class PaneLifecycleScenarios {
         desk.closeTab(sid, window2)
         // The release belonged to the pane that closed; the next one is taken as any pane is.
         showsAndHolds(sid, tabs[0].second)
+        quietFor()
+    }
+
+    @Test
+    fun aPaneThePhoneSplitsOffIsHeldAndAReleasedPaneStaysReleased() = scenario {
+        val (sid, tabs) = desk.newSession(tabs = 1)
+        val first = tabs[0].second
+        openSession(sid)
+        showsAndHolds(sid, first)
+        phone.releasePane()
+        until("released") { it.released }
+
+        // Rex makes the phone the owner of the pane it splits off, and the phone keeps it.
+        phone.split(vertical = false)
+        val made = until("the new pane on screen") { st -> screen.shown(st).let { it != null && it != first } }
+        val second = screen.shown(made)!!
+        showsAndHolds(sid, second)
+
+        // Back on the released pane: it stays the desk's, as it was when it was released.
+        phone.focusBlock(first)
+        until("the released pane on screen") { screen.shown(it) == first }
+        until("still released") { it.released && !it.owning }
+        delay(1_500)
+        assertNotEquals(phoneId, desk.ownerOf(sid, first))
         quietFor()
     }
 
