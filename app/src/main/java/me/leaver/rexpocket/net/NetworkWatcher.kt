@@ -98,8 +98,11 @@ class NetworkWatcher(
         _validated.value = false
     }
 
-    private companion object {
-        const val TAG = "RexPocketNet"
+    companion object {
+        private const val TAG = "RexPocketNet"
+
+        /** How long a move between two networks has to hold before the hosts redial. */
+        const val DEBOUNCE_MS = 2_000L
     }
 }
 

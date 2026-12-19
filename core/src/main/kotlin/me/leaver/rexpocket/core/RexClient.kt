@@ -110,6 +110,13 @@ class RexClient(
     var welcome: Welcome? = null
         private set
 
+    /**
+     * When something last came in on this connection - an answer, an event, anything - as
+     * [System.nanoTime]: a connection that talks is alive, however late a given answer is.
+     */
+    @Volatile var lastHeardNanos: Long = System.nanoTime()
+        private set
+
     suspend fun connect(endpoint: Endpoint, reconnectToken: String? = null): Welcome {
         val request = Request.Builder()
             .url(endpoint.ws("/api/control"))
@@ -257,6 +264,7 @@ class RexClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            lastHeardNanos = System.nanoTime()
             val obj = try {
                 JSONObject(text)
             } catch (_: Exception) {
@@ -320,6 +328,9 @@ class RexClient(
     }
 
     companion object {
+        /** The WebSocket ping, on Rex's own schedule. */
+        const val PING_INTERVAL_S = 120L
+
         /**
          * [socksPort] is the loopback port of the app's own Tailscale inbound. OkHttp hands a SOCKS5
          * proxy the hostname unresolved, so a tailnet name is resolved by Tailscale itself.
@@ -327,7 +338,10 @@ class RexClient(
         fun defaultHttp(socksPort: Int = 0): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(30, TimeUnit.SECONDS)
+            // Rex pings every 120 s and asks clients to do the same (rex-protocol, "Staying Connected").
+            // A 30 s ping kept a tailnet path's 3 s heartbeat running all night; on screen the
+            // session's own check finds a dead connection sooner.
+            .pingInterval(PING_INTERVAL_S, TimeUnit.SECONDS)
             .apply {
                 if (socksPort > 0) {
                     proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
