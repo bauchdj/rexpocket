@@ -787,6 +787,9 @@ internal fun TermScreen(
                             },
                             onCommandPalette = { sheet = Sheet.CommandPalette },
                             onComposeToggle = { toggleCompose() },
+                            onFullScreen = toggleFullScreen,
+                            // As the palette's row: a folder browser needs a pane that is open.
+                            onInsertPath = { if (focused != null && closed == null) sheet = Sheet.InsertPath },
                             onMod = {
                                 keyboard?.finishInput()
                                 mods = mods.tap(it, SystemClock.uptimeMillis())
