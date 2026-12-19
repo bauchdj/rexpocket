@@ -232,6 +232,10 @@ jobs:
           name: rexpocket-apks
           path: out/*.apk
           if-no-files-found: error
+          # Anyone signed in can fetch a public repo's artifacts: a signed build of code no release
+          # carries is kept 3 days (long enough for the release job and an upgrade-test run); a
+          # stable tag's keeps the repository's default (retention-days 0 means the default).
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '3' }}
 
       - uses: actions/upload-artifact@v7
         with:
