@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -81,6 +82,7 @@ fun RexPocketApp(model: RexViewModel) {
     val tailscaleStatus by model.tailscaleStatus.collectAsState()
     val tailnetError by model.tailnetError.collectAsState()
     val tailnetStage by model.tailnetStage.collectAsState()
+    val tailnetUsage by model.tailnetUsage.collectAsState()
     val connectProgress by model.connectProgress.collectAsState()
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
@@ -108,6 +110,17 @@ fun RexPocketApp(model: RexViewModel) {
     var settingsOpen by remember { mutableStateOf(false) }
     var creatingHost by remember { mutableStateOf(false) }
     var tailnetDetails by remember { mutableStateOf(false) }
+    var confirmTailnetOff by remember { mutableStateOf(false) }
+    // The hosts a Disconnect of the tailnet took with it: the home's snackbar offers to bring them back.
+    val tailnetDisconnects = remember { MutableSharedFlow<List<SavedHost>>(extraBufferCapacity = 1) }
+    val disconnectTailnet: () -> Unit = {
+        confirmTailnetOff = false
+        tailnetDisconnects.tryEmit(model.disconnectTailnet())
+    }
+    // At once with no host on it; with a confirm naming the hosts that go with it otherwise.
+    val askDisconnectTailnet: () -> Unit = {
+        if (tailnetUsage.hosts.isEmpty()) disconnectTailnet() else confirmTailnetOff = true
+    }
     // A device picked in the tailnet sheet: a new host starts from its name and Rex's port.
     var prefilledHost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingHost by remember { mutableStateOf<SavedHost?>(null) }
@@ -217,6 +230,10 @@ fun RexPocketApp(model: RexViewModel) {
                         onTailnetRetry = model::restartTailnet,
                         onTailnetDetails = { tailnetDetails = true },
                         onTailnetSettings = { tailscaleOpen = true },
+                        onTailnetConnect = { model.connectTailnet() },
+                        tailnetOff = tailscale.mode == TailscaleMode.BuiltIn && tailnetUsage.off,
+                        tailnetDisconnects = tailnetDisconnects,
+                        onTailnetReconnect = { model.connectTailnet(it) },
                         onDismissHostNotice = model::dismissHostNotice,
                         onAddHost = { creatingHost = true },
                         onEditHost = { editingHost = it },
@@ -391,6 +408,10 @@ fun RexPocketApp(model: RexViewModel) {
                 onSignIn = signIn,
                 onSettings = { tailscaleOpen = true },
                 onRetry = model::restartTailnet,
+                usage = tailnetUsage,
+                onConnect = { model.connectTailnet() },
+                onDisconnect = askDisconnectTailnet,
+                onRestart = model::restartTailnetNode,
                 onProbe = { openHost?.let { model.probeTailnetPath(it.id) } },
                 onPeer = { peer, saved ->
                     if (saved != null) {
@@ -402,6 +423,14 @@ fun RexPocketApp(model: RexViewModel) {
                         creatingHost = true
                     }
                 },
+            )
+        }
+        if (confirmTailnetOff) {
+            TailnetDisconnectDialog(
+                network = tailscale.backend.displayName,
+                hosts = tailnetUsage.hosts,
+                onDismiss = { confirmTailnetOff = false },
+                onDisconnect = disconnectTailnet,
             )
         }
         if (settingsOpen) {
@@ -439,6 +468,8 @@ fun RexPocketApp(model: RexViewModel) {
                 androidStop = androidStop,
                 background = background,
                 onBackground = model::setBackground,
+                tailnetUsage = tailnetUsage,
+                onTailnetPolicy = model::setTailnetPolicy,
                 designMode = designMode,
                 onDesignMode = model::setDesignMode,
                 terminalThemePreset = terminalThemePreset,

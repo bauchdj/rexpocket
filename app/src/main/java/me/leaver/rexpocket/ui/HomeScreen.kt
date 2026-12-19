@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -211,6 +212,13 @@ internal fun HomeScreen(
     onTailnetDetails: () -> Unit,
     /** The tailnet's own settings: join, leave, the network and its server. */
     onTailnetSettings: () -> Unit,
+    /** Connects the tailnet that was disconnected by hand, or waits for a host. */
+    onTailnetConnect: () -> Unit,
+    /** True while the built-in tailnet is disconnected by hand: its hosts stay off, and say why. */
+    tailnetOff: Boolean,
+    /** The hosts a Disconnect of the tailnet took with it, as it happens: the snackbar offers to bring them back. */
+    tailnetDisconnects: Flow<List<SavedHost>>,
+    onTailnetReconnect: (List<SavedHost>) -> Unit,
     onDismissHostNotice: (String, Long) -> Unit,
     onAddHost: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
@@ -230,6 +238,11 @@ internal fun HomeScreen(
             snackbar.currentSnackbarData?.dismiss()
             if (snackbar.showSnackbar(message, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
         }
+    }
+    val disconnectedText = stringResource(R.string.home_disconnected, tailnetBackend.displayName)
+    val reconnectText = stringResource(R.string.action_reconnect)
+    LaunchedEffect(tailnetDisconnects) {
+        tailnetDisconnects.collect { dropped -> snack(disconnectedText, reconnectText) { onTailnetReconnect(dropped) } }
     }
     fun seenOn(hostId: String): SeenCheck = { block, record -> markCovers(seenMarks[HomeMarks.key(hostId, block)], record) }
     val markSeen: (String, List<String>) -> Unit = { hostId, blocks ->
@@ -362,6 +375,7 @@ internal fun HomeScreen(
                                 onSignIn = onSignIn,
                                 onSettings = onTailnetSettings,
                                 onRetry = onTailnetRetry,
+                                onConnect = onTailnetConnect,
                                 modifier = Modifier.padding(bottom = 12.dp),
                                 external = tailnetExternal,
                             )
@@ -392,6 +406,9 @@ internal fun HomeScreen(
                                 host = host,
                                 live = connected,
                                 status = if (connected) phaseText(state.copy(phase = displayPhase)) else null,
+                                parked = if (!connected && tailnetOff && host.viaTailscale) {
+                                    stringResource(R.string.host_parked_tailnet_off, tailnetBackend.displayName)
+                                } else null,
                                 phase = if (connected) displayPhase else null,
                                 sessionCount = sessions.size,
                                 expanded = hostExpanded,
@@ -591,6 +608,8 @@ private fun HostHeader(
     host: SavedHost,
     live: Boolean,
     status: String?,
+    /** Why a host that is not connected stays off though nothing is wrong with it; null otherwise. */
+    parked: String?,
     phase: Phase?,
     sessionCount: Int,
     expanded: Boolean,
@@ -629,7 +648,7 @@ private fun HostHeader(
                     }
                 }
                 Text(
-                    (if (live) status.orEmpty() else stringResource(R.string.host_not_connected)) +
+                    (if (live) status.orEmpty() else parked ?: stringResource(R.string.host_not_connected)) +
                         if (sessionCount > 0) " · " + pluralStringResource(R.plurals.session_count, sessionCount, sessionCount) else "",
                     color = Colors.muted,
                     fontSize = TextStyles.label,

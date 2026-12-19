@@ -71,6 +71,9 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import me.leaver.rexpocket.core.TailnetPolicy
 import kotlinx.coroutines.withContext
 
 // One control connection per monitored host; terminal selection is independent of monitoring.
@@ -327,6 +330,20 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     private var foreground = true
     val tailnetError: StateFlow<String?> = connections.tailnetError
 
+    /** What the joined tailnet's sheet and settings say about its use. */
+    val tailnetUsage: StateFlow<TailnetUsage> = combine(
+        connections.tailscale, connections.control.policies, connections.control.runs, connections.states, hosts,
+    ) { tailscale, policies, runs, states, saved ->
+        val id = tailscale.backend.storageKey
+        TailnetUsage(
+            policy = policies.of(id),
+            off = policies.isOff(id),
+            running = runs[id]?.running == true,
+            lingerUntil = runs[id]?.lingerUntil,
+            hosts = saved.filter { it.id in states && connections.tailnetOf(it) == id },
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, TailnetUsage())
+
     /** The session being opened or created from the list, shown as busy until it is on screen. */
     private val _opening = MutableStateFlow<Opening?>(null)
     val opening: StateFlow<Opening?> = _opening
@@ -474,7 +491,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val next = connections.storedTailscale()
         val changed = next != previous
         tailscale.value = next
-        connections.startTailnet(next, setupKey)
+        connections.joinTailnet(setupKey)
         if (changed || connections.values.any { it.state.problem?.trouble == Trouble.TailnetNotJoined }) {
             reconnectTailnetHosts()
         }
@@ -485,9 +502,38 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val current = tailscale.value
         if (current.mode != TailscaleMode.BuiltIn || !current.enabled) return
         Diagnostics.event(CONN_TAG, "restarting the tailnet")
-        connections.startTailnet(current)
+        connections.restartTailnet()
         // The hosts that failed for want of the node connect again once it is up.
         connections.values.filter { it.state.problem?.trouble == Trouble.Tailnet }.map { it.target }.forEach(::restartConnection)
+    }
+
+    /** Stops the built-in node and starts it again: the tailnet sheet's Restart. */
+    fun restartTailnetNode() {
+        val current = tailscale.value
+        if (current.mode != TailscaleMode.BuiltIn || !current.enabled) return
+        connections.restartTailnet("by hand")
+    }
+
+    /** Connects the joined tailnet by hand, and [hosts] with it; it stays as its choices say from then on. */
+    fun connectTailnet(hosts: List<SavedHost> = emptyList()) {
+        connections.connectTailnet(connections.currentTailnet, hosts)
+        updateWatchNotification()
+    }
+
+    /**
+     * Disconnects the joined tailnet by hand, and the hosts connected through it, which it gives
+     * back for the snackbar's Reconnect. It stays off until it, or a host on it, is connected again.
+     */
+    fun disconnectTailnet(): List<SavedHost> {
+        val dropped = connections.disconnectTailnet(connections.currentTailnet)
+        if (dropped.any { it.id == store.lastHost() }) store.setLastHost(null, terminalOpen = false)
+        updateWatchNotification()
+        return dropped
+    }
+
+    /** Sets how the joined tailnet is kept: while open or when needed, the linger, away, and its alerts. */
+    fun setTailnetPolicy(policy: TailnetPolicy) {
+        connections.control.setPolicy(connections.currentTailnet, policy)
     }
 
     /**
@@ -499,9 +545,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val previous = tailscale.value
         store.setTailscale(previous.copy(mode = TailscaleMode.External, enabled = false))
         tailscale.value = connections.storedTailscale()
-        connections.cancelTailnetStart()
         if (previous.mode != TailscaleMode.External) reconnectTailnetHosts()
-        connections.stopTailnet(tailscale.value)
     }
 
     /** Leaves the tailnet: the node stops and its login stays in the app for the next join. */
@@ -509,9 +553,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         Diagnostics.event(CONN_TAG, "leaving the tailnet")
         store.setTailscale(tailscale.value.copy(mode = TailscaleMode.BuiltIn, enabled = false))
         tailscale.value = connections.storedTailscale()
-        connections.cancelTailnetStart()
         reconnectTailnetHosts()
-        connections.stopTailnet(tailscale.value)
     }
 
     private fun reconnectTailnetHosts() {
@@ -711,8 +753,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun restore() {
         if (restored) return
         restored = true
-        if (tailscale.value.mode == TailscaleMode.BuiltIn && tailscale.value.enabled &&
-            !connections.tailnetStartedFor(tailscale.value)) connections.startTailnet(tailscale.value)
+        connections.control.begin()
         val last = store.lastHost()?.let(store::find)
         val wanted = connections.launchHosts(last?.id)
         wanted.forEach { connections.ensureConnected(it) }

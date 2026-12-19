@@ -157,6 +157,37 @@ object Alerts {
         NotificationManagerCompat.from(context).notify(STOPPED_ID, notification)
     }
 
+    /**
+     * Tells the person, while the app is away, that tailnet [id] ([name]) needs a sign-in
+     * ([signIn]) or stopped working: hosts on it cannot be reached until then. Posted once; the
+     * tailnet's "Sign-in and failures" choice turns it off, and [settleTailnet] takes it back.
+     */
+    @SuppressLint("MissingPermission")
+    fun tailnetTrouble(context: Context, id: String, name: String, signIn: Boolean) {
+        if (!allowed(context)) return
+        channels(context)
+        val open = PendingIntent.getActivity(
+            context, 1, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val body = context.getString(if (signIn) R.string.tailnet_alert_sign_in_body else R.string.tailnet_alert_failed_body)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ATTENTION)
+            .setSmallIcon(R.drawable.ic_notifications)
+            .setContentTitle(context.getString(if (signIn) R.string.tailnet_alert_sign_in else R.string.tailnet_alert_failed, name))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify("tailnet/$id", TAILNET_ID, notification)
+    }
+
+    /** The tailnet is well again, or its notifications are off, or the person is back: its notification goes. */
+    fun settleTailnet(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel("tailnet/$id", TAILNET_ID)
+    }
+
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)
 
     fun raise(context: Context, alert: Alert) {
@@ -237,6 +268,7 @@ object Alerts {
 
     internal const val CHANNEL_WATCH = "watch"
     internal const val CHANNEL_ATTENTION = "attention"
+    private const val TAILNET_ID = 4
     internal const val ACTION_STOP = "me.leaver.rexpocket.alerts.STOP"
     internal const val ACTION_RESTORE = "me.leaver.rexpocket.alerts.RESTORE"
     internal const val STOPPED_ID = 3

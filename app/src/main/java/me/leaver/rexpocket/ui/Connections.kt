@@ -44,10 +44,12 @@ import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.LinkState
 import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.explainTailnetProblem
+import me.leaver.rexpocket.core.linkState
 import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.mergeMarks
 import me.leaver.rexpocket.core.seenMark
@@ -58,6 +60,7 @@ import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
+import me.leaver.rexpocket.data.TailnetPolicyStore
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.NetbirdConfig
 import me.leaver.rexpocket.net.NetworkWatcher
@@ -140,34 +143,79 @@ internal class Connections private constructor(private val app: Application) {
             NetbirdConfig(setupKey = setupKey, hostname = settings.hostname, managementUrl = settings.managementUrl)
     }
 
-    /** The settings the running node was started for; null while it is stopped or being replaced. */
-    private val tailnetStarted = MutableStateFlow<TailscaleSettings?>(null)
+    /**
+     * Away long enough to let things go: the park moment a while after the screen went, or a start
+     * without a screen. With background mode on, that is when the background choices apply.
+     */
+    private val settledAway = MutableStateFlow(false)
 
-    /** The node's status while it runs for the current settings, so a replaced node's login link never shows. */
+    /** The id of the tailnet the hosts on the built-in tailnet go through: the one joined. */
+    val currentTailnet: String get() = tailscale.value.backend.storageKey
+
+    /** The tailnet [host] goes through, or null for a host that does not use the built-in node. */
+    fun tailnetOf(host: SavedHost): String? = currentTailnet.takeIf { usesBuiltInTailscale(host) }
+
+    /** Every tailnet the app can run, each joined or not, from the settings as they are now. */
+    private fun specs(): List<TailnetSpec> = tailscale.value.let { settings ->
+        nodes.registered.map { backend ->
+            TailnetSpec(
+                id = backend.storageKey,
+                name = backend.displayName,
+                node = nodes[backend],
+                joined = settings.mode == TailscaleMode.BuiltIn && settings.enabled && settings.backend == backend,
+                // The settings as they are at the start, which a join has just written.
+                config = { key -> configFor(tailscale.value.copy(backend = backend), key) },
+            )
+        }
+    }
+
+    private val policyStore = TailnetPolicyStore(app)
+
+    /** When the node runs: by hand, while the app is open or when a host needs it, in the background. */
+    val control: TailnetControl = TailnetControl(
+        scope = scope,
+        specs = ::specs,
+        users = { mapOf(currentTailnet to registry.values.count { usesBuiltInTailscale(it.target) }) },
+        away = { settledAway.value && Alerts.enabled.value },
+        changes = listOf(tailscale, registry.states.map { it.keys }.distinctUntilChanged(), settledAway, Alerts.enabled),
+        read = policyStore::read,
+        write = policyStore::write,
+        networkReady = { network.awaitValidated(NETWORK_READY_MS) },
+        teardowns = registry::pendingTeardowns,
+    )
+
+    /** The node's status while the built-in tailnet is joined. */
     val tailscaleStatus: StateFlow<TailscaleStatus> =
         combine(
             combine(nodes.registered.map { backend -> nodes[backend].status.map { backend to it } }) { it.toMap() },
             tailscale,
-            tailnetStarted,
-        ) { statuses, settings, started ->
-            if (settings.mode == TailscaleMode.BuiltIn && settings.enabled && started == settings) {
+        ) { statuses, settings ->
+            if (settings.mode == TailscaleMode.BuiltIn && settings.enabled) {
                 statuses.getValue(settings.backend)
             } else {
                 TailscaleStatus()
             }
         }.stateIn(scope, SharingStarted.Eagerly, TailscaleStatus())
-    private var tailnetJob: Job? = null
-    private val nodeGate = TailnetNodeGate(teardown)
-    private val _tailnetError = MutableStateFlow<String?>(null)
-    val tailnetError: StateFlow<String?> = _tailnetError
+
+    /** Why the joined node did not start, in the node's words; blank when it said nothing. */
+    val tailnetError: StateFlow<String?> =
+        combine(tailscale, control.runs) { settings, runs ->
+            if (settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
+                null
+            } else {
+                runs[settings.backend.storageKey]?.error?.ifBlank { "${settings.backend.displayName} could not start" }
+            }
+        }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
 
     /**
      * Where the built-in node is on its way to the network, as the home screen tells it: starting,
-     * signing in, connecting, connected as a device, or why it is not. Off for the phone's own
-     * Tailscale app, which has no node here. See [tailnetStage].
+     * signing in, connecting, connected as a device, not running by the person's choice or because
+     * nothing needs it, or why it is not. Off for the phone's own Tailscale app, which has no node
+     * here. See [tailnetStage].
      */
     val tailnetStage: StateFlow<TailnetStage> =
-        combine(tailscale, tailscaleStatus, tailnetError) { settings, status, error ->
+        combine(tailscale, tailscaleStatus, tailnetError, control.runs, control.policies) { settings, status, error, runs, policies ->
+            val id = settings.backend.storageKey
             tailnetStage(
                 joined = settings.mode == TailscaleMode.BuiltIn && settings.enabled,
                 backendState = status.backendState,
@@ -175,6 +223,8 @@ internal class Connections private constructor(private val app: Application) {
                 device = status.self?.name.orEmpty(),
                 network = status.networkName,
                 error = error,
+                running = runs[id]?.running == true,
+                off = policies.isOff(id),
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, TailnetStage.Off)
 
@@ -192,9 +242,14 @@ internal class Connections private constructor(private val app: Application) {
     private val parked = linkedSetOf<String>()
     private var parkJob: Job? = null
 
-    /** Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die. */
-    private val network = NetworkWatcher(app) {
+    /**
+     * Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die,
+     * and a tailnet node in trouble starts again. A network Android has just validated gives such a
+     * node, or a start that failed on the network, another go.
+     */
+    private val network: NetworkWatcher = NetworkWatcher(app, onValidated = { scope.launch { control.networkChanged() } }) {
         scope.launch {
+            control.networkChanged()
             networkJob?.cancel()
             networkJob = scope.launch {
                 for ((index, c) in registry.values.withIndex()) {
@@ -216,9 +271,24 @@ internal class Connections private constructor(private val app: Application) {
                 if (!on) {
                     Alerts.clearAll(app)
                     Alerts.unwatch(app)
-                    // Stopped from the notification with no screen: nothing wants the connections now.
-                    if (screen == null && registry.keys.isNotEmpty()) closeWithScreen()
+                    // Stopped from the notification with no screen: nothing wants the connections or the tailnet now.
+                    if (screen == null && (registry.keys.isNotEmpty() || control.runs.value.values.any { it.running })) closeWithScreen()
                 }
+            }
+        }
+        // A tailnet that needs a sign-in or stopped working while the app is away says so, once,
+        // unless its notifications are off; the notification goes when that is over.
+        scope.launch {
+            combine(foreground, Alerts.enabled, tailnetStage, control.policies) { visible, on, stage, policies ->
+                val tell = !visible && on && policies.of(currentTailnet).notify
+                when {
+                    tell && stage.linkState() == LinkState.NeedsSignIn -> true
+                    tell && stage.linkState() == LinkState.Failed -> false
+                    else -> null
+                }
+            }.distinctUntilChanged().collect { signIn ->
+                val id = currentTailnet
+                if (signIn == null) Alerts.settleTailnet(app, id) else Alerts.tailnetTrouble(app, id, tailscale.value.backend.displayName, signIn)
             }
         }
     }
@@ -242,7 +312,7 @@ internal class Connections private constructor(private val app: Application) {
         parkJob?.cancel()
         parked.clear()
         registry.keys.forEach(::stop)
-        nodeGate.close(registry.pendingTeardowns()) { nodes.all.forEach { it.stop() } }
+        control.stopAll()
         Alerts.unwatch(app)
     }
 
@@ -253,22 +323,33 @@ internal class Connections private constructor(private val app: Application) {
     fun launchHosts(last: String?): List<SavedHost> {
         val saved = store.list()
         val ids = saved.map { it.id }
-        return background.value.atLaunch(last, store.connectedHosts(ids), ids).mapNotNull { id -> saved.firstOrNull { it.id == id } }
+        return background.value.atLaunch(last, store.connectedHosts(ids), ids)
+            .mapNotNull { id -> saved.firstOrNull { it.id == id } }
+            // A tailnet disconnected by hand stays off, and its hosts with it, until asked for.
+            .filter { !tailnetSwitchedOff(it) }
     }
 
     /**
      * Android started the process again for the watch, with no screen: connects the hosts that stay
-     * in the background (see [BackgroundHosts.inBackground]) and says how many connections there are.
+     * in the background (see [BackgroundHosts.inBackground]), brings up the tailnets that are kept,
+     * and says how many connections and tailnets there are.
      */
     fun restoreBackground(): Int {
         // No screen has said it is showing: the process is away.
-        if (!screenSeen) foreground.value = false
+        if (!screenSeen) {
+            foreground.value = false
+            settledAway.value = true
+        }
         val saved = store.list()
         val ids = saved.map { it.id }
         for (id in background.value.inBackground(Alerts.enabled.value, store.connectedHosts(ids), ids)) {
-            saved.firstOrNull { it.id == id }?.let { ensureConnected(it) }
+            saved.firstOrNull { it.id == id }
+                ?.takeIf { !tailnetSwitchedOff(it) && keptWithTailnet(it) }
+                ?.let { ensureConnected(it, auto = true) }
         }
-        return registry.keys.size
+        control.begin()
+        control.evaluate()
+        return registry.keys.size + control.wantedUp()
     }
 
     /**
@@ -281,7 +362,7 @@ internal class Connections private constructor(private val app: Application) {
         backgroundStore.setHosts(next)
         background.value = next
         if (keep == BackgroundKeep.Always && registry[hostId] == null) {
-            store.find(hostId)?.let { ensureConnected(it) }
+            store.find(hostId)?.takeIf { !tailnetSwitchedOff(it) }?.let { ensureConnected(it) }
             updateWatchNotification()
         }
     }
@@ -355,6 +436,7 @@ internal class Connections private constructor(private val app: Application) {
         val leaving = !visible && foreground.value
         foreground.value = visible
         screenSeen = true
+        if (visible) settledAway.value = false
         val builtInTailnet = registry.values.any { usesBuiltInTailscale(it.target) }
         if (leaving && builtInTailnet) nodeFor(tailscale.value).leave()
         if (returning && builtInTailnet) scope.launch(Dispatchers.IO) { nodeFor(tailscale.value).returned() }
@@ -366,8 +448,15 @@ internal class Connections private constructor(private val app: Application) {
         if (visible) updateWatchNotification()
     }
 
+    /**
+     * Lets go of the connected hosts that are not kept in the background, and those whose tailnet
+     * is let go (they cannot be reached without it); see [parked]. The tailnets are looked at again:
+     * what they do while away applies from here.
+     */
     private fun park() {
-        val ids = background.value.toPark(registry.keys, shownHost.value)
+        settledAway.value = true
+        val tailnetGoes = registry.values.filter { !keptWithTailnet(it.target) }.map { it.target.id }
+        val ids = (background.value.toPark(registry.keys, shownHost.value) + tailnetGoes).distinct()
         if (ids.isEmpty()) return
         Diagnostics.event(CONN_TAG, "away: letting go of ${ids.size} host(s) not kept in the background")
         for (id in ids) {
@@ -380,63 +469,64 @@ internal class Connections private constructor(private val app: Application) {
     private fun unpark() {
         val ids = parked.toList()
         parked.clear()
-        for (id in ids) store.find(id)?.let { ensureConnected(it) }
+        for (id in ids) store.find(id)?.takeIf { !tailnetSwitchedOff(it) }?.let { ensureConnected(it, auto = true) }
     }
 
-    /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
-    fun startTailnet(settings: TailscaleSettings, setupKey: String = "") {
-        tailnetJob?.cancel()
-        if (tailnetStarted.value != settings) tailnetStarted.value = null
-        _tailnetError.value = null
-        tailnetJob = scope.launch {
-            try {
-                ensureTailnet(settings, setupKey)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (tailscale.value == settings) _tailnetError.value = e.message ?: "${settings.backend.displayName} could not start"
-            }
-        }
+    /** Whether [host]'s tailnet was disconnected by hand: nothing connects the host on its own then. */
+    fun tailnetSwitchedOff(host: SavedHost): Boolean = tailnetOf(host)?.let { control.isOff(it) } == true
+
+    /** Whether [host]'s tailnet stays in the background: one let go takes its hosts with it. */
+    private fun keptWithTailnet(host: SavedHost): Boolean =
+        tailnetOf(host)?.let { control.policyOf(it).keep != BackgroundKeep.Off } ?: true
+
+    /** The hosts connected through tailnet [id] now. */
+    fun hostsOn(id: String): List<SavedHost> = registry.values.map { it.target }.filter { tailnetOf(it) == id }
+
+    /**
+     * Disconnects tailnet [id] by hand, and the hosts connected through it, which it gives back
+     * (for the snackbar's Reconnect). It stays off until it, or a host on it, is connected again.
+     */
+    fun disconnectTailnet(id: String): List<SavedHost> {
+        val dropped = hostsOn(id)
+        dropped.forEach { disconnect(it.id) }
+        control.disconnect(id)
+        return dropped
     }
 
-    /** Whether the node is being brought up or already runs for [settings]. */
-    fun tailnetStartedFor(settings: TailscaleSettings): Boolean = tailnetStarted.value == settings || tailnetJob?.isActive == true
-
-    /** Drops a pending start of the node, and the error it left. */
-    fun cancelTailnetStart() {
-        tailnetJob?.cancel()
-        _tailnetError.value = null
+    /** Connects tailnet [id] by hand, and [hosts] with it (the Reconnect after a Disconnect). */
+    fun connectTailnet(id: String, hosts: List<SavedHost> = emptyList()) {
+        control.connect(id)
+        hosts.forEach { ensureConnected(it) }
     }
 
-    private suspend fun ensureTailnet(settings: TailscaleSettings, setupKey: String = ""): Int = nodeGate.withNode {
-        if (tailscale.value != settings || settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
-            throw CancellationException("Tailnet settings changed")
-        }
-        if (tailnetStarted.value != settings) tailnetStarted.value = null
-        val node = nodeFor(settings)
-        val port = withContext(Dispatchers.IO) {
-            // Only one node runs at a time: the one of the backend that was joined before goes down.
-            nodes.all.filter { it !== node }.forEach { it.stop() }
-            node.start(configFor(settings, setupKey))
-        }
-        if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
-        tailnetStarted.value = settings
-        port
+    /**
+     * Brings up the node of the tailnet just joined. A join is a connect by hand; the node starts
+     * here, not on the first connect, so the app can hand out the login link while the person is
+     * looking at the Tailnet row. [setupKey] is Netbird's, used for this one start.
+     */
+    fun joinTailnet(setupKey: String = "") {
+        val id = currentTailnet
+        control.switchOn(id)
+        // Started first, so the plan finds it starting and does not start it again without the key.
+        scope.launch { runCatching { control.start(id, setupKey) } }
+        control.begin()
     }
 
-    fun stopTailnet(settings: TailscaleSettings) {
-        tailnetJob?.cancel()
-        tailnetStarted.value = null
-        val closing = registry.pendingTeardowns()
-        tailnetJob = scope.launch {
-            closing.forEach { it.join() }
-            nodeGate.withNode {
-                if (tailscale.value == settings) withContext(Dispatchers.IO) { nodes.all.forEach { it.stop() } }
-            }
-        }
+    /**
+     * Starts the joined node again after its start failed: the home screen's Try again. A node
+     * that is running is stopped and started again ([why] says why, for the report).
+     */
+    fun restartTailnet(why: String? = null) {
+        if (why == null) control.retry(currentTailnet) else control.restartNode(currentTailnet, why)
     }
 
-    fun ensureConnected(target: SavedHost): HostConnection {
+    /**
+     * [target]'s connection: the one it has, or a new one. Connecting a host by hand brings its
+     * tailnet back, as a Connect of the tailnet would; [auto] (a start, a host let go while away
+     * coming back) leaves a tailnet disconnected by hand off.
+     */
+    fun ensureConnected(target: SavedHost, auto: Boolean = false): HostConnection {
+        if (!auto) tailnetOf(target)?.let(control::switchOn)
         registry[target.id]?.let { return it }
         val cached = store.cachedHome(target.id).sessions
         val c = registry.add(target, cached)
@@ -466,7 +556,6 @@ internal class Connections private constructor(private val app: Application) {
             ),
         )
         c.connectJob = scope.launch {
-            nodeGate.awaitClosed()
             if (!registry.awaitPriorTeardown(c)) return@launch
             // A host on the phone's own network (or routed through an external Tailscale app) is
             // dialed directly, and the built-in node stays as it is.
@@ -474,7 +563,7 @@ internal class Connections private constructor(private val app: Application) {
             // itself is what goes through it. Joining the tailnet takes a moment on the first connect.
             val socksPort = if (useBuiltInTailscale) {
                 val port = try {
-                    ensureTailnet(settings)
+                    control.start(settings.backend.storageKey)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -735,6 +824,9 @@ private const val PARK_MS = 60_000L
 
 /** How long a connection waits for the tailnet node to come up before dialing anyway. */
 internal const val NODE_READY_MS = 30_000L
+
+/** How long a tailnet node that follows no network by itself waits for the network Android has validated before it starts. */
+internal const val NETWORK_READY_MS = 5_000L
 
 /** How long a running node may take to list the host as a peer before it is dialed anyway. */
 private const val PEER_READY_MS = 10_000L

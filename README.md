@@ -82,6 +82,11 @@ sends with the window, so a pane that spans two rows is drawn that way.
   tailnet's devices; a device that is not a host yet opens Add host filled in. A host that cannot be
   reached says why: the device is offline, the tailnet has no such name, nothing listens on Rex's
   port, or the node needs a sign-in. The sign-in page opens by itself only right after you ask for it.
+- **You decide when the tailnet runs.** Disconnect it from its sheet (with a confirm naming the hosts
+  that go with it, and a Reconnect to bring them back) and it stays off until you connect it, or a
+  host on it. Settings › General › Background connections sets whether it stays up while the app is
+  open or starts only when a host needs it, how long it waits after the last host, what it does
+  while you are away, and whether it tells you when it needs a sign-in or stops working.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
