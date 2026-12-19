@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +53,7 @@ import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetPeer
 import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.needsAttention
+import me.leaver.rexpocket.core.TailnetPolicy
 import me.leaver.rexpocket.core.step
 import me.leaver.rexpocket.core.tailnetSteps
 import me.leaver.rexpocket.data.SavedHost
@@ -124,6 +126,8 @@ internal fun TailnetStatusCard(
     onSignIn: (String) -> Unit,
     onSettings: () -> Unit,
     onRetry: () -> Unit,
+    /** Connects the tailnet that was disconnected by hand, or that waits for a host. */
+    onConnect: () -> Unit,
     modifier: Modifier = Modifier,
     /** The phone's own Tailscale app carries the hosts: there is no node here to show a stage of. */
     external: Boolean = false,
@@ -183,7 +187,7 @@ internal fun TailnetStatusCard(
                 supporting = "",
                 supportingColor = Colors.muted,
                 onClick = onDetails,
-                trailing = { Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 20.dp) },
+                trailing = { TextButton(onClick = onConnect) { Text(stringResource(R.string.action_connect), color = Colors.accent) } },
             )
             !loud -> {
                 // On its way: starting, connecting, or waiting for the node's sign-in link.
@@ -373,6 +377,10 @@ internal fun TailnetSheet(
     onSignIn: (String) -> Unit,
     onSettings: () -> Unit,
     onRetry: () -> Unit,
+    usage: TailnetUsage,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onRestart: () -> Unit,
     onProbe: () -> Unit,
     onPeer: (TailnetPeer, SavedHost?) -> Unit,
 ) {
@@ -391,11 +399,24 @@ internal fun TailnetSheet(
                 stage.needsAttention -> Colors.amber to stepText(stage, backend)
                 else -> Colors.muted to stepText(stage, backend)
             }
-            InfoRow(stringResource(R.string.tailnet_field_status), tailnetStageText(stage, backend), supporting = detail, dot = dot)
+            val used = tailnetUseText(usage)
+            InfoRow(
+                stringResource(R.string.tailnet_field_status),
+                tailnetStageText(stage, backend),
+                supporting = listOfNotNull(detail, used).joinToString(" · ").ifBlank { null },
+                dot = dot,
+            )
             if (stage is TailnetStage.SigningIn && stage.authUrl.isNotBlank()) {
                 SheetItem(stringResource(R.string.action_sign_in), Colors.accent) { onSignIn(stage.authUrl) }
             }
             if (stage is TailnetStage.Failed) SheetItem(stringResource(R.string.action_try_again), Colors.accent, onClick = onRetry)
+            if (usage.off || stage is TailnetStage.Disconnected) {
+                SheetItem(stringResource(R.string.tailnet_connect_item, network), Colors.accent, onClick = onConnect)
+            }
+            if (usage.running && !usage.off) SheetItem(stringResource(R.string.tailnet_restart_item), onClick = onRestart)
+            if (!usage.off && stage != TailnetStage.Off) {
+                SheetItem(stringResource(R.string.tailnet_disconnect_item, network), Colors.danger, onClick = onDisconnect)
+            }
             status.networkName.takeIf { it.isNotBlank() }?.let { InfoRow(stringResource(R.string.tailnet_field_network), it, onClick = { copy(it) }) }
             status.self?.let { self ->
                 InfoRow(stringResource(R.string.tailnet_field_device), self.name, supporting = self.dnsName.takeIf { it.isNotBlank() }, onClick = { copy(self.dnsName.ifBlank { self.name }) })
@@ -442,6 +463,58 @@ internal fun TailnetSheet(
         }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/** What a tailnet's screens say about its use: who is on it, how it is kept, and whether it was disconnected by hand. */
+data class TailnetUsage(
+    val policy: TailnetPolicy = TailnetPolicy(),
+    /** Disconnected by hand: nothing starts it but Connect, or a host on it. */
+    val off: Boolean = false,
+    val running: Boolean = false,
+    /** While it stays up only for its linger: when it stops. */
+    val lingerUntil: Long? = null,
+    /** The hosts connected through it now. */
+    val hosts: List<SavedHost> = emptyList(),
+)
+
+/** "Used by 2 hosts", or when it waits out its linger "No host uses it · stops in 4 minutes"; null otherwise. */
+@Composable
+internal fun tailnetUseText(usage: TailnetUsage): String? {
+    if (!usage.running || usage.off) return null
+    val until = usage.lingerUntil
+    return when {
+        usage.hosts.isNotEmpty() -> pluralStringResource(R.plurals.tailnet_used_by, usage.hosts.size, usage.hosts.size)
+        until != null -> {
+            val minutes = ((until - System.currentTimeMillis() + 59_999L) / 60_000L).coerceAtLeast(1L).toInt()
+            pluralStringResource(R.plurals.tailnet_stops_in, minutes, minutes)
+        }
+        else -> null
+    }
+}
+
+/** Disconnect's confirm: the hosts connected through the tailnet go with it. */
+@Composable
+internal fun TailnetDisconnectDialog(network: String, hosts: List<SavedHost>, onDismiss: () -> Unit, onDisconnect: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = { Text(stringResource(R.string.tailnet_disconnect_title, network), color = Colors.ink) },
+        text = {
+            Text(
+                pluralStringResource(
+                    R.plurals.tailnet_disconnect_body,
+                    hosts.size,
+                    hosts.size,
+                    hosts.joinToString(", ") { it.label.ifBlank { it.host } },
+                ),
+                color = Colors.muted,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDisconnect) { Text(stringResource(R.string.action_disconnect), color = Colors.danger) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) } },
+    )
 }
 
 /** One fact about the node: its name above, its value below, copied on a tap where that helps. */

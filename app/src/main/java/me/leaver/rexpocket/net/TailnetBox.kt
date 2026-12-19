@@ -334,31 +334,28 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
     private fun watchNetwork() {
         val manager = connectivity ?: return
         if (networkCallback != null) return
+        val links = LinkChanges()
         val cb = object : ConnectivityManager.NetworkCallback() {
-            private var last: Network? = null
-            private var lastAddresses: List<String>? = null
-
-            override fun onAvailable(network: Network) {
-                val changed = last != null && last != network
-                last = network
-                lastAddresses = null
-                if (changed) resetNetwork("default network changed")
-            }
-
+            // Android follows each new default network's onAvailable with its link properties, and
+            // calls this again for every change of them: DNS servers, routes, a rotated IPv6
+            // privacy address. Only a new network, interface or address set is worth a rebind.
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (network != last) return
-                val addresses = linkProperties.linkAddresses.map { it.toString() }.sorted()
-                val previous = lastAddresses
-                lastAddresses = addresses
-                if (shouldResetForLinkAddresses(previous, addresses)) {
-                    resetNetwork("link properties changed")
-                }
+                if (links.changed(linkKey(network, linkProperties))) resetSoon.poke()
             }
         }
         runCatching { manager.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
     }
 
+    /**
+     * A burst of link changes (a hand-over, then the addresses settling) is one rebind, made
+     * [LinkChanges.DEBOUNCE_MS] after the last, off the callback's thread: the node's reset waits
+     * on its own rebind and STUN.
+     */
+    private val resetSoon = Debounce(LinkChanges.DEBOUNCE_MS) { resetter.execute { resetNetwork("link changed") } }
+    private val resetter by lazy { Executors.newSingleThreadExecutor { Thread(it, "tailnet-reset") } }
+
     private fun unwatchNetwork() {
+        resetSoon.cancel()
         val cb = networkCallback ?: return
         networkCallback = null
         runCatching { connectivity?.unregisterNetworkCallback(cb) }
@@ -389,14 +386,6 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
         private const val PROBE_WAIT_MS = 4_000
     }
 }
-
-/**
- * Only reset Tailscale sockets when a network's actual address set changes after its initial
- * link-properties report; Android also fires `onLinkPropertiesChanged` on callback registration
- * and for DNS/route refreshes that leave existing UDP paths intact.
- */
-internal fun shouldResetForLinkAddresses(previous: List<String>?, current: List<String>): Boolean =
-    previous != null && current != previous
 
 /** Tailscale only accepts lowercase letters, digits and dashes in a node name. */
 fun sanitizeHostname(raw: String): String = raw.lowercase()
