@@ -104,6 +104,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   app left the screen, and the widget says so.
 - **Private when you want.** Settings › Security locks the app behind the phone's fingerprint, face or
   screen lock, after the wait you choose, and can block screenshots and the picture in recent apps.
+- **Quick Settings tiles.** One tile turns background alerts on and off. Three more, each bound to a
+  host you pick, connect it, try it again after a failure, or disconnect it with a tap, and show its
+  state. Add one from a host's menu or Settings › Background and notifications; a long press opens
+  that page.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is
