@@ -1212,8 +1212,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (restored) return
         restored = true
         connections.control.begin()
-        val last = store.lastHost()?.let(store::find)
-        val wanted = connections.launchHosts(last?.id)
+        // The list read when this view model was made: the hosts' JSON is not parsed again here.
+        val saved = hosts.value
+        val last = store.lastHost()?.let { id -> saved.firstOrNull { it.id == id } }
+        val wanted = connections.launchHosts(last?.id, saved)
         wanted.forEach { connections.ensureConnected(it) }
         updateWatchNotification()
         // An alert, a host link, a share or a user tap may already have selected a terminal, asked
@@ -1230,6 +1232,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             if (state.value.sessions.none { it.id == sid }) throw CancellationException("Remembered session is gone")
             // The bootstrap usually chose this session already (it asked for it): no second attach.
             openSession(sid, store.lastPane(target.id, sid), trustBootstrap = true)
+            // The pane is laid out once, in the chosen font: its face is nearly always known by now.
+            withTimeoutOrNull(FONT_WAIT_MS) { fontController.checked.await() }
         }
     }
 
@@ -1521,6 +1525,9 @@ private const val BACKGROUND_TERMINAL_GRACE_MS = 60_000L
 
 /** How long a share waits for its pane to come on screen before its files are given up on. */
 private const val SHARE_OPEN_MS = 60_000L
+
+/** How long going back to the last tab at launch waits for the chosen font's face. */
+private const val FONT_WAIT_MS = 1_000L
 
 /** How long a sent file stays on screen as green before the pill clears itself. */
 
