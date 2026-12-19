@@ -25,6 +25,12 @@ internal typealias AppRule = AndroidComposeTestRule<ActivityScenarioRule<Compone
 /** True where libghostty is there to draw a pane: on a device, and on a computer that built it. */
 internal fun ghosttyLoads(): Boolean = runCatching { System.loadLibrary("ghostty_jni") }.isSuccess
 
+/**
+ * True on the JVM under Robolectric, where a text field in a dialog never idles and the phone has
+ * no biometric service: the tests that need either run on a device.
+ */
+internal val onRobolectricApp: Boolean get() = android.os.Build.FINGERPRINT == "robolectric"
+
 /** The app, with nothing stored yet: the preferences every setting is read from, emptied. */
 internal fun freshApp(): Application {
     val app = ApplicationProvider.getApplicationContext<Application>()
@@ -35,6 +41,9 @@ internal fun freshApp(): Application {
 internal class RexOnDesk(
     /** The label of each session the desk makes, in order; each has two tabs. */
     labels: List<String> = listOf("build", "deploy"),
+    /** The saved host's id and name; a second host on another Rex takes others. */
+    hostId: String = "desk-host",
+    hostLabel: String = "desk",
 ) : AutoCloseable {
     val rex = ScriptedRex()
     private val desk = Desk(rex.endpoint)
@@ -54,13 +63,16 @@ internal class RexOnDesk(
     /** The labels of [session]'s tabs, in order. */
     fun tabs(session: String): List<String> = runBlocking { desk.view(session).windows.map { it.label } }
 
+    /** The ids of [session]'s tabs, in order. */
+    fun tabIds(session: String): List<String> = runBlocking { desk.view(session).windows.map { it.id } }
+
     /** The id of the pane of [session]'s tab number [index]. */
     fun paneOf(session: String, index: Int): String = runBlocking { desk.view(session).windows[index].blocks.first().id }
 
     /** Ends [session] at the desk. */
     fun end(session: String) = runBlocking { desk.destroy(session) }
 
-    val host = SavedHost(id = "desk-host", label = "desk", host = "127.0.0.1", port = rex.endpoint.port, plaintext = true)
+    val host = SavedHost(id = hostId, label = hostLabel, host = "127.0.0.1", port = rex.endpoint.port, plaintext = true)
 
     /**
      * The app as it is after an earlier run: this host saved, and the home the person left it on.
@@ -151,3 +163,8 @@ internal fun AppRule.assertStaysHome(model: RexViewModel, ms: Long = 2_000) {
 }
 
 internal const val CONNECT_MS = 15_000L
+
+/** Drops every connection of [model], as a test's end does before its Rex goes. */
+internal fun AppRule.disconnectAll(model: RexViewModel) {
+    runOnUiThread { model.hosts.value.forEach { model.disconnect(it.id) } }
+}
