@@ -140,7 +140,7 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
         dragHandle = {
             Box(Modifier.padding(top = 10.dp, bottom = 4.dp).size(width = 36.dp, height = 5.dp).clip(CircleShape).background(Colors.line))
         },
-    ) {
+    ) { AppTextScale {
         // A modal sheet owns a window with its own status and navigation bar icons.
         SystemBarAppearance(Colors.isDark)
         Column(
@@ -160,7 +160,7 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
             }
             rows.content()
         }
-    }
+    } }
 }
 
 /**

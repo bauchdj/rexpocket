@@ -136,7 +136,7 @@ internal fun ServerPromptSheet(
                     .background(Colors.line),
             )
         },
-    ) {
+    ) { AppTextScale {
         SystemBarAppearance(Colors.isDark)
         Column(
             Modifier
@@ -332,7 +332,7 @@ internal fun ServerPromptSheet(
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable

@@ -311,6 +311,8 @@
     <string name="settings_keyboard">键盘</string>
     <string name="settings_developer">开发者与诊断</string>
     <string name="settings_font_size">字号</string>
+    <string name="settings_text_size">文字大小</string>
+    <string name="settings_text_size_hint">终端保留自己的字号</string>
     <string name="settings_search_hint">搜索设置</string>
     <string name="theme_auto">跟随外观</string>
     <string name="theme_merino_light">Merino 浅色</string>
