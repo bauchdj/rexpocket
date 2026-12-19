@@ -282,7 +282,9 @@ internal class Connections private constructor(private val app: Application) {
     /**
      * Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die,
      * and a tailnet node in trouble starts again. A network Android has just validated gives such a
-     * node, or a start that failed on the network, another go.
+     * node, or a start that failed on the network, another go. A host reached through the app's own
+     * tailnet node rides its tunnel, which follows the phone onto the new network: it is checked and
+     * kept when it answers. Direct and SSH hosts redial.
      */
     private val network: NetworkWatcher = NetworkWatcher(app, onValidated = { scope.launch { control.networkChanged() } }) {
         scope.launch {
@@ -291,7 +293,7 @@ internal class Connections private constructor(private val app: Application) {
             networkJob = scope.launch {
                 for ((index, c) in registry.values.withIndex()) {
                     if (index > 0) delay(150)
-                    if (registry.isCurrent(c)) c.session?.reconnectNow()
+                    if (registry.isCurrent(c)) c.session?.networkChanged(roams = usesBuiltInTailscale(c.target))
                 }
             }
         }

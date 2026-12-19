@@ -210,6 +210,10 @@ class PocketSession(
     private val clock: () -> Long = System::currentTimeMillis,
     /** How often, on screen, the panes of sessions whose status events may not come are read again. */
     private val statusSweepMs: Long = STATUS_SWEEP_MS,
+    /** How often the control connection is checked with a quick call while the screen is on. */
+    private val livenessEveryMs: Long = LIVENESS_EVERY_MS,
+    /** How long that check waits for an answer, or for anything else from the host, before it gives up. */
+    private val livenessTimeoutMs: Long = LIVENESS_CHECK_MS,
     /** What `rex open` on the desk asks of this phone: a URL or a downloaded file, opened here. */
     private val clientOpen: ClientOpen? = null,
     /**
@@ -465,7 +469,7 @@ class PocketSession(
      *
      * Android cuts an app's network soon after it leaves the screen unless a foreground service
      * holds it, so the sockets are often dead on return - and a connection that died quietly looks
-     * open until OkHttp's ping notices, half a minute later. Coming back therefore skips any
+     * open until OkHttp's ping notices, minutes later. Coming back therefore skips any
      * backoff, and checks a connection that still claims to be live with one quick call, replacing
      * it at once when that goes unanswered. That is the wait a pane used to sit through.
      */
@@ -488,13 +492,83 @@ class PocketSession(
             retry.trySend(Unit)
             return
         }
+        checkOrReconnect("after the app came back")
+    }
+
+    /**
+     * Asks the live control connection one quick question and replaces it when that goes
+     * unanswered. An answer that is an error is still an answer.
+     */
+    private fun checkOrReconnect(why: String) {
         val client = clientRef.get() ?: return
         val scope = runnerScope ?: return
         scope.launch {
-            val alive = runCatching { client.call("session.list", null, timeoutMs = LIVENESS_MS) }.isSuccess
-            if (!alive && clientRef.get() === client) {
-                trace("control connection did not answer after the app came back; reconnecting")
+            if (!answers(client) && clientRef.get() === client) {
+                trace("control connection did not answer $why; reconnecting")
                 reconnectNow()
+            }
+        }
+    }
+
+    private suspend fun answers(client: RexClient, timeoutMs: Long = LIVENESS_MS): Boolean {
+        val askedAt = System.nanoTime()
+        return try {
+            client.call("session.list", null, timeoutMs = timeoutMs)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RexCallException) {
+            true
+        } catch (e: RexTimeoutException) {
+            // Late is not dead: on a relayed tailnet path a pane's snapshot can sit in front of the
+            // answer. Anything that came in from the host meanwhile - an event, a pane's bytes -
+            // says the path works, and replacing the connection would only start that again.
+            val talking = heardSince(client, askedAt)
+            if (talking) trace("control connection answered late, but the host was heard meanwhile; kept")
+            talking
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Whether anything came in from the host after [since] ([System.nanoTime]): on [client], or on a pane's stream. */
+    private fun heardSince(client: RexClient, since: Long): Boolean =
+        client.lastHeardNanos - since > 0 || streamHeardNanos - since > 0
+
+    /** When a pane's stream last received anything, as [System.nanoTime]. */
+    @Volatile private var streamHeardNanos = System.nanoTime() - Long.MAX_VALUE / 2
+
+    /**
+     * The phone's network changed. A connection on it is redialed at once, as its socket died with
+     * the network. With [roams] it goes through a tailnet tunnel instead (Tailscale's or Netbird's
+     * userspace TCP over WireGuard), which follows the phone onto the new network: a live one is
+     * asked first and kept when it answers, so a roam costs no new connection, no re-read of every
+     * pane and no new snapshot.
+     */
+    fun networkChanged(roams: Boolean) {
+        if (roams && _state.value.phase == Phase.Live && clientRef.get() != null) {
+            checkOrReconnect("after a network change")
+        } else {
+            reconnectNow()
+        }
+    }
+
+    /**
+     * While the screen is on, asks [client] a quick question every [livenessEveryMs] and replaces
+     * the connection when nothing comes back from the host within [livenessTimeoutMs]: not the
+     * answer, and not anything else (see [answers]). The WebSocket ping is Rex's 120 s, which is all a
+     * phone in a pocket needs; someone looking at the screen should not wait minutes to see a
+     * dead connection. An answer that is an error is still an answer.
+     */
+    private suspend fun livenessLoop(client: RexClient) {
+        while (true) {
+            active.first { it }
+            delay(livenessEveryMs)
+            if (!active.value) continue
+            if (!answers(client, livenessTimeoutMs) && clientRef.get() === client) {
+                trace("control connection did not answer its check; reconnecting")
+                reconnectNow()
+                return
             }
         }
     }
@@ -1427,6 +1501,7 @@ class PocketSession(
                 launch { loadSessionViews(_state.value.sessions.map { it.id }, skip = _state.value.activeSessionId) }
                 launch { refreshKeymap(client, force = true) }
                 launch { statusLoop() }
+                launch { livenessLoop(client) }
                 val cause = client.awaitClosed()
                 throw ConnectionDroppedException(cause?.message ?: "Control connection dropped", cause)
             }
@@ -2309,7 +2384,13 @@ class PocketSession(
                         }
                     }
                     // Let go after a minute with the app away, and taken up again on its return.
-                    val stream = TerminalStream({ endpoint }, httpFactory, trace, visible = active) { ticket(sid, blockId) }
+                    val stream = TerminalStream(
+                        { endpoint },
+                        httpFactory,
+                        trace,
+                        visible = active,
+                        heard = { streamHeardNanos = System.nanoTime() },
+                    ) { ticket(sid, blockId) }
                     streams += stream
                     try {
                         stream.feeds().collect { emit(it) }
@@ -3027,6 +3108,21 @@ private const val PANE_RETRY_MAX_MS = 5_000L
  * half-minute a dead socket takes to be noticed otherwise.
  */
 private const val LIVENESS_MS = 4_000L
+
+/**
+ * How long the check on screen waits for its answer. Generous: a relayed tailnet path (Netbird's
+ * relay, Tailscale's DERP) can hold an answer behind a tab's snapshot for several seconds, and a
+ * connection replaced for that showed Reconnecting on a tap of a tab. Anything heard from the host
+ * meanwhile counts as an answer (see [PocketSession.answers]); a dead connection hears nothing.
+ */
+private const val LIVENESS_CHECK_MS = 15_000L
+
+/**
+ * How often, on screen, the control connection is asked a quick question. The WebSocket ping
+ * follows Rex's 120 s schedule (a 30 s one kept a tailnet's 3 s path heartbeat running all night),
+ * so this is what finds a dead connection quickly while someone looks.
+ */
+private const val LIVENESS_EVERY_MS = 30_000L
 
 /** How long a freshly started dial is kept on return before being treated as stuck. */
 private const val FRESH_DIAL_GRACE_NS = 1_500_000_000L

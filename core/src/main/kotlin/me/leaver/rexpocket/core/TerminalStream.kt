@@ -46,6 +46,8 @@ class TerminalStream(
     private val awayGraceMs: Long = AWAY_GRACE_MS,
     /** How long a dropped stream can be resumed; null for what Rex's WELCOME says, less a margin. See [feeds]. */
     private val resumeWindowMs: Long? = null,
+    /** Told of every message the stream receives: the host is there, whatever the control connection says. */
+    private val heard: () -> Unit = {},
     private val ticket: suspend () -> String,
 ) {
     /** Stream bytes handed over so far: what a RESUME tells Rex it does not need again. */
@@ -266,6 +268,7 @@ class TerminalStream(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            heard()
             if (!welcome.isCompleted) {
                 when (val answer = parseWelcome(bytes.toByteArray())) {
                     is Welcome.Ok -> {
