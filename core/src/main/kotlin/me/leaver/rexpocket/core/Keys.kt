@@ -131,6 +131,18 @@ fun isWebLink(url: String): Boolean {
 }
 
 /**
+ * The key a typed key of the bar ([BarKey.Typed]) sends for [char]: a letter, digit or space as the
+ * phone keyboard's would, a symbol as [symbolPress] makes it, so a held modifier reaches it as a chord.
+ */
+fun typedPress(char: Char): KeyPress? {
+    keyPressFor(char.toString())?.let { return it }
+    symbolPress(char)?.let { return it }
+    // The shifted digits, ! to ): their digit with shift.
+    val base = SHIFTED.entries.firstOrNull { (from, to) -> to == char && from in '0'..'9' }?.key ?: return null
+    return KeyPress("digit_$base", base.code, shifted = true, text = base.toString())
+}
+
+/**
  * The keys of a desk keyboard the phone has none of: Android's key code for each, which the pane's
  * terminal encodes in the modes the program set, as it does for a keyboard on the desk.
  */
@@ -151,15 +163,16 @@ const val META_ALT_ON = 0x2
 const val META_CTRL_ON = 0x1000
 
 /**
- * How the C-c key behaves: a tap sends it, as it always has; it needs a hold unless the program
- * is working or waiting, so a stray tap cannot wipe a half-written prompt; or it is not on the bar
- * at all, and Ctrl then `c` sends it.
+ * How the C-c key behaves: a tap sends it, as it always has; or it needs a hold unless the program
+ * is working or waiting, so a stray tap cannot wipe a half-written prompt. Whether the key is on
+ * the bar at all is the key arrangement's; with it off, Ctrl then `c` sends C-c. [Hidden] is what
+ * an earlier version stored for that, and stays readable so the arrangement can start from it.
  */
 enum class CtrlCKey(val pref: String) {
     Tap("tap"), Hold("hold"), Hidden("hidden");
 
-    /** The next choice, in the order the settings row steps through them. */
-    fun next(): CtrlCKey = entries[(ordinal + 1) % entries.size]
+    /** The next choice the settings row steps to: a tap, then a hold. */
+    fun next(): CtrlCKey = if (this == Tap) Hold else Tap
 
     /** True when a plain tap sends C-c; otherwise the tap only says to hold it (or the key is hidden). */
     fun tapSends(busy: Boolean): Boolean = when (this) {

@@ -1,7 +1,10 @@
 package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyModifiersTest {
@@ -181,6 +184,64 @@ class KeyModifiersTest {
         assertNull(symbolPress('a'))
         assertNull(symbolPress('1'))
         assertNull(symbolPress('€'))
+    }
+
+    @Test
+    fun everyTypedKeyOfTheBarSendsAKey() {
+        for (key in BarKey.catalogue.filterIsInstance<BarKey.Typed>()) {
+            val press = typedPress(key.char)
+            assertNotNull("${key.char}", press)
+            assertEquals("${key.char}", key.char.toString(), KeyModifiers().event(press!!).text)
+        }
+        assertEquals("space", typedPress(' ')!!.code)
+        assertEquals("key_q", typedPress('q')!!.code)
+        // A symbol made with shift is that key with shift, so Ctrl and Alt still reach it.
+        assertEquals("backslash", typedPress('|')!!.code)
+        assertEquals("shift", KeyModifiers().event(typedPress('|')!!).mods)
+        assertEquals("digit_1", typedPress('!')!!.code)
+    }
+
+    @Test
+    fun heldModifiersBecomeAndroidMetaState() {
+        assertEquals(0, KeyModifiers().metaState())
+        val all = KeyModifiers().tap(Mod.Shift, 1_000).tap(Mod.Ctrl, 1_000).tap(Mod.Alt, 1_000)
+        assertEquals(META_SHIFT_ON or META_ALT_ON or META_CTRL_ON, all.metaState())
+        assertEquals(META_CTRL_ON, KeyModifiers().tap(Mod.Ctrl, 1_000).metaState())
+        assertEquals(0, KeyModifiers().tap(Mod.Ctrl, 1_000).consume().metaState())
+    }
+
+    @Test
+    fun functionKeysRunInOrder() {
+        val f = DeskKey.entries.filter { it.name.startsWith("F") }
+        assertEquals(12, f.size)
+        f.forEachIndexed { i, key ->
+            assertEquals("F${i + 1}", key.name)
+            assertEquals(131 + i, key.keyCode)
+        }
+    }
+
+    @Test
+    fun ctrlCKeyStepsThroughItsChoicesAndDefaultsToATap() {
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref(null))
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("nonsense"))
+        for (choice in CtrlCKey.entries) assertEquals(choice, CtrlCKey.fromPref(choice.pref))
+        assertEquals(CtrlCKey.Hold, CtrlCKey.Tap.next())
+        assertEquals(CtrlCKey.Tap, CtrlCKey.Hold.next())
+        assertEquals("an older version's hidden reads as a tap", CtrlCKey.Tap, CtrlCKey.Hidden.next())
+    }
+
+    @Test
+    fun ctrlCKeyReadsTheValuesStoredUnderItsPreference() {
+        assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("tap"))
+        assertEquals(CtrlCKey.Hold, CtrlCKey.fromPref("hold"))
+        assertEquals(CtrlCKey.Hidden, CtrlCKey.fromPref("hidden"))
+    }
+
+    @Test
+    fun aHeldCtrlCKeyStillStopsABusyProgramWithATap() {
+        assertTrue(CtrlCKey.Tap.tapSends(busy = false))
+        assertFalse(CtrlCKey.Hold.tapSends(busy = false))
+        assertTrue(CtrlCKey.Hold.tapSends(busy = true))
     }
 
     @Test
