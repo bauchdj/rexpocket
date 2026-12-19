@@ -191,14 +191,18 @@ internal class Connections private constructor(private val app: Application) {
     private val parked = linkedSetOf<String>()
     private var parkJob: Job? = null
 
-    /** Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die. */
+    /**
+     * Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die.
+     * A host reached through the app's own tailnet node rides its tunnel, which follows the phone
+     * onto the new network: it is checked and kept when it answers. Direct and SSH hosts redial.
+     */
     private val network = NetworkWatcher(app) {
         scope.launch {
             networkJob?.cancel()
             networkJob = scope.launch {
                 for ((index, c) in registry.values.withIndex()) {
                     if (index > 0) delay(150)
-                    if (registry.isCurrent(c)) c.session?.reconnectNow()
+                    if (registry.isCurrent(c)) c.session?.networkChanged(roams = usesBuiltInTailscale(c.target))
                 }
             }
         }
