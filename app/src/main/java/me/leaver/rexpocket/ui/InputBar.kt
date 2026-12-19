@@ -1,6 +1,12 @@
 package me.leaver.rexpocket.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
@@ -90,27 +96,33 @@ import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Latch
 import me.leaver.rexpocket.core.Mod
-import me.leaver.rexpocket.core.symbolPress
+import me.leaver.rexpocket.core.BarKey
+import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyGroup
+import me.leaver.rexpocket.core.Pill
+import me.leaver.rexpocket.core.typedPress
 import kotlin.math.abs
 
 // The bar under the terminal: the keys a phone keyboard does not have, in floating groups.
 
 /**
- * The bar under the terminal, after Rex for iOS: two floating groups on the terminal's paper. The
- * keys a phone keyboard lacks share the wide pill, which shows what fits and scrolls to the rest;
- * the arrow stick and the keyboard key keep the right, always in the same place.
+ * The bar under the terminal, after Rex for iOS: floating groups on the terminal's paper. The
+ * command palette and the compose toggle sit at the left; the keys a phone keyboard lacks share
+ * the wide pill, which shows what fits and scrolls to the rest; the arrow stick, the keyboard key
+ * and the resize switch keep the right, in the same place. Which keys each group holds, and in what
+ * order, is the person's own (Settings, Keyboard, Arrange keys).
  *
  * The pill starts with what an agent asks for most: back out, interrupt, complete, accept, `ctrl`.
- * Paste, the paperclip and a slash for pi's command menu follow off the edge. C-c is red while the
- * program works or waits; Settings can make it wait for a hold while the program is idle, where a
- * stray tap would wipe a half-written prompt, or take it off the bar, leaving Ctrl then `c`. `ctrl`
- * applies to the next key, from this row or from the phone keyboard; a quick second tap keeps it on,
- * and holding it opens the other control chords. Return held is shift-Return: a new line in an
- * agent's prompt.
+ * Fn, paste, the paperclip and a slash for pi's command menu follow, then `- | ~`. C-c is red while
+ * the program works or waits; Settings can make it wait for a hold while the program is idle, where
+ * a stray tap would wipe a half-written prompt, and arranging the keys can take it off the bar,
+ * leaving Ctrl then `c`. `ctrl` applies to the next key, from this row or from the phone keyboard;
+ * a quick second tap keeps it on, and holding it opens the other control chords. Return held is
+ * shift-Return: a new line in an agent's prompt.
  *
- * Fn pins a panel of the rest of a desk keyboard - Home, End, the page keys, Insert, Delete and
- * F1 to F12 - and the symbols a phone keyboard keeps a page away, above the bar. The modifiers held
- * in the row apply to them.
+ * A group's key - Fn, with the rest of a desk keyboard (Home, End, the page keys, Insert, Delete,
+ * F1 to F12) and the symbols a phone keyboard keeps a page away, or one the person made - pins its
+ * panel above the bar. The modifiers held in the row apply to the keys in it.
  *
  * The paperclip is the dock's way to send a file or an image: it opens the platform's picker, and
  * goes quiet while the file picked last is still on its way.
@@ -135,169 +147,138 @@ internal fun KeyBar(
     /** False while an upload is running: a second file would only be dropped. */
     attachReady: Boolean,
     onKeyboard: () -> Unit,
-    showShift: Boolean = false,
-    showAlt: Boolean = false,
+    /** The keys of each group in the person's order, and which show. */
+    arrangement: KeyArrangement = KeyArrangement(),
     ctrlC: CtrlCKey = CtrlCKey.Tap,
 ) {
-    val haptics = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val holdHint = stringResource(R.string.key_ctrl_c_hold_hint)
     val scroll = rememberScrollState()
     val pill = RoundedCornerShape(50)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(GROUP_GAP),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Left utility capsule: Command Palette + Compose Input toggle (Android-native Material icons).
+    val left = arrangement.shown(Pill.Left)
+    val keys = arrangement.shown(Pill.Keys)
+    val restKeys = arrangement.shown(Pill.Rest)
+    // One group's panel at a time; it goes when its key leaves the bar.
+    // Kept across a rotation, as the screen's other state is.
+    var pinned by rememberSaveable { mutableStateOf<String?>(null) }
+    val openGroup = pinned?.takeIf { id -> keys.any { it is BarKey.Group && it.id == id } }
+    val actions = KeyActions(mods, busy, ctrlC, onMod, onKey, onDeskKey, onNewLine, onPaste, onAttach, attachReady)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        // How many keys each pill has decides how the wide pill and the right one share what the
+        // left pill leaves, so both show their hint and the right pill's last key shows whole where it fits.
+        val leftTaken = if (left.isEmpty()) 0.dp else KEY_SIZE * left.size + PILL_PAD * 2 + GROUP_GAP
+        val widths = keyBarWidths((maxWidth - leftTaken).value, keys.size, restKeys.size, KEY_SIZE.value, PILL_PAD.value, GROUP_GAP.value)
         Row(
-            Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(GROUP_GAP),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Key(
-                label = stringResource(R.string.command_palette),
-                modifier = Modifier.width(SIDE_KEY_WIDTH),
-                icon = R.drawable.ic_bolt,
-            ) { onCommandPalette() }
-            Key(
-                label = stringResource(R.string.compose_toggle),
-                modifier = Modifier.width(SIDE_KEY_WIDTH),
-                color = if (composeOpen) Colors.accent else Colors.ink,
-                plate = if (composeOpen) Colors.keyOn else Colors.clear,
-                icon = R.drawable.ic_compose,
-            ) { onComposeToggle() }
-        }
-
-        // Center scrollable key capsule: clear Android/PC labels and common terminal symbols.
-        Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill)) {
-            Row(
-                Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
+            // Left utility capsule: Command Palette + Compose Input toggle (Android-native Material icons).
+            if (left.isNotEmpty()) Row(
+                Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val key = Modifier.size(KEY_SIZE)
-                Key(stringResource(R.string.key_escape), key) { onKey(KeyPress("escape", 0), "") }
-                TabKey(key) { own -> onKey(KeyPress("tab", 0), own) }
-                CtrlKey(mods[Mod.Ctrl], key, onTap = { onMod(Mod.Ctrl) }) { letter ->
-                    onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
+                for (barKey in left) when (barKey) {
+                    BarKey.CommandPalette -> Key(
+                        label = stringResource(R.string.command_palette),
+                        modifier = Modifier.size(KEY_SIZE),
+                        icon = R.drawable.ic_bolt,
+                    ) { onCommandPalette() }
+                    BarKey.ComposeInput -> Key(
+                        label = stringResource(R.string.compose_toggle),
+                        modifier = Modifier.size(KEY_SIZE),
+                        color = if (composeOpen) Colors.accent else Colors.ink,
+                        plate = if (composeOpen) Colors.keyOn else Colors.clear,
+                        icon = R.drawable.ic_compose,
+                    ) { onComposeToggle() }
+                    else -> Unit
                 }
-                if (ctrlC != CtrlCKey.Hidden) {
-                    // Always named for the chord it sends; red says the program would take it as a stop.
-                    val interrupt = { onKey(KeyPress("key_c", 'c'.code, text = "c"), "ctrl") }
-                    Key(
-                        stringResource(R.string.key_ctrl_c),
-                        key,
-                        color = if (busy) Colors.danger else Colors.ink,
-                        onLongClick = if (ctrlC == CtrlCKey.Hold) {
-                            {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                interrupt()
+            }
+
+            // With every key of the wide pill hidden, the right pill keeps its place at the right.
+            if (keys.isEmpty()) Spacer(Modifier.weight(1f))
+            // Center scrollable key capsule: clear Android/PC labels and common terminal symbols. It
+            // takes what the right pill leaves, so together they always fill the bar.
+            if (keys.isNotEmpty()) Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill)) {
+                Row(
+                    Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val key = Modifier.size(KEY_SIZE)
+                    for (barKey in keys) {
+                        if (barKey is BarKey.Group) {
+                            val group = arrangement.group(barKey.id) ?: continue
+                            GroupKey(group, key, open = openGroup == group.id, actions = actions) {
+                                pinned = if (openGroup == group.id) null else group.id
                             }
                         } else {
-                            null
-                        },
-                    ) {
-                        // Held unless the program is busy: then a tap is still the quick stop.
-                        if (ctrlC.tapSends(busy)) interrupt() else toast(context, holdHint)
+                            BarKeyFace(barKey, key, Colors.clear, actions)
+                        }
                     }
                 }
-                for (mod in listOfNotNull(if (showAlt) Mod.Alt else null, if (showShift) Mod.Shift else null)) {
-                    val isShift = mod == Mod.Shift
-                    val latch = mods[mod]
-                    val description = modState(latch)
-                    Key(
-                        label = stringResource(if (isShift) R.string.key_shift else R.string.key_alt),
-                        modifier = key.semantics { stateDescription = description },
-                        color = modInk(latch),
-                        plate = modPlate(latch),
-                        icon = if (isShift) R.drawable.ic_shift else null,
-                    ) { onMod(mod) }
+                // The pill goes on under this fade, so the key half under it reads as more to swipe to.
+                if (scroll.canScrollForward) {
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
+                    )
                 }
-                Key(
-                    stringResource(R.string.action_enter),
-                    key,
-                    icon = R.drawable.ic_return,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onNewLine()
-                    },
-                ) { onKey(KeyPress("enter", 0), "") }
-                // Quick terminal symbols for shells and AI coding agents (aligned with Rex iOS's symbol strip).
-                Key("/", key) { onKey(KeyPress("slash", '/'.code, text = "/"), "") }
-                Key("-", key) { onKey(KeyPress("minus", '-'.code, text = "-"), "") }
-                Key("|", key) { onKey(KeyPress("backslash", '\\'.code, shifted = true, text = "\\"), "") }
-                Key("~", key) { onKey(KeyPress("backquote", '`'.code, shifted = true, text = "`"), "") }
-                FnKey(key, onDesk = onDeskKey, onSymbol = { symbol -> symbolPress(symbol)?.let { onKey(it, "") } })
-                Key(stringResource(R.string.key_paste), key, icon = R.drawable.ic_paste) { onPaste() }
-                Key(
-                    stringResource(R.string.upload_attach),
-                    key,
-                    icon = R.drawable.ic_attach_file,
-                    color = if (attachReady) Colors.ink else Colors.muted,
-                ) { if (attachReady) onAttach() }
+                if (scroll.canScrollBackward) {
+                    Box(
+                        Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
+                    )
+                }
             }
-            // The pill goes on under this fade, so the key half under it reads as more to swipe to.
-            if (scroll.canScrollForward) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight()
-                        .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
-                )
-            }
-            if (scroll.canScrollBackward) {
-                Box(
-                    Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight()
-                        .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
-                )
-            }
-        }
 
-        // Right control capsule: the stick, the keyboard key and the resize switch in one pill
-        // that is two keys wide, or all three once the resize is on, so the switch never has to be
-        // found and never takes width from the keys in the middle while it is off.
-        val controls = rememberScrollState()
-        Box(
-            Modifier
-                .then(if (resizeOnKeyboard) Modifier else Modifier.width(CONTROL_PILL_WIDTH))
-                .height(BAR_HEIGHT)
-                .floating(pill),
-        ) {
-            Row(
+            // Right control capsule: the stick, the keyboard key and the resize switch, in the
+            // person's order. Whole where the bar has room, otherwise a part of its last key shows at
+            // the edge, as the wide pill shows its further keys, a swipe away. Whole, the pill wraps
+            // its keys, so rounding the widths to pixels never leaves it a pixel short and scrolling.
+            // The stick takes its own drags before this scroll sees them, so steering never scrolls it.
+            val controls = rememberScrollState()
+            Box(
                 Modifier
-                    .fillMaxHeight()
-                    .then(if (resizeOnKeyboard) Modifier else Modifier.fillMaxWidth())
-                    .horizontalScroll(controls)
-                    .padding(horizontal = PILL_PAD),
-                verticalAlignment = Alignment.CenterVertically,
+                    .then(if (widths.restWhole) Modifier else Modifier.width(widths.rest.dp))
+                    .height(BAR_HEIGHT)
+                    .floating(pill),
             ) {
-                ArrowStick(Modifier.width(SIDE_KEY_WIDTH).height(KEY_HEIGHT)) { code -> onKey(KeyPress(code, 0), "") }
-                Key(
-                    stringResource(R.string.key_keyboard),
-                    Modifier.width(SIDE_KEY_WIDTH),
-                    icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
-                ) { onKeyboard() }
-                Key(
-                    label = stringResource(
-                        if (resizeOnKeyboard) R.string.terminal_resize_keyboard_on
-                        else R.string.terminal_resize_keyboard_off,
-                    ),
-                    modifier = Modifier.width(SIDE_KEY_WIDTH),
-                    color = if (resizeOnKeyboard) Colors.accent else Colors.ink,
-                    plate = if (resizeOnKeyboard) Colors.keyOn else Colors.clear,
-                    plateShape = RoundedCornerShape(50),
-                    icon = R.drawable.ic_keyboard_resize,
-                ) { onResizeOnKeyboardToggle() }
-            }
-            // The pill goes on under these fades, so a key half under one reads as more to swipe to.
-            if (controls.canScrollForward) {
-                Box(
-                    Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
-                        .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
-                )
-            }
-            if (controls.canScrollBackward) {
-                Box(
-                    Modifier.align(Alignment.CenterStart).width(20.dp).fillMaxHeight()
-                        .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
-                )
+                Row(
+                    Modifier.fillMaxHeight().horizontalScroll(controls).padding(horizontal = PILL_PAD),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (barKey in restKeys) when (barKey) {
+                        BarKey.Arrows -> ArrowStick(Modifier.size(KEY_SIZE)) { code -> onKey(KeyPress(code, 0), "") }
+                        BarKey.Keyboard -> Key(
+                            stringResource(R.string.key_keyboard),
+                            Modifier.size(KEY_SIZE),
+                            icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
+                        ) { onKeyboard() }
+                        BarKey.ResizeOnKeyboard -> Key(
+                            label = stringResource(
+                                if (resizeOnKeyboard) R.string.terminal_resize_keyboard_on
+                                else R.string.terminal_resize_keyboard_off,
+                            ),
+                            modifier = Modifier.size(KEY_SIZE),
+                            color = if (resizeOnKeyboard) Colors.accent else Colors.ink,
+                            plate = if (resizeOnKeyboard) Colors.keyOn else Colors.clear,
+                            plateShape = RoundedCornerShape(50),
+                            icon = R.drawable.ic_keyboard_resize,
+                        ) { onResizeOnKeyboardToggle() }
+                        else -> Unit
+                    }
+                }
+                // The pill goes on under these fades, so a key half under one reads as more to swipe to.
+                if (controls.canScrollForward) {
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
+                    )
+                }
+                if (controls.canScrollBackward) {
+                    Box(
+                        Modifier.align(Alignment.CenterStart).width(20.dp).fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
+                    )
+                }
             }
         }
     }
@@ -518,76 +499,214 @@ private fun popupAbove(edge: Int) = object : PopupPositionProvider {
     }
 }
 
+/** What the keys of the bar and of its panels act on: the row's modifiers and the screen's actions. */
+private class KeyActions(
+    val mods: KeyModifiers,
+    val busy: Boolean,
+    val ctrlC: CtrlCKey,
+    val onMod: (Mod) -> Unit,
+    val onKey: (key: KeyPress, own: String) -> Unit,
+    val onDeskKey: (DeskKey) -> Unit,
+    val onNewLine: () -> Unit,
+    val onPaste: () -> Unit,
+    val onAttach: () -> Unit,
+    val attachReady: Boolean,
+)
+
 /**
- * Fn: a tap pins the panel of the keys a phone keyboard lacks above the bar, and a second tap puts
- * it away. The panel is not focusable, so the phone keyboard stays up under it, and the bar's
- * modifiers can still be tapped while it is open: Shift then End selects, Ctrl then F5 is C-F5.
+ * One key of the key pill or of a group's panel, on its [plate]: it does the same wherever it sits,
+ * with the modifiers the row holds. Group keys and the small pills' keys are drawn by the bar itself.
  */
 @Composable
-private fun FnKey(modifier: Modifier, onDesk: (DeskKey) -> Unit, onSymbol: (Char) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val label = stringResource(R.string.key_more)
+private fun BarKeyFace(barKey: BarKey, modifier: Modifier, plate: Color, a: KeyActions) {
+    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    when (barKey) {
+        BarKey.Escape -> Key(stringResource(R.string.key_escape), modifier, plate = plate) { a.onKey(KeyPress("escape", 0), "") }
+        // Always named for the chord it sends; red says the program would take it as a stop.
+        BarKey.CtrlC -> {
+            val holdHint = stringResource(R.string.key_ctrl_c_hold_hint)
+            val interrupt = { a.onKey(KeyPress("key_c", 'c'.code, text = "c"), "ctrl") }
+            Key(
+                stringResource(R.string.key_ctrl_c),
+                modifier,
+                color = if (a.busy) Colors.danger else Colors.ink,
+                plate = plate,
+                onLongClick = if (a.ctrlC == CtrlCKey.Hold) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        interrupt()
+                    }
+                } else {
+                    null
+                },
+            ) {
+                // Held unless the program is busy: then a tap is still the quick stop.
+                if (a.ctrlC.tapSends(a.busy)) interrupt() else toast(context, holdHint)
+            }
+        }
+        BarKey.Tab -> TabKey(modifier, plate) { own -> a.onKey(KeyPress("tab", 0), own) }
+        BarKey.Enter -> Key(
+            stringResource(R.string.action_enter),
+            modifier,
+            plate = plate,
+            icon = R.drawable.ic_return,
+            onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                a.onNewLine()
+            },
+        ) { a.onKey(KeyPress("enter", 0), "") }
+        BarKey.Ctrl -> CtrlKey(a.mods[Mod.Ctrl], modifier, plate, onTap = { a.onMod(Mod.Ctrl) }) { letter ->
+            a.onKey(KeyPress("key_$letter", letter.code, text = letter.toString()), "ctrl")
+        }
+        BarKey.Shift, BarKey.Alt -> {
+            val mod = if (barKey == BarKey.Shift) Mod.Shift else Mod.Alt
+            val isShift = mod == Mod.Shift
+            val latch = a.mods[mod]
+            val description = modState(latch)
+            Key(
+                label = stringResource(if (isShift) R.string.key_shift else R.string.key_alt),
+                modifier = modifier.semantics { stateDescription = description },
+                color = modInk(latch),
+                plate = if (latch == Latch.Off) plate else modPlate(latch),
+                icon = if (isShift) R.drawable.ic_shift else null,
+            ) { a.onMod(mod) }
+        }
+        BarKey.Paste -> Key(stringResource(R.string.key_paste), modifier, plate = plate, icon = R.drawable.ic_paste) { a.onPaste() }
+        BarKey.Attach -> Key(
+            stringResource(R.string.upload_attach),
+            modifier,
+            plate = plate,
+            icon = R.drawable.ic_attach_file,
+            color = if (a.attachReady) Colors.ink else Colors.muted,
+        ) { if (a.attachReady) a.onAttach() }
+        // A slash opens pi's command menu; the stick then walks it.
+        BarKey.Slash -> Key("/", modifier, plate = plate) { a.onKey(KeyPress("slash", '/'.code, text = "/"), "") }
+        is BarKey.Desk -> Key(deskLabel(barKey.key), modifier, plate = plate) { a.onDeskKey(barKey.key) }
+        is BarKey.Arrow -> {
+            val (icon, name) = arrowFace(barKey.code)
+            RepeatKey(modifier, icon, stringResource(name), plate) { a.onKey(KeyPress(barKey.code, 0), "") }
+        }
+        is BarKey.Chord -> Key(chordLabel(barKey.letter), modifier, plate = plate) {
+            a.onKey(KeyPress("key_${barKey.letter}", barKey.letter.code, text = barKey.letter.toString()), "ctrl")
+        }
+        is BarKey.Typed -> {
+            val c = barKey.char
+            Key(
+                typedFace(c),
+                modifier,
+                plate = plate,
+                description = if (c == ' ') stringResource(R.string.key_space) else null,
+            ) { typedPress(c)?.let { a.onKey(it, "") } }
+        }
+        is BarKey.Group, BarKey.CommandPalette, BarKey.ComposeInput, BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard -> Unit
+    }
+}
+
+/** What a desk key's face says: the short names a desk keyboard prints, F1 to F12 as they are. */
+@Composable
+internal fun deskLabel(key: DeskKey): String = when (key) {
+    DeskKey.Home -> stringResource(R.string.key_home)
+    DeskKey.End -> stringResource(R.string.key_end)
+    DeskKey.PageUp -> stringResource(R.string.key_page_up)
+    DeskKey.PageDown -> stringResource(R.string.key_page_down)
+    DeskKey.Insert -> stringResource(R.string.key_insert)
+    DeskKey.Delete -> stringResource(R.string.key_delete)
+    else -> key.name
+}
+
+/** A typed key's face: its character, space as the open box a keyboard legend uses. */
+internal fun typedFace(c: Char): String = if (c == ' ') "␣" else c.toString()
+
+/** An arrow key's mark and spoken name. */
+internal fun arrowFace(code: String): Pair<Int, Int> = when (code) {
+    "arrow_up" -> R.drawable.ic_arrow_up to R.string.key_up
+    "arrow_down" -> R.drawable.ic_arrow_down to R.string.key_down
+    "arrow_left" -> R.drawable.ic_arrow_left to R.string.key_left
+    else -> R.drawable.ic_arrow_right to R.string.key_right
+}
+
+/**
+ * A group's key - Fn, or one the person made: a tap pins the group's panel above the bar, and a
+ * second tap puts it away. The panel is not focusable, so the phone keyboard stays up under it, and
+ * the bar's modifiers can still be tapped while it is open: Shift then End selects, Ctrl then F5 is
+ * C-F5. The key shows the group's name, made smaller to fit.
+ */
+@Composable
+private fun GroupKey(group: KeyGroup, modifier: Modifier, open: Boolean, actions: KeyActions, onToggle: () -> Unit) {
+    val label = stringResource(R.string.key_group, group.name)
     val state = stringResource(if (open) R.string.arrows_pinned else R.string.mod_off)
-    val edge = with(LocalDensity.current) { POPUP_EDGE.roundToPx() }
+    val density = LocalDensity.current
+    val edge = with(density) { POPUP_EDGE.roundToPx() }
     val above = remember(edge) { popupAbove(edge) }
+    // The room above the key, in the window: the panel scrolls rather than run off the top.
+    var top by remember { mutableIntStateOf(0) }
     Box(
-        modifier.height(KEY_HEIGHT).clip(RoundedCornerShape(Radius.chip))
+        modifier.height(KEY_HEIGHT)
+            .onGloballyPositioned { top = it.boundsInWindow().top.toInt() }
+            .clip(RoundedCornerShape(Radius.chip))
             .background(if (open) Colors.keyOn else Colors.clear)
-            .clickable(role = Role.Button) { open = !open }
+            .clickable(role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = label; stateDescription = state }
             .padding(horizontal = KEY_PAD),
         contentAlignment = Alignment.Center,
     ) {
-        KeyText(stringResource(R.string.key_more_short), if (open) Colors.accent else Colors.ink)
+        FittedKeyText(group.name, if (open) Colors.accent else Colors.ink)
         if (open) {
+            // At least two rows, so a panel over a bar with little above it still has keys to scroll.
+            val room = with(density) { (top - 2 * edge).toDp() }.coerceAtLeast(PANEL_MIN)
             Popup(popupPositionProvider = above, properties = PopupProperties(focusable = false)) {
-                FnPanel(onDesk, onSymbol)
+                GroupPanel(group, if (top > 0) room else Dp.Infinity, actions)
             }
         }
     }
 }
 
-/** The panel's rows: the moving and editing keys, the function keys in two sixes, then symbols. */
+/** A group's keys in rows of six, or seven of one character each (see [panelRows]); it scrolls when tall. */
 @Composable
-private fun FnPanel(onDesk: (DeskKey) -> Unit, onSymbol: (Char) -> Unit) {
-    val names = mapOf(
-        DeskKey.Home to stringResource(R.string.key_home),
-        DeskKey.End to stringResource(R.string.key_end),
-        DeskKey.PageUp to stringResource(R.string.key_page_up),
-        DeskKey.PageDown to stringResource(R.string.key_page_down),
-        DeskKey.Insert to stringResource(R.string.key_insert),
-        DeskKey.Delete to stringResource(R.string.key_delete),
-    )
-    val function = DeskKey.entries.filter { it !in names }
+private fun GroupPanel(group: KeyGroup, maxHeight: Dp, a: KeyActions) {
     Column(
-        Modifier.width(FN_PANEL_WIDTH).floating(RoundedCornerShape(Radius.card)).padding(PAD_INSET),
+        Modifier.width(PANEL_WIDTH).heightIn(max = maxHeight).floating(RoundedCornerShape(Radius.card))
+            .verticalScroll(rememberScrollState())
+            .padding(PAD_INSET),
         verticalArrangement = Arrangement.spacedBy(CHORD_GAP),
     ) {
-        val rows = listOf(names.keys.toList(), function.take(6), function.drop(6)).map { row ->
-            row.map { key -> (names[key] ?: key.name) to { onDesk(key) } }
-        } + listOf(FN_SYMBOLS.map { symbol -> symbol.toString() to { onSymbol(symbol) } })
-        for (row in rows) {
+        for (row in panelRows(group.keys)) {
             Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(CHORD_GAP)) {
-                for ((name, press) in row) {
-                    Box(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.chip))
-                            .background(Colors.key)
-                            .clickable(role = Role.Button, onClick = press),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        KeyText(name, Colors.ink)
-                    }
-                }
+                for (k in row.keys) BarKeyFace(k, Modifier.weight(1f).fillMaxHeight(), Colors.key, a)
+                repeat(row.slots - row.keys.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
-/** The pinned pad's width: six keys across, the most a row of the panel holds. */
-private val FN_PANEL_WIDTH = 336.dp
+/** A key's name in one line, as large as the bar's labels where it fits and smaller where not. */
+@Composable
+private fun FittedKeyText(label: String, color: Color) {
+    val measurer = rememberTextMeasurer()
+    val room = with(LocalDensity.current) { (KEY_SIZE - KEY_PAD * 2 - 4.dp).toPx() }
+    val full = TextStyles.label.value
+    val size = remember(label, room) {
+        generateSequence(full) { it - 0.5f }.takeWhile { it >= 8f }.firstOrNull { s ->
+            measurer.measure(label, TextStyle(fontSize = s.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium), softWrap = false)
+                .size.width <= room
+        } ?: 8f
+    }
+    Text(
+        label,
+        color = color,
+        fontSize = size.sp,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+    )
+}
 
-/** The symbols a phone keyboard buries that a shell line is full of. */
-private const val FN_SYMBOLS = "|~`\\/-_"
+/** The pinned panel's width: six keys across, the most a row of it holds. */
+private val PANEL_WIDTH = 336.dp
+private val PANEL_MIN get() = KEY_HEIGHT * 2 + 4.dp + 16.dp
 
 /** The pinned arrow pad: up over left, down and right, as the arrows sit on a desk keyboard. */
 @Composable
@@ -612,26 +731,35 @@ private fun ArrowPad(onArrow: (String) -> Unit) {
  */
 @Composable
 private fun PadKey(code: String, icon: Int, name: Int, onArrow: (String) -> Unit) {
-    var pressed by remember { mutableStateOf(false) }
     val arrow by rememberUpdatedState(onArrow)
+    RepeatKey(Modifier.size(PAD_KEY), icon, stringResource(name), Colors.key, iconSize = 24.dp) { arrow(code) }
+}
+
+/**
+ * A key that acts as the finger lands, and again and again once it has stayed down past the repeat
+ * delay, until it lifts: the arrow pad's keys and the single arrow keys.
+ */
+@Composable
+private fun RepeatKey(modifier: Modifier, icon: Int, label: String, plate: Color, iconSize: Dp = 22.dp, onPress: () -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    val press by rememberUpdatedState(onPress)
     val haptics = LocalHapticFeedback.current
-    val label = stringResource(name)
     Box(
-        Modifier.size(PAD_KEY).clip(RoundedCornerShape(Radius.chip))
-            .background(if (pressed) Colors.keyOn else Colors.key)
-            .semantics { contentDescription = label; role = Role.Button; onClick { arrow(code); true } }
-            .pointerInput(code) {
+        modifier.clip(RoundedCornerShape(Radius.chip))
+            .background(if (pressed) Colors.keyOn else plate)
+            .semantics { contentDescription = label; role = Role.Button; onClick { press(); true } }
+            .pointerInput(Unit) {
                 coroutineScope {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
                         pressed = true
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        arrow(code)
+                        press()
                         val repeating = launch {
                             delay(STICK_REPEAT_DELAY_MS)
                             while (isActive) {
-                                arrow(code)
+                                press()
                                 delay(STICK_REPEAT_MS)
                             }
                         }
@@ -650,7 +778,7 @@ private fun PadKey(code: String, icon: Int, name: Int, onArrow: (String) -> Unit
             },
         contentAlignment = Alignment.Center,
     ) {
-        Glyph(icon, if (pressed) Colors.accent else Colors.ink, size = 24.dp)
+        Glyph(icon, if (pressed) Colors.accent else Colors.ink, size = iconSize)
     }
 }
 
@@ -727,11 +855,8 @@ private val TAB_CHORDS = listOf(
 /** The bar's groups, and the keys in them: a 48 dp target each, as the platform asks. */
 private val BAR_HEIGHT = 52.dp
 private val KEY_SIZE = 44.dp
-private val SIDE_KEY_WIDTH = 42.dp
 private val KEY_HEIGHT = 44.dp
 private val PILL_PAD = 4.dp
-/** Two keys wide: the stick and the keyboard key, with the resize switch a swipe away. */
-private val CONTROL_PILL_WIDTH = SIDE_KEY_WIDTH * 2 + PILL_PAD * 2
 private val GROUP_GAP = 6.dp
 private val KEY_PAD = 2.dp
 
@@ -785,7 +910,7 @@ private fun modPlate(latch: Latch): Color = when (latch) {
  * control chords; sliding onto one and lifting sends it, lifting anywhere else sends nothing.
  */
 @Composable
-private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord: (Char) -> Unit) {
+private fun CtrlKey(latch: Latch, modifier: Modifier, plate: Color, onTap: () -> Unit, onChord: (Char) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     var highlighted by remember { mutableIntStateOf(-1) }
@@ -844,7 +969,7 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
         modifier.height(KEY_HEIGHT)
             .onGloballyPositioned { anchor = it.boundsInWindow() }
             .clip(RoundedCornerShape(Radius.chip))
-            .background(if (pressed || open) Colors.keyOn else modPlate(latch))
+            .background(if (pressed || open) Colors.keyOn else if (latch == Latch.Off) plate else modPlate(latch))
             .semantics {
                 contentDescription = label
                 stateDescription = state
@@ -944,7 +1069,7 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
 
 /** `Tab`: tap sends Tab; hold, slide to a modifier chord and lift to send it. */
 @Composable
-private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
+private fun TabKey(modifier: Modifier, plate: Color, onTab: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     var highlighted by remember { mutableIntStateOf(-1) }
@@ -999,7 +1124,7 @@ private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
         modifier.height(KEY_HEIGHT)
             .onGloballyPositioned { anchor = it.boundsInWindow() }
             .clip(RoundedCornerShape(Radius.chip))
-            .background(if (pressed || open) Colors.keyOn else Colors.clear)
+            .background(if (pressed || open) Colors.keyOn else plate)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -1115,13 +1240,15 @@ internal fun Key(
     plateShape: Shape = RoundedCornerShape(Radius.chip),
     icon: Int? = null,
     onLongClick: (() -> Unit)? = null,
+    /** What TalkBack says for a key whose face is a mark or a symbol rather than its name. */
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     Box(
         modifier.height(KEY_HEIGHT).clip(plateShape)
             .background(plate)
             .combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
-            .then(if (icon != null) Modifier.semantics { contentDescription = label } else Modifier)
+            .then(if (icon != null || description != null) Modifier.semantics { contentDescription = description ?: label } else Modifier)
             .padding(horizontal = KEY_PAD),
         contentAlignment = Alignment.Center,
     ) {

@@ -7,6 +7,8 @@ import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.GestureSettings
+import me.leaver.rexpocket.core.BarKey
+import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TextScale
 import org.json.JSONArray
@@ -310,20 +312,55 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_AUTOCORRECT, on).apply()
     }
 
-    fun keyBarShift(): Boolean = prefs.getBoolean(KEY_KEY_BAR_SHIFT, false)
-
-    fun setKeyBarShift(on: Boolean) {
-        prefs.edit().putBoolean(KEY_KEY_BAR_SHIFT, on).apply()
+    /**
+     * The key bar's keys and its key groups. The first read after an upgrade builds them from what
+     * came before - the Shift, Alt and C-c switches - and stores them, so the bar stays as it was.
+     * The old keys are kept in their old form for an older build to read.
+     */
+    fun keyArrangement(): KeyArrangement {
+        val order = prefs.getString(KEY_KEY_BAR_ORDER, null)
+        val hidden = prefs.getString(KEY_KEY_BAR_HIDDEN, null)
+        val groups = prefs.getString(KEY_KEY_BAR_GROUPS, null)
+        val arrangement = KeyArrangement.fromStored(
+            order = order,
+            hidden = hidden,
+            groups = groups,
+            groupKeys = { id -> prefs.getString(groupKeysPref(id), null) },
+            groupName = { id -> prefs.getString(groupNamePref(id), null) },
+            legacyShift = prefs.getBoolean(KEY_KEY_BAR_SHIFT, false),
+            legacyAlt = prefs.getBoolean(KEY_KEY_BAR_ALT, false),
+            legacyCtrlCHidden = prefs.getString(KEY_KEY_BAR_CTRL_C, null) == CtrlCKey.Hidden.pref,
+        )
+        if (order == null || hidden == null || groups == null) setKeyArrangement(arrangement)
+        return arrangement
     }
 
-    fun keyBarAlt(): Boolean = prefs.getBoolean(KEY_KEY_BAR_ALT, false)
-
-    fun setKeyBarAlt(on: Boolean) {
-        prefs.edit().putBoolean(KEY_KEY_BAR_ALT, on).apply()
+    fun setKeyArrangement(arrangement: KeyArrangement) {
+        val before = prefs.getString(KEY_KEY_BAR_GROUPS, null)?.split(',').orEmpty()
+        val edit = prefs.edit()
+            .putString(KEY_KEY_BAR_ORDER, arrangement.storedOrder())
+            .putString(KEY_KEY_BAR_HIDDEN, arrangement.storedHidden())
+            .putString(KEY_KEY_BAR_GROUPS, arrangement.storedGroups())
+        for (group in arrangement.groups) {
+            edit.putString(groupKeysPref(group.id), arrangement.storedGroupKeys(group.id))
+            edit.putString(groupNamePref(group.id), group.name)
+        }
+        // A group deleted leaves nothing behind, so one made again with its id starts afresh.
+        for (id in before.map { it.trim() }.filter { id -> BarKey.validGroupId(id) && arrangement.group(id) == null }) {
+            edit.remove(groupKeysPref(id)).remove(groupNamePref(id))
+        }
+        edit.apply()
     }
 
-    /** How the C-c key behaves; a tap sends it unless the person chose otherwise. */
+    private fun groupKeysPref(id: String) = "keybar_group_$id"
+    private fun groupNamePref(id: String) = "keybar_group_${id}_name"
+
+    /**
+     * How the C-c key behaves; a tap sends it unless the person chose otherwise. Whether it shows
+     * at all is the key arrangement's now: a "hidden" stored before that reads as a tap.
+     */
     fun keyBarCtrlC(): CtrlCKey = CtrlCKey.fromPref(prefs.getString(KEY_KEY_BAR_CTRL_C, null))
+        .let { if (it == CtrlCKey.Hidden) CtrlCKey.Tap else it }
 
     fun setKeyBarCtrlC(choice: CtrlCKey) {
         prefs.edit().putString(KEY_KEY_BAR_CTRL_C, choice.pref).apply()
@@ -431,6 +468,9 @@ class HostStore(context: Context) {
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"
+        private const val KEY_KEY_BAR_ORDER = "keybar_order"
+        private const val KEY_KEY_BAR_HIDDEN = "keybar_hidden"
+        private const val KEY_KEY_BAR_GROUPS = "keybar_groups"
         private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
         private const val KEY_DOUBLE_TAP_FULL_SCREEN = "double_tap_full_screen"
         private const val KEY_GESTURE_TAP = "gesture_tap"

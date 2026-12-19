@@ -2,6 +2,7 @@ package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,6 +169,21 @@ class KeyModifiersTest {
     }
 
     @Test
+    fun everyTypedKeyOfTheBarSendsAKey() {
+        for (key in BarKey.catalogue.filterIsInstance<BarKey.Typed>()) {
+            val press = typedPress(key.char)
+            assertNotNull("${key.char}", press)
+            assertEquals("${key.char}", key.char.toString(), KeyModifiers().event(press!!).text)
+        }
+        assertEquals("space", typedPress(' ')!!.code)
+        assertEquals("key_q", typedPress('q')!!.code)
+        // A symbol made with shift is that key with shift, so Ctrl and Alt still reach it.
+        assertEquals("backslash", typedPress('|')!!.code)
+        assertEquals("shift", KeyModifiers().event(typedPress('|')!!).mods)
+        assertEquals("digit_1", typedPress('!')!!.code)
+    }
+
+    @Test
     fun heldModifiersBecomeAndroidMetaState() {
         assertEquals(0, KeyModifiers().metaState())
         val all = KeyModifiers().tap(Mod.Shift, 1_000).tap(Mod.Ctrl, 1_000).tap(Mod.Alt, 1_000)
@@ -192,8 +208,8 @@ class KeyModifiersTest {
         assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("nonsense"))
         for (choice in CtrlCKey.entries) assertEquals(choice, CtrlCKey.fromPref(choice.pref))
         assertEquals(CtrlCKey.Hold, CtrlCKey.Tap.next())
-        assertEquals(CtrlCKey.Hidden, CtrlCKey.Hold.next())
-        assertEquals(CtrlCKey.Tap, CtrlCKey.Hidden.next())
+        assertEquals(CtrlCKey.Tap, CtrlCKey.Hold.next())
+        assertEquals("an older version's hidden reads as a tap", CtrlCKey.Tap, CtrlCKey.Hidden.next())
     }
 
     @Test

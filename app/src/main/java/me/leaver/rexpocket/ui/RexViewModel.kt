@@ -14,6 +14,7 @@ import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.GestureSettings
+import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
@@ -304,8 +305,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val keyBar = MutableStateFlow(store.keyBarAlways())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
     val autocorrect = MutableStateFlow(store.autocorrect())
-    val keyBarShift = MutableStateFlow(store.keyBarShift())
-    val keyBarAlt = MutableStateFlow(store.keyBarAlt())
+    val keyArrangement = MutableStateFlow(store.keyArrangement())
     val keyBarCtrlC = MutableStateFlow(store.keyBarCtrlC())
     val gestures = MutableStateFlow(store.gestures())
     private var foreground = true
@@ -395,14 +395,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         autocorrect.value = on
     }
 
-    fun setKeyBarShift(on: Boolean) {
-        store.setKeyBarShift(on)
-        keyBarShift.value = on
-    }
-
-    fun setKeyBarAlt(on: Boolean) {
-        store.setKeyBarAlt(on)
-        keyBarAlt.value = on
+    fun setKeyArrangement(arrangement: KeyArrangement) {
+        store.setKeyArrangement(arrangement)
+        keyArrangement.value = arrangement
     }
 
     fun setKeyBarCtrlC(choice: CtrlCKey) {
