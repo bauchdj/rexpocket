@@ -350,4 +350,10 @@
     <string name="voice_typing_note">允許 Gboard 顯示麥克風。鍵盤可能會學習終端機輸入的內容，包括密碼等敏感資訊。</string>
     <string name="autocorrect">自動修正</string>
     <string name="autocorrect_note">允許鍵盤對終端機輸入進行自動修正。關閉後會在輸入指令時要求鍵盤停用建議與自動修正。</string>
+    <string name="progress_normal">進度 %1$d%%</string>
+    <string name="progress_busy">進行中，進度未知</string>
+    <string name="progress_error">在 %1$d%% 處失敗</string>
+    <string name="progress_error_plain">失敗</string>
+    <string name="progress_paused">在 %1$d%% 處暫停</string>
+    <string name="progress_paused_plain">已暫停</string>
 </resources>

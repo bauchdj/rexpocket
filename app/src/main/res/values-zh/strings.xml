@@ -350,4 +350,10 @@
     <string name="voice_typing_note">允许 Gboard 显示麦克风。键盘可能会学习终端输入的内容，包括密码等敏感信息。</string>
     <string name="autocorrect">自动纠错</string>
     <string name="autocorrect_note">允许键盘对终端输入进行自动纠错。关闭后会在输入命令时请求键盘停用联想与自动纠错。</string>
+    <string name="progress_normal">进度 %1$d%%</string>
+    <string name="progress_busy">进行中，进度未知</string>
+    <string name="progress_error">在 %1$d%% 处失败</string>
+    <string name="progress_error_plain">失败</string>
+    <string name="progress_paused">在 %1$d%% 处暂停</string>
+    <string name="progress_paused_plain">已暂停</string>
 </resources>
