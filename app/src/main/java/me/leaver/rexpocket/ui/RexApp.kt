@@ -39,7 +39,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LifecycleStartEffect
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
@@ -94,6 +93,8 @@ fun RexPocketApp(model: RexViewModel) {
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
     val updateChannel by model.updateChannel.collectAsState()
+    val security by model.security.collectAsState()
+    val authenticate = rememberDeviceAuthenticator()
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -118,7 +119,6 @@ fun RexPocketApp(model: RexViewModel) {
     }
     // Each offer is shown once per app run; the settings row still has it afterwards.
     var offeredOnce by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(Unit) { model.restore() }
     // Once a day: look for a newer build and say so. Nothing is downloaded until it is asked for.
     LaunchedEffect(Unit) { model.checkForUpdates() }
 
@@ -136,10 +136,6 @@ fun RexPocketApp(model: RexViewModel) {
             is UpdateState.Downloading -> Unit
             else -> model.checkForUpdates(force = true)
         }
-    }
-    LifecycleStartEffect(model) {
-        model.setForeground(true)
-        onStopOrDispose { model.setForeground(false) }
     }
     LifecycleResumeEffect(context) {
         batteryUnrestricted = Alerts.batteryUnrestricted(context)
@@ -394,6 +390,10 @@ fun RexPocketApp(model: RexViewModel) {
                 onUpdate = { updateTapped(update) },
                 channel = updateChannel,
                 onChannel = model::setUpdateChannel,
+                security = security,
+                onSecurity = model::setSecurity,
+                authenticate = authenticate,
+                lockProblem = { AppLockGate.problem(context) },
             )
         }
         if (diagnosticsOpen) {

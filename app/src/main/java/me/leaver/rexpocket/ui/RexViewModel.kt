@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import me.leaver.rexpocket.core.AppLockState
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
@@ -22,6 +23,7 @@ import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.Problem
 import me.leaver.rexpocket.core.PromptReply
+import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
@@ -457,6 +459,46 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeyboardDoubleTap(enabled: Boolean) {
         store.setKeyboardDoubleTap(enabled)
         keyboardDoubleTap.value = enabled
+    }
+
+    /** Settings › Security: the app lock and the screenshot block, both off until turned on. */
+    val security = MutableStateFlow(store.security())
+
+    /** Whether the app is locked now; see [AppLockState]. Kept here, so a rebuilt screen stays locked. */
+    private val lockState = AppLockState(security.value)
+    private val _locked = MutableStateFlow(lockState.locked)
+    val locked: StateFlow<Boolean> = _locked
+
+    fun setSecurity(next: SecurityPrefs) {
+        Diagnostics.event(CONN_TAG, "security: lock ${if (next.lock) "on" else "off"}, screenshots ${if (next.blockScreenshots) "blocked" else "allowed"}")
+        store.setSecurity(next)
+        security.value = next
+        lockState.update(next)
+        _locked.value = lockState.locked
+    }
+
+    /**
+     * The app left the screen, or came back to it ([MainActivity]'s stop and start). Timed on the
+     * monotonic clock, so setting the phone's clock cannot lengthen or skip the wait.
+     */
+    fun lockAway(now: Long = SystemClock.elapsedRealtime()) = lockState.away(now)
+
+    fun lockBack(now: Long = SystemClock.elapsedRealtime()) {
+        lockState.back(now)
+        _locked.value = lockState.locked
+    }
+
+    /** The phone's prompt went up: leaving for its PIN screen is not leaving the app. */
+    fun lockAsking() = lockState.ask()
+
+    /** The phone's prompt came down without confirming the person: still locked. */
+    fun lockNotConfirmed() = lockState.notConfirmed()
+
+    /** The phone confirmed the person: the lock screen goes. */
+    fun unlocked() {
+        Diagnostics.event(CONN_TAG, "app unlocked")
+        lockState.unlocked()
+        _locked.value = false
     }
 
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =

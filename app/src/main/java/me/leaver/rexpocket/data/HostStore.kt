@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -240,6 +241,21 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR, on).apply()
     }
 
+    /** Settings › Security: the app lock, how long away before it asks, and the screenshot block; all off at first. */
+    fun security(): SecurityPrefs = SecurityPrefs(
+        lock = prefs.getBoolean(KEY_APP_LOCK, false),
+        lockAfterSeconds = SecurityPrefs.cleanLockAfter(prefs.getInt(KEY_APP_LOCK_AFTER, SecurityPrefs().lockAfterSeconds)),
+        blockScreenshots = prefs.getBoolean(KEY_BLOCK_SCREENSHOTS, false),
+    )
+
+    fun setSecurity(security: SecurityPrefs) {
+        prefs.edit()
+            .putBoolean(KEY_APP_LOCK, security.lock)
+            .putInt(KEY_APP_LOCK_AFTER, SecurityPrefs.cleanLockAfter(security.lockAfterSeconds))
+            .putBoolean(KEY_BLOCK_SCREENSHOTS, security.blockScreenshots)
+            .apply()
+    }
+
     fun voiceTyping(): Boolean = prefs.getBoolean(KEY_VOICE_TYPING, false)
 
     fun setVoiceTyping(on: Boolean) {
@@ -333,6 +349,9 @@ class HostStore(context: Context) {
         private const val KEY_DESIGN_MODE = "design_mode"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_KEY_BAR = "key_bar_always"
+        private const val KEY_APP_LOCK = "app_lock"
+        private const val KEY_APP_LOCK_AFTER = "app_lock_after"
+        private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
         private const val KEY_VOICE_TYPING = "voice_typing"
         private const val KEY_AUTOCORRECT = "autocorrect"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
