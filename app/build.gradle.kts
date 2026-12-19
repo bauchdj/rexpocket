@@ -17,6 +17,20 @@ val localProperties = Properties().apply {
 }
 fun signingSetting(name: String): String? =
     providers.gradleProperty(name).orNull ?: System.getenv(name) ?: localProperties.getProperty(name)
+fun requiredSigningSetting(name: String): String =
+    signingSetting(name)?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("$name must be set with -Prexpocket.debugKeystore")
+
+// The version of the next finished release. CI builds previews of it (`<base>-preview.<run>`) and,
+// for a `v<base>` tag, the release itself; it passes -Prexpocket.versionName and
+// -Prexpocket.versionCode. A local build uses the base as it is.
+// The versionCode only ever grows: CI uses 1000 + the workflow's run number, above upstream's own
+// codes. After tagging a release, raise the base name, or later previews would rank below it.
+// See docs/design/signing.md, "How updates flow".
+val baseVersionName = "0.1.4"
+val baseVersionCode = 28
+val releaseVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
+val releaseVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode
 
 android {
     namespace = "me.leaver.rexpocket"
@@ -27,9 +41,12 @@ android {
         applicationId = "me.leaver.rexpocket"
         minSdk = 28
         targetSdk = 35
-        versionCode = 57
-        versionName = "0.3.9"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
         buildConfigField("boolean", "SELF_UPDATE", "true")
+        // The update installed is rexpocket.apk; the build with Netbird embedded installs
+        // rexpocket-netbird.apk instead (ForkRelease.apkName).
+        buildConfigField("boolean", "EMBEDDED_NETBIRD", "false")
 
         // The tailnet and Ghostty libraries are built for arm64 only, so the APK must not claim the other ABIs either.
         ndk.abiFilters += "arm64-v8a"
@@ -46,6 +63,21 @@ android {
         }
     }
 
+    // CI's phone builds share the permanent fork key, including debug and optimized APKs.
+    // Supplying a key path requires all credentials; it must never fall back to another signer.
+    // Ordinary local debug builds without this property still use the machine's debug key.
+    val ciDebugKeystore = findProperty("rexpocket.debugKeystore") as String?
+    if (ciDebugKeystore != null) {
+        signingConfigs.create("ciDebug") {
+            storeFile = rootProject.file(ciDebugKeystore).also {
+                require(it.isFile) { "Signing keystore does not exist: $ciDebugKeystore" }
+            }
+            storePassword = requiredSigningSetting("REXPOCKET_KEYSTORE_PASSWORD")
+            keyAlias = requiredSigningSetting("REXPOCKET_KEY_ALIAS")
+            keyPassword = requiredSigningSetting("REXPOCKET_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         create("dev") {
             initWith(getByName("debug"))
@@ -57,6 +89,22 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
         }
+        // CI publishes this minified, non-debuggable build as rexpocket.apk, signed with the same
+        // permanent fork key as its debug APK. Without -Prexpocket.debugKeystore a local optimized
+        // build uses the machine's debug key. See docs/design/signing.md before installing a build
+        // from another signer: Android cannot update an app signed with a different certificate.
+        create("optimized") {
+            initWith(getByName("release"))
+            // R8 in full mode (AGP's default), with the rules in proguard-rules.pro: what JSch and
+            // libghostty's JNI_OnLoad find by name. See docs/design/r8.md.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("ciDebug") ?: signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+        // The debug APK CI publishes beside it carries the same key.
+        signingConfigs.findByName("ciDebug")?.let { getByName("debug").signingConfig = it }
     }
 
     buildFeatures {
@@ -165,7 +213,12 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    implementation(project(":core"))
+    // :core is a JVM module and brings org.json:json for its own tests and JVM use. Android has
+    // org.json built in, and that copy is the one that runs: packing the Maven one as well let R8
+    // optimize against it (its JSONException is a RuntimeException, Android's is not), and the
+    // optimized APK failed verification at launch. Only the JVM unit tests take the Maven copy.
+    implementation(project(":core")) { exclude(group = "org.json", module = "json") }
+    testImplementation("org.json:json:20240303")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
@@ -184,4 +237,9 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     // The official tailscale.com tsnet library behind the tailnet/ Go module, see tools/build-tailnet.sh.
     implementation(files(tailnetLibrary))
+}
+
+// The instrumented tests run on Android's org.json too (see the :core dependency above).
+configurations.configureEach {
+    if (name.contains("AndroidTest")) exclude(group = "org.json", module = "json")
 }
