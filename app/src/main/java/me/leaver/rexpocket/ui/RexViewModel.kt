@@ -8,8 +8,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.Phase
@@ -255,6 +257,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** Opt-in: also raise a background alert when an actively working pane enters done or idle. */
     val alertOnFinished = connections.alertOnFinished
 
+    /** Which kinds of alert are on. */
+    val alertPrefs = connections.alertPrefs
+
     /** What each host does while the app is away; see [BackgroundHosts]. */
     val background: StateFlow<BackgroundHosts> = connections.background
 
@@ -435,6 +440,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         alertOnFinished.value = on
     }
 
+    fun setAlertPrefs(prefs: AlertPrefs) {
+        store.setAlertPrefs(prefs)
+        alertPrefs.value = prefs
+    }
+
     override fun onCleared() {
         // The pane goes back to the desktop's size; viewModelScope is already cancelled here.
         // The session stays with the process when alerts are on: the next screen waits for the pane to be let go.
@@ -543,8 +553,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         updateWatchNotification()
     }
 
+    /** Opens the pane an alert names; a host removed since says so, and its notifications go. */
     fun openAlert(target: AlertTarget) {
-        val saved = store.find(target.hostId) ?: return
+        val saved = store.find(target.hostId) ?: return hostGone(target.hostId)
         if (!connections.wanted(saved.id)) return
         enterSession(saved, Opening.Existing(saved.id, target.sessionId, blockId = target.blockId)) {
             openSession(target.sessionId, target.blockId)
@@ -553,6 +564,23 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** A host's group summary was tapped: the app at that host's home. A host no longer saved says so instead. */
+    fun openHostAlerts(hostId: String) {
+        if (store.find(hostId) == null) return hostGone(hostId)
+        showHome()
+    }
+
+    /** An alert of a host that was removed since: it says so and its notifications go. */
+    private fun hostGone(hostId: String) {
+        val app = getApplication<Application>()
+        Alerts.clearHost(app, hostId)
+        showHome()
+        toast(app, app.getString(R.string.alerts_host_gone))
+    }
+
+    /** An alert link this install cannot check: the home, which the activity's toast explains. */
+    fun alertExpired() = showHome()
 
     /** Cancel actions before releasing a pane; a late Take over must not reclaim it. */
     private fun queueTerminalCleanup(opening: Job? = null): Deferred<Unit> {

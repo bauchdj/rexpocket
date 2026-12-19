@@ -3,6 +3,7 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
@@ -222,6 +223,32 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_ALERT_ON_FINISHED, on).apply()
     }
 
+    /** Which kinds of alert are on; see [AlertPrefs] for the defaults. */
+    fun alertPrefs(): AlertPrefs {
+        val d = AlertPrefs()
+        return AlertPrefs(
+            waiting = prefs.getBoolean(KEY_ALERT_WAITING, d.waiting),
+            failed = prefs.getBoolean(KEY_ALERT_FAILED, d.failed),
+            done = prefs.getBoolean(KEY_ALERT_DONE, d.done),
+            messages = prefs.getBoolean(KEY_ALERT_MESSAGES, d.messages),
+            bells = prefs.getBoolean(KEY_ALERT_BELLS, d.bells),
+            vibrate = prefs.getBoolean(KEY_ALERT_VIBRATE, d.vibrate),
+            progress = prefs.getBoolean(KEY_ALERT_PROGRESS, d.progress),
+        )
+    }
+
+    fun setAlertPrefs(p: AlertPrefs) {
+        prefs.edit()
+            .putBoolean(KEY_ALERT_WAITING, p.waiting)
+            .putBoolean(KEY_ALERT_FAILED, p.failed)
+            .putBoolean(KEY_ALERT_DONE, p.done)
+            .putBoolean(KEY_ALERT_MESSAGES, p.messages)
+            .putBoolean(KEY_ALERT_BELLS, p.bells)
+            .putBoolean(KEY_ALERT_VIBRATE, p.vibrate)
+            .putBoolean(KEY_ALERT_PROGRESS, p.progress)
+            .apply()
+    }
+
     fun designMode(): DesignMode {
         val saved = prefs.getString(KEY_DESIGN_MODE, null)
         return DesignMode.entries.firstOrNull { it.name == saved } ?: DesignMode.System
@@ -342,6 +369,13 @@ class HostStore(context: Context) {
         private const val KEY_FONT = "font_scale"
         private const val KEY_ALERTS = "background_alerts"
         private const val KEY_ALERT_ON_FINISHED = "background_alerts_on_finished"
+        private const val KEY_ALERT_WAITING = "alerts.waiting"
+        private const val KEY_ALERT_FAILED = "alerts.failed"
+        private const val KEY_ALERT_DONE = "alerts.done"
+        private const val KEY_ALERT_MESSAGES = "alerts.messages"
+        private const val KEY_ALERT_BELLS = "alerts.bells"
+        private const val KEY_ALERT_VIBRATE = "alerts.vibrate"
+        private const val KEY_ALERT_PROGRESS = "alerts.progress"
         private const val KEY_DESIGN_MODE = "design_mode"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_KEY_BAR = "key_bar_always"

@@ -2,10 +2,12 @@ package me.leaver.rexpocket
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import me.leaver.rexpocket.alerts.AlertLink
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.RexPocketApp
@@ -33,9 +35,20 @@ class MainActivity : ComponentActivity() {
         setContent { RexPocketApp(model) }
     }
 
+    /**
+     * A tapped notification: its pane, or its host's group. An alert link the app cannot check (one
+     * from before a reinstall) opens the home and says it expired.
+     */
     private fun acceptAlert(intent: Intent) {
-        if (activityOwners.current === this && !isFinishing && !isDestroyed) {
-            Alerts.consume(intent)?.let(model::openAlert)
+        if (activityOwners.current !== this || isFinishing || isDestroyed) return
+        when (val link = Alerts.linkOf(this, intent)) {
+            is AlertLink.Pane -> model.openAlert(link.target)
+            is AlertLink.Host -> model.openHostAlerts(link.hostId)
+            AlertLink.Expired -> {
+                model.alertExpired()
+                Toast.makeText(this, R.string.alerts_expired, Toast.LENGTH_LONG).show()
+            }
+            null -> Unit
         }
     }
 

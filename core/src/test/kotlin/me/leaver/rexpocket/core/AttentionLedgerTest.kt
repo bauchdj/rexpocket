@@ -29,29 +29,47 @@ class AttentionLedgerTest {
     }
 
     @Test
-    fun runningAndFinishedAreNeverRaised() {
+    fun runningAndIdleAreNeverRaised() {
         val ledger = AttentionLedger()
-        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("working"), "b" to record("done"))).raised)
-        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("idle"), "b" to record("working"))).raised)
+        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("working"), "b" to record("idle"))).raised)
+        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("idle"), "b" to record("made-up"))).raised)
+    }
+
+    @Test
+    fun aResultReadyIsRaisedAndANewOneAgain() {
+        val ledger = AttentionLedger()
+        ledger.observe(mapOf("a" to record("working")))
+        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("done", msg = "built"))).raised)
+        assertEquals(emptyList<String>(), ledger.observe(mapOf("a" to record("done", msg = "built"))).raised)
+        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("done", msg = "tested"))).raised)
+        // Back to work: the result was looked at, or replaced.
+        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("working"))).settled)
+    }
+
+    @Test
+    fun aDonePaneThatGoesIdleSettles() {
+        val ledger = AttentionLedger()
+        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("done"))).raised)
+        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("idle"))).settled)
     }
 
     @Test
     fun finishingFromWorkingRaisesOnceWhenOptedIn() {
         val ledger = AttentionLedger()
-        // Already-idle and already-done panes must not raise on first observation.
+        // An idle pane that never worked is no news; a done one is, as it is without the option.
         assertEquals(
-            emptyList<String>(),
+            listOf("b"),
             ledger.observe(mapOf("a" to record("idle"), "b" to record("done")), alertOnFinished = true).raised,
         )
-        // Transition working -> done raises once; subsequent done -> idle must not raise again or settle early.
-        assertEquals(
-            emptyList<String>(),
-            ledger.observe(mapOf("a" to record("working"), "b" to record("working")), alertOnFinished = true).raised,
-        )
-        val doneChange = ledger.observe(mapOf("a" to record("done"), "b" to record("idle")), alertOnFinished = true)
+        // Working settles the result that was there, and finishing raises once.
+        val working = ledger.observe(mapOf("a" to record("working"), "b" to record("working")), alertOnFinished = true)
+        assertEquals(emptyList<String>(), working.raised)
+        assertEquals(listOf("b"), working.settled)
+        val doneChange = ledger.observe(mapOf("a" to record("idle"), "b" to record("done")), alertOnFinished = true)
         assertEquals(setOf("a", "b"), doneChange.raised.toSet())
         assertEquals(emptyList<String>(), doneChange.settled)
 
+        // Done -> idle must not raise again or settle early.
         val idleAfterDone = ledger.observe(mapOf("a" to record("idle"), "b" to record("idle")), alertOnFinished = true)
         assertEquals(emptyList<String>(), idleAfterDone.raised)
         assertEquals(emptyList<String>(), idleAfterDone.settled)
@@ -67,17 +85,20 @@ class AttentionLedgerTest {
     }
 
     @Test
-    fun disablingAlertOnFinishedSettlesFinishedAlertsAndBlockedToIdleDoesNotReRaise() {
+    fun disablingAlertOnFinishedSettlesIdleFinishesAndBlockedToIdleDoesNotReRaise() {
         val ledger = AttentionLedger()
         ledger.observe(mapOf("a" to record("working"), "b" to record("working")), alertOnFinished = true)
-        assertEquals(listOf("a"), ledger.observe(mapOf("a" to record("done"), "b" to record("blocked")), alertOnFinished = true).raised.filter { it == "a" })
+        assertEquals(
+            listOf("a", "b"),
+            ledger.observe(mapOf("a" to record("idle"), "b" to record("blocked")), alertOnFinished = true).raised,
+        )
         // Turning off alertOnFinished settles finished alerts while keeping blocked alerts active.
-        val disabled = ledger.observe(mapOf("a" to record("done"), "b" to record("blocked")), alertOnFinished = false)
+        val disabled = ledger.observe(mapOf("a" to record("idle"), "b" to record("blocked")), alertOnFinished = false)
         assertEquals(emptyList<String>(), disabled.raised)
         assertEquals(listOf("a"), disabled.settled)
 
         // Transition blocked -> idle settles blocked without raising a finished alert.
-        val blockedSettled = ledger.observe(mapOf("a" to record("done"), "b" to record("idle")), alertOnFinished = true)
+        val blockedSettled = ledger.observe(mapOf("a" to record("idle"), "b" to record("idle")), alertOnFinished = true)
         assertEquals(emptyList<String>(), blockedSettled.raised)
         assertEquals(listOf("b"), blockedSettled.settled)
     }

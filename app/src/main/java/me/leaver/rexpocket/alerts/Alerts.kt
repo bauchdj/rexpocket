@@ -8,16 +8,24 @@ import android.content.pm.PackageManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -29,20 +37,88 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import me.leaver.rexpocket.MainActivity
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.AlertTokens
+import me.leaver.rexpocket.core.AlertKind
+import me.leaver.rexpocket.core.AlertSigner
+import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.plainText
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.Connections
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
-// Background alerts: a quiet notification that keeps the app connected while it is away, and a
-// loud one when a program in a pane needs the person.
+// Background alerts: a quiet notification that keeps the app connected while it is away, and one
+// notification per pane whose program needs the person, finished, or asked to tell them something.
 
 /** The pane an alert opens. */
 data class AlertTarget(val hostId: String, val sessionId: String, val blockId: String)
 
-/** One alert, already in the person's words. */
-data class Alert(val target: AlertTarget, val title: String, val text: String, val host: String)
+/**
+ * One alert, already in the person's words. [reply] and [interrupt] offer those actions; [windowId]
+ * is the pane's tab, which Mute silences.
+ */
+data class Alert(
+    val target: AlertTarget,
+    val title: String,
+    val text: String,
+    val host: String,
+    val kind: AlertKind = AlertKind.Waiting,
+    val loud: Boolean = true,
+    val reply: Boolean = false,
+    val interrupt: Boolean = false,
+    val windowId: String? = null,
+)
+
+/** What a notification's action asks of the pane. */
+sealed interface AlertAction {
+    data class Reply(val text: String) : AlertAction
+    data object Interrupt : AlertAction
+}
+
+/** How a notification's action went. */
+enum class AlertOutcome {
+    /** Rex has the input: the alert has done its job. */
+    Sent,
+
+    /** The pane could not be reached. */
+    NotSent,
+}
+
+/** What a tapped notification asks the app to open, once its signature is checked. */
+sealed interface AlertLink {
+    /** An alert's pane. */
+    data class Pane(val target: AlertTarget) : AlertLink
+
+    /** A host's group summary: the app at that host. */
+    data class Host(val hostId: String) : AlertLink
+
+    /** An alert link whose signature this install cannot check: made before a reinstall, or by someone else. */
+    data object Expired : AlertLink
+}
+
+/**
+ * What a program said about a pane, as the notification's text: [word] (the state in the app's
+ * words) and, when the program gave one, its message made plain.
+ */
+internal fun alertText(word: String, msg: String?): String = plainText(msg)?.let { "$word: $it" } ?: word
+
+/** A program's desktop notification as one line: its title, when it has one the body does not repeat, then the body. */
+internal fun noteText(title: String, body: String): String? {
+    val t = plainText(title, max = 80)
+    val b = plainText(body) ?: t ?: return null
+    return if (t != null && t != b) "$t: $b" else b
+}
+
+/**
+ * Whether a notification for a pane of [kind] offers Reply. A failed program is not asked a
+ * question, and a credential is typed into the app, never into a notification that shows what was
+ * sent: [record] is what the pane reports.
+ */
+internal fun replyOffered(kind: AlertKind, record: ProgramRecord?): Boolean =
+    kind != AlertKind.Failed && !(record?.state == "blocked" && record.kind == "auth")
 
 object Alerts {
     /**
@@ -51,9 +127,48 @@ object Alerts {
      */
     val enabled = MutableStateFlow(false)
 
-    private val tokens = AlertTokens<AlertTarget>()
-    // All notification changes and intent consumption run on the main dispatcher.
-    private val posted = mutableMapOf<String, AlertTarget>()
+    /**
+     * What carries out a notification's Reply or Interrupt: the connections set it, and answer
+     * [AlertOutcome.Sent] once Rex has the input. Null while there is none.
+     */
+    @Volatile var actions: (suspend (AlertTarget, AlertAction) -> AlertOutcome)? = null
+
+    /**
+     * What mutes a tab from a notification's Mute: whatever keeps the tab's choice sets it. Null while
+     * there is none, and then a notification offers no Mute.
+     */
+    @Volatile var mute: ((hostId: String, windowId: String) -> Unit)? = null
+
+    /**
+     * What is up, by pane and oldest first, so a failed reply can be shown again and a group knows
+     * when it is empty. A notification's action runs off the main thread, so reading it all is [postedOf].
+     */
+    private val posted = Collections.synchronizedMap(LinkedHashMap<String, Alert>())
+
+    private fun postedOf(hostId: String): List<Alert> = synchronized(posted) { posted.values.filter { it.target.hostId == hostId } }
+
+    /** Panes whose notification now says how an action went, and goes by itself (setTimeoutAfter). */
+    private val confirming = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile private var signer: AlertSigner? = null
+
+    /**
+     * The install's key for alert links: made once, kept in app-private storage that no backup and
+     * no export holds (noBackupFilesDir), never logged.
+     */
+    @Synchronized
+    private fun signer(context: Context): AlertSigner {
+        val file = File(context.applicationContext.noBackupFilesDir, KEY_FILE)
+        // The key in memory while its file is there: one that was cleared under the process is made again.
+        signer?.takeIf { file.exists() }?.let { return it }
+        val key = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size >= AlertSigner.MIN_KEY_BYTES }
+            ?: AlertSigner.newKey().also { k ->
+                val tmp = File(file.parentFile, "$KEY_FILE.tmp")
+                tmp.writeBytes(k)
+                tmp.renameTo(file)
+            }
+        return AlertSigner(key).also { signer = it }
+    }
 
     /** Notifications are on for the app, and on Android 13 and later the person has allowed them. */
     fun allowed(context: Context): Boolean {
@@ -159,90 +274,434 @@ object Alerts {
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)
 
-    fun raise(context: Context, alert: Alert) {
+    /**
+     * Posts [alert]. With [note] it is the alert again saying why an action did not go through,
+     * quiet unless [sound]: a failed send alerts once, as the person is waiting for it.
+     */
+    @SuppressLint("MissingPermission")
+    fun raise(context: Context, alert: Alert, note: String? = null, sound: Boolean = false) {
         // Notifications can be turned off in system settings while alerts are on; then there is no one to tell.
         if (!allowed(context)) return
         channels(context)
-        tokens.revokeWhere { it.hostId == alert.target.hostId && it.blockId == alert.target.blockId }
-        val token = tokens.issue(alert.target)
-        val open = Intent(context, MainActivity::class.java)
-            .setData(Uri.Builder().scheme(SCHEME).authority("open").appendPath(token).build())
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val tap = PendingIntent.getActivity(context, token.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ATTENTION)
+        val target = alert.target
+        val tap = PendingIntent.getActivity(context, tagOf(target).hashCode(), openIntent(context, target), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = note ?: alert.text
+        val builder = NotificationCompat.Builder(context, channelOf(alert.kind))
             .setSmallIcon(R.drawable.ic_notifications)
             .setContentTitle(alert.title)
-            .setContentText(alert.text)
+            .setContentText(text)
             .setSubText(alert.host)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(
+                when (alert.kind) {
+                    AlertKind.Failed -> NotificationCompat.CATEGORY_ERROR
+                    AlertKind.Done -> NotificationCompat.CATEGORY_STATUS
+                    else -> NotificationCompat.CATEGORY_MESSAGE
+                },
+            )
+            .setPriority(if (alert.kind == AlertKind.Waiting || alert.kind == AlertKind.Failed) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(tap)
             .setAutoCancel(true)
-            .build()
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ||
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
-        ) {
-            val tag = notificationTag(alert.target.hostId, alert.target.blockId)
-            NotificationManagerCompat.from(context).notify(tag, ATTENTION_ID, notification)
-            posted[tag] = alert.target
+            .setSilent(if (note != null) !sound else !alert.loud)
+            .setGroup(groupOf(target))
+            // Only the pane's own notification sounds; its group's summary stays quiet.
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        var offered = 0
+        if (alert.reply) {
+            val input = RemoteInput.Builder(KEY_REPLY).setLabel(context.getString(R.string.alerts_reply_hint)).build()
+            builder.addAction(
+                NotificationCompat.Action.Builder(R.drawable.ic_return, context.getString(R.string.alerts_reply), actionIntent(context, alert, ACTION_REPLY, mutable = true))
+                    .addRemoteInput(input)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                    .setShowsUserInterface(false)
+                    .setAllowGeneratedReplies(false)
+                    .build(),
+            )
+            offered++
         }
+        if (alert.interrupt) {
+            builder.addAction(
+                NotificationCompat.Action.Builder(R.drawable.ic_stop, context.getString(R.string.alerts_interrupt), actionIntent(context, alert, ACTION_INTERRUPT, mutable = false))
+                    .setShowsUserInterface(false)
+                    .build(),
+            )
+            offered++
+        }
+        // Mute in the slot left, if one is and something can mute the tab: a notification shows three actions.
+        if (alert.windowId != null && mute != null && offered < MAX_ACTIONS) {
+            builder.addAction(
+                NotificationCompat.Action.Builder(R.drawable.ic_notifications_off, context.getString(R.string.alerts_mute), actionIntent(context, alert, ACTION_MUTE, mutable = false))
+                    .setShowsUserInterface(false)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
+                    .build(),
+            )
+        }
+        synchronized(posted) {
+            posted.remove(tagOf(target))
+            posted[tagOf(target)] = alert
+        }
+        confirming.remove(tagOf(target))
+        NotificationManagerCompat.from(context).notify(tagOf(target), PANE_ID, builder.build())
+        summarize(context, target.hostId, alert)
     }
 
     /** The pane no longer waits, or the person went to it: its alert has said what it had to. */
     fun settle(context: Context, hostId: String, blockId: String) {
-        val tag = notificationTag(hostId, blockId)
-        tokens.revokeWhere { it.hostId == hostId && it.blockId == blockId }
-        posted.remove(tag)
-        NotificationManagerCompat.from(context).cancel(tag, ATTENTION_ID)
+        val tag = tagOf(hostId, blockId)
+        val manager = NotificationManagerCompat.from(context)
+        // A note saying how an action went goes by itself, in a few seconds; the pane going back
+        // to work, as it does once it has the answer, leaves it.
+        if (!confirming.contains(tag) || posted.containsKey(tag)) manager.cancel(tag, PANE_ID)
+        val gone = posted.remove(tag) ?: return
+        val left = postedOf(hostId)
+        if (left.isEmpty()) manager.cancel(groupOf(gone.target), SUMMARY_ID) else summarize(context, hostId, left.last())
     }
 
+    /** Every notification of host [hostId]: it is no longer connected, or no longer saved. */
     fun clearHost(context: Context, hostId: String) {
-        posted.values.filter { it.hostId == hostId }.toList().forEach { settle(context, hostId, it.blockId) }
-        tokens.revokeWhere { it.hostId == hostId }
+        val manager = NotificationManagerCompat.from(context)
+        val prefix = "$hostId/"
+        // What Android shows, not only what this process posted: a restart forgets the latter.
+        runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+            .filter { it.tag?.startsWith(prefix) == true || it.tag == "host/$hostId" }
+            .forEach { manager.cancel(it.tag, it.id) }
+        synchronized(posted) { posted.keys.removeAll { it.startsWith(prefix) } }
+        confirming.removeAll { it.startsWith(prefix) }
     }
 
     fun clearAll(context: Context) {
-        posted.values.toList().forEach { settle(context, it.hostId, it.blockId) }
-        tokens.revokeWhere { true }
+        synchronized(posted) { posted.values.toList() }.forEach { settle(context, it.target.hostId, it.target.blockId) }
     }
 
-    private fun notificationTag(hostId: String, blockId: String): String = "$hostId/$blockId"
+    /**
+     * Puts the pane's alert back up, saying [why] an action on it did not go through, with a sound
+     * this once. After a restart the app has no record of it: [fallback], made from the action's
+     * own intent, stands in, so the reply's spinner always stops.
+     */
+    fun failed(context: Context, target: AlertTarget, why: String, fallback: Alert? = null) {
+        val alert = posted[tagOf(target)] ?: fallback ?: return
+        raise(context, alert, note = why, sound = true)
+    }
 
-    /** The pane an alert's intent names, once; null for anything this process did not issue. */
-    fun consume(intent: Intent?): AlertTarget? {
+    /**
+     * An action went through: the pane's notification says so ([what]: "Sent: yes"), quietly, with
+     * nothing to tap but the pane, and goes by itself after [CONFIRM_MS]. Replacing the notification
+     * is also what stops the reply's spinner.
+     */
+    @SuppressLint("MissingPermission")
+    fun confirm(context: Context, target: AlertTarget, what: String, fallback: Alert? = null) {
+        val tag = tagOf(target)
+        val alert = posted[tag] ?: fallback
+        settle(context, target.hostId, target.blockId)
+        if (alert == null || !allowed(context)) return
+        val tap = PendingIntent.getActivity(context, tag.hashCode(), openIntent(context, target), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val note = NotificationCompat.Builder(context, channelOf(alert.kind))
+            .setSmallIcon(R.drawable.ic_notifications)
+            .setContentTitle(alert.title)
+            .setContentText(what)
+            .setSubText(alert.host)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter(CONFIRM_MS)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        confirming += tag
+        NotificationManagerCompat.from(context).notify(tag, PANE_ID, note)
+    }
+
+    /**
+     * One summary per host, so the system shows a host's panes as one group, whatever session they
+     * are in: with many hosts each is one line in the shade, which opens to its panes. It lists
+     * them, goes with the last of them, and its tap opens the app at that host.
+     */
+    @SuppressLint("MissingPermission")
+    private fun summarize(context: Context, hostId: String, alert: Alert) {
+        val group = groupOf(alert.target)
+        val alerts = postedOf(hostId)
+        val count = context.resources.getQuantityString(R.plurals.alerts_summary, alerts.size, alerts.size)
+        val inbox = NotificationCompat.InboxStyle().setSummaryText(alert.host)
+        alerts.takeLast(SUMMARY_LINES).forEach { inbox.addLine("${it.title}: ${it.text}") }
+        val tap = PendingIntent.getActivity(context, group.hashCode(), hostIntent(context, hostId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val summary = NotificationCompat.Builder(context, channelOf(alert.kind))
+            .setSmallIcon(R.drawable.ic_notifications)
+            .setContentTitle(alert.host)
+            .setContentText(count)
+            .setSubText(alert.host)
+            .setStyle(inbox)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setGroup(group)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setSilent(true)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(group, SUMMARY_ID, summary)
+    }
+
+    /** A host's group: every pane of that host that has something to say, in any session. */
+    internal fun groupOf(target: AlertTarget) = "host/${target.hostId}"
+
+    /**
+     * A pane's notification tag: its host and its id, since two hosts - the same Rex saved twice,
+     * say - can have panes with the same id.
+     */
+    fun tagOf(hostId: String, blockId: String) = "$hostId/$blockId"
+
+    private fun tagOf(target: AlertTarget) = tagOf(target.hostId, target.blockId)
+
+    /**
+     * What a tap on a pane's notification opens: the pane, named in the intent with the install's
+     * signature over it. The activity an alert starts is exported, so it opens only what the app
+     * itself signed, not a pane named by whoever sent the intent: opening a pane takes it, and that
+     * resizes it on the desktop. Unlike a token held in memory, the signature still opens its pane
+     * after Android killed and restarted the process, and after any number of later alerts.
+     */
+    internal fun openIntent(context: Context, target: AlertTarget): Intent {
+        val sig = signer(context).sign(LINK_PANE, target.hostId, target.sessionId, target.blockId)
+        val uri = Uri.Builder().scheme(SCHEME).authority(LINK_PANE)
+            .appendQueryParameter(Q_HOST, target.hostId).appendQueryParameter(Q_SESSION, target.sessionId)
+            .appendQueryParameter(Q_BLOCK, target.blockId).appendQueryParameter(Q_SIG, sig).build()
+        return Intent(context, MainActivity::class.java).setData(uri)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
+    /** What a tap on a host's group summary opens: the app at that host, signed as [openIntent] is. */
+    internal fun hostIntent(context: Context, hostId: String): Intent {
+        val sig = signer(context).sign(LINK_HOST, hostId)
+        val uri = Uri.Builder().scheme(SCHEME).authority(LINK_HOST)
+            .appendQueryParameter(Q_HOST, hostId).appendQueryParameter(Q_SIG, sig).build()
+        return Intent(context, MainActivity::class.java).setData(uri)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
+    /**
+     * What an alert's intent asks to open, once its signature is checked; [AlertLink.Expired] for
+     * an alert link this install did not sign (one from before a reinstall, or anyone else's), and
+     * null for an intent that is no alert's.
+     */
+    fun linkOf(context: Context, intent: Intent?): AlertLink? {
         val uri = intent?.data ?: return null
-        if (uri.scheme != SCHEME || uri.authority != "open" || uri.pathSegments.size != 1) return null
-        return tokens.consume(uri.lastPathSegment)
+        if (uri.scheme != SCHEME) return null
+        val sig = uri.getQueryParameter(Q_SIG)
+        val host = uri.getQueryParameter(Q_HOST)
+        return when (uri.authority) {
+            LINK_PANE -> {
+                val session = uri.getQueryParameter(Q_SESSION)
+                val block = uri.getQueryParameter(Q_BLOCK)
+                if (host == null || session == null || block == null || !signer(context).verify(sig, LINK_PANE, host, session, block)) {
+                    AlertLink.Expired
+                } else {
+                    AlertLink.Pane(AlertTarget(host, session, block))
+                }
+            }
+            LINK_HOST -> if (host == null || !signer(context).verify(sig, LINK_HOST, host)) AlertLink.Expired else AlertLink.Host(host)
+            else -> AlertLink.Expired
+        }
+    }
+
+    private fun actionIntent(context: Context, alert: Alert, action: String, mutable: Boolean): PendingIntent {
+        val target = alert.target
+        // Explicit, to a receiver nothing outside the app can reach; a reply's text is filled in by
+        // the system. The alert's words go with it, so a process started again can still say how it went.
+        val intent = Intent(context, AlertActionReceiver::class.java)
+            .setAction(action)
+            .putExtra(EXTRA_HOST_ID, target.hostId)
+            .putExtra(EXTRA_SESSION, target.sessionId)
+            .putExtra(EXTRA_BLOCK, target.blockId)
+            .putExtra(EXTRA_TITLE, alert.title)
+            .putExtra(EXTRA_HOST, alert.host)
+            .putExtra(EXTRA_KIND, alert.kind.name)
+            .apply { alert.windowId?.let { putExtra(EXTRA_WINDOW, it) } }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getBroadcast(context, (tagOf(target) + action).hashCode(), intent, flags)
+    }
+
+    /** The alert an action's [intent] came from, from its own words: for a process that has no record of it. */
+    internal fun alertOf(intent: Intent, target: AlertTarget): Alert = Alert(
+        target = target,
+        title = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
+        text = "",
+        host = intent.getStringExtra(EXTRA_HOST).orEmpty(),
+        kind = AlertKind.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_KIND) } ?: AlertKind.Waiting,
+        windowId = intent.getStringExtra(EXTRA_WINDOW),
+    )
+
+    internal fun channelOf(kind: AlertKind) = when (kind) {
+        AlertKind.Waiting -> CHANNEL_ATTENTION
+        AlertKind.Failed -> CHANNEL_FAILED
+        AlertKind.Done -> CHANNEL_DONE
+        AlertKind.Message -> CHANNEL_MESSAGES
     }
 
     internal fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_WATCH, context.getString(R.string.alerts_channel_watch), NotificationManager.IMPORTANCE_MIN)
-                .apply {
-                    description = context.getString(R.string.alerts_channel_watch_body)
-                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                },
+        fun channel(id: String, name: Int, body: Int, importance: Int) = manager.createNotificationChannel(
+            NotificationChannel(id, context.getString(name), importance).apply {
+                description = context.getString(body)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            },
         )
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ATTENTION, context.getString(R.string.alerts_channel_attention), NotificationManager.IMPORTANCE_HIGH)
-                .apply {
-                    description = context.getString(R.string.alerts_channel_attention_body)
-                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                },
-        )
+        channel(CHANNEL_WATCH, R.string.alerts_channel_watch, R.string.alerts_channel_watch_body, NotificationManager.IMPORTANCE_MIN)
+        channel(CHANNEL_ATTENTION, R.string.alerts_channel_attention, R.string.alerts_channel_attention_body, NotificationManager.IMPORTANCE_HIGH)
+        failedChannel(context, manager)
+        channel(CHANNEL_DONE, R.string.alerts_channel_done, R.string.alerts_channel_done_body, NotificationManager.IMPORTANCE_DEFAULT)
+        channel(CHANNEL_MESSAGES, R.string.alerts_channel_messages, R.string.alerts_channel_messages_body, NotificationManager.IMPORTANCE_DEFAULT)
+        channel(CHANNEL_PROGRESS, R.string.alerts_channel_progress, R.string.alerts_channel_progress_body, NotificationManager.IMPORTANCE_LOW)
+    }
+
+    /**
+     * Failures have their own channel since failures and waits were split. Made once, from what
+     * the person set on Needs you, which failures went on before: its importance (off stays off),
+     * sound, vibration, lights, badge and lock screen. Do Not Disturb's override is Android's to
+     * give, so it starts unset, as on any new channel.
+     */
+    private fun failedChannel(context: Context, manager: NotificationManager) {
+        val existing = manager.getNotificationChannel(CHANNEL_FAILED)
+        if (existing != null) {
+            // Only the name and description follow the app's language; the rest is the person's.
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_FAILED, context.getString(R.string.alerts_channel_failed), existing.importance)
+                    .apply { description = context.getString(R.string.alerts_channel_failed_body) },
+            )
+            return
+        }
+        val from = manager.getNotificationChannel(CHANNEL_ATTENTION)
+        val channel = NotificationChannel(CHANNEL_FAILED, context.getString(R.string.alerts_channel_failed), from?.importance ?: NotificationManager.IMPORTANCE_HIGH)
+        channel.description = context.getString(R.string.alerts_channel_failed_body)
+        channel.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        if (from != null) {
+            channel.setSound(from.sound, from.audioAttributes)
+            channel.enableVibration(from.shouldVibrate())
+            from.vibrationPattern?.let { channel.vibrationPattern = it }
+            channel.enableLights(from.shouldShowLights())
+            channel.lightColor = from.lightColor
+            channel.lockscreenVisibility = from.lockscreenVisibility
+            channel.setShowBadge(from.canShowBadge())
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    /**
+     * A bell in the pane on screen: a short buzz, as a notification's vibration, so the system's
+     * own switches apply - none in silent mode, and none where notification vibration is off.
+     */
+    fun buzz(context: Context) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        if (audio?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Vibrator::class.java)
+        } ?: return
+        if (!vibrator.hasVibrator()) return
+        val effect = VibrationEffect.createOneShot(BUZZ_MS, VibrationEffect.DEFAULT_AMPLITUDE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION))
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+        }
     }
 
     internal const val CHANNEL_WATCH = "watch"
     internal const val CHANNEL_ATTENTION = "attention"
+    internal const val CHANNEL_FAILED = "failed"
+    internal const val CHANNEL_DONE = "done"
+    internal const val CHANNEL_MESSAGES = "messages"
+    internal const val CHANNEL_PROGRESS = "progress"
+    internal const val EXTRA_HOST = "host"
+    internal const val EXTRA_HOST_ID = "host_id"
+    internal const val EXTRA_SESSION = "session"
+    internal const val EXTRA_BLOCK = "block"
+    internal const val EXTRA_TITLE = "title"
+    internal const val EXTRA_KIND = "kind"
+    internal const val EXTRA_WINDOW = "window"
+    internal const val KEY_REPLY = "reply"
     internal const val ACTION_STOP = "me.leaver.rexpocket.alerts.STOP"
     internal const val ACTION_RESTORE = "me.leaver.rexpocket.alerts.RESTORE"
+    internal const val ACTION_REPLY = "me.leaver.rexpocket.alerts.REPLY"
+    internal const val ACTION_INTERRUPT = "me.leaver.rexpocket.alerts.INTERRUPT"
+    internal const val ACTION_MUTE = "me.leaver.rexpocket.alerts.MUTE"
+    internal const val PANE_ID = 2
     internal const val STOPPED_ID = 3
-    private const val KEY_ANDROID_STOP = "watch.android_stop"
-    private const val ATTENTION_ID = 2
+
+    /** How long a note saying how an action went stays. */
+    internal const val CONFIRM_MS = 4_000L
+    private const val SUMMARY_ID = 4
+    private const val SUMMARY_LINES = 6
+    private const val MAX_ACTIONS = 3
+    private const val BUZZ_MS = 60L
     private const val SCHEME = "rexpocket-alert"
+    private const val LINK_PANE = "open"
+    private const val LINK_HOST = "host"
+    private const val Q_HOST = "h"
+    private const val Q_SESSION = "s"
+    private const val Q_BLOCK = "b"
+    private const val Q_SIG = "sig"
+    private const val KEY_FILE = "alert-link.key"
+    private const val KEY_ANDROID_STOP = "watch.android_stop"
+}
+
+/**
+ * A notification's Reply, Interrupt or Mute. Reply and Interrupt hand the input to the connection
+ * the app has open and wait for Rex to take it: then the notification says so for a moment, as the
+ * person has answered; otherwise the alert comes back saying it was not sent.
+ */
+class AlertActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val target = AlertTarget(
+            intent.getStringExtra(Alerts.EXTRA_HOST_ID) ?: return,
+            intent.getStringExtra(Alerts.EXTRA_SESSION) ?: return,
+            intent.getStringExtra(Alerts.EXTRA_BLOCK) ?: return,
+        )
+        val app = context.applicationContext
+        val fallback = Alerts.alertOf(intent, target)
+        if (intent.action == Alerts.ACTION_MUTE) {
+            val window = intent.getStringExtra(Alerts.EXTRA_WINDOW) ?: return
+            val mute = Alerts.mute ?: return
+            mute(target.hostId, window)
+            Alerts.confirm(app, target, app.getString(R.string.alerts_muted), fallback)
+            return
+        }
+        val action = when (intent.action) {
+            Alerts.ACTION_REPLY -> AlertAction.Reply(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Alerts.KEY_REPLY)?.toString() ?: return)
+            Alerts.ACTION_INTERRUPT -> AlertAction.Interrupt
+            else -> return
+        }
+        val pending = goAsync()
+        scope.launch {
+            try {
+                val handler = Alerts.actions
+                val outcome = handler?.let { withTimeoutOrNull(SEND_MS) { runCatching { it(target, action) }.getOrDefault(AlertOutcome.NotSent) } }
+                when (outcome) {
+                    AlertOutcome.Sent -> Alerts.confirm(app, target, done(app, action), fallback)
+                    AlertOutcome.NotSent, null -> Alerts.failed(app, target, app.getString(R.string.alerts_not_sent), fallback)
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    /** What an action that went through says. */
+    private fun done(context: Context, action: AlertAction): String = when (action) {
+        is AlertAction.Reply -> context.getString(R.string.alerts_sent, plainText(action.text, max = 80) ?: action.text)
+        AlertAction.Interrupt -> context.getString(R.string.alerts_interrupted)
+    }
+
+    private companion object {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /** A broadcast may run for 10 s; the input has that, less a margin to put the alert back. */
+        const val SEND_MS = 8_000L
+    }
 }
 
 /**
