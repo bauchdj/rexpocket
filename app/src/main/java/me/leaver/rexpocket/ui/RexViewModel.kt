@@ -25,6 +25,8 @@ import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
+import me.leaver.rexpocket.core.mergeMarks
+import me.leaver.rexpocket.core.seenMark
 import me.leaver.rexpocket.core.Problem
 import me.leaver.rexpocket.core.PromptReply
 import me.leaver.rexpocket.core.SecurityPrefs
@@ -48,6 +50,7 @@ import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -147,6 +150,32 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val hostStates: StateFlow<Map<String, PocketState>> = connections.states
     val tailnetPaths: StateFlow<Map<String, TailnetPath>> = connections.paths
     val hostTester = HostTester(viewModelScope) { host -> connections.checkRoute(host) }
+
+    /** Which done and failed panes were seen, by host and pane: on this phone, from the home, or at a desk. */
+    val seenMarks: StateFlow<Map<String, String>> = connections.marks.seen
+
+    /**
+     * Marks [blockIds] of [hostId] seen, for the reports they have now; returns the marks they had
+     * before, for an Undo.
+     */
+    fun markSeen(hostId: String, blockIds: Collection<String>): Map<String, String?> {
+        val st = hostStates.value[hostId] ?: return emptyMap()
+        // Every report each pane has now; the marks it had stay, kept to the reports still there.
+        val marks = blockIds.mapNotNull { block ->
+            val records = st.records[block] ?: return@mapNotNull null
+            val key = HomeMarks.key(hostId, block)
+            mergeMarks(seenMarks.value[key], seenMark(records), records)?.let { key to it }
+        }.toMap()
+        val before = marks.keys.associateWith { seenMarks.value[it] }
+        connections.marks.mark(marks)
+        // Seen is seen: a notification about it has done its job.
+        for (block in blockIds) Alerts.settle(getApplication(), hostId, block)
+        return before
+    }
+
+    /** Puts the seen marks back as [previous] had them: Mark as seen's Undo. */
+    fun restoreSeen(previous: Map<String, String?>) = connections.marks.restore(previous)
+
     private val _selectedHostId = MutableStateFlow<String?>(null)
     private val selectedConnection: HostConnection? get() = connections[_selectedHostId.value]
     val host: SavedHost? get() = selectedConnection?.target
@@ -559,6 +588,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         connections.setBackground(id, BackgroundKeep.Follow)
         hosts.value = store.list()
         updateWatchNotification()
+        connections.marks.forget(id)
     }
 
     /**
@@ -969,6 +999,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         route = route.value,
         hosts = hosts.value,
         hostStates = hostStates.value,
+        seenMarks = seenMarks.value,
+        now = System.currentTimeMillis(),
         tailscale = tailscale.value,
         tailnetError = tailnetError.value,
         tailscaleStatus = tailscaleStatus.value,

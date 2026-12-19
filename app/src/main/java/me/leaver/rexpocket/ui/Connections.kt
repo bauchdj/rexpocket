@@ -44,8 +44,12 @@ import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
+import me.leaver.rexpocket.core.markCovers
+import me.leaver.rexpocket.core.mergeMarks
+import me.leaver.rexpocket.core.seenMark
 import me.leaver.rexpocket.core.tailnetRoute
 import me.leaver.rexpocket.data.BackgroundStore
+import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
@@ -79,6 +83,9 @@ internal interface ConnectionScreen {
 internal class Connections private constructor(private val app: Application) {
     /** The one store: it caches the sessions each host last showed, so a second one would not see them. */
     val store = HostStore(app)
+
+    /** Which done and failed panes were seen, by host and pane; the home and the alerts read it. */
+    val marks = HomeMarks(app)
     private val nodes = TailnetNodes.of(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = HostConnectionManager(scope, teardown)
@@ -533,6 +540,7 @@ internal class Connections private constructor(private val app: Application) {
         }
         if (BuildConfig.DEBUG) launch { logConnection(s) }
         launch { raiseAlerts(c, s) }
+        launch { followDeskLooks(c, s) }
     }
 
     /**
@@ -561,12 +569,47 @@ internal class Connections private constructor(private val app: Application) {
             )
             changes.settled.forEach { Alerts.settle(app, hostId, it) }
             if (shown && visible) {
-                shownPane(st)?.let { (_, block) -> Alerts.settle(app, hostId, block) }
+                shownPane(st)?.let { (_, block) -> seen(hostId, block, st) }
             }
             // Preserve upstream policy: system notifications are background-only.
             if (visible || !Alerts.enabled.value) return@collect
             for (block in changes.raised) alertFor(st, c.target, block)?.let { Alerts.raise(app, it) }
         }
+    }
+
+    /**
+     * What a desk looked at is seen here too: marked, and its notification goes. A pane that was
+     * read and has no report any more loses its mark, so the same report coming again is news.
+     */
+    private suspend fun followDeskLooks(c: HostConnection, s: PocketSession) {
+        val hostId = c.target.id
+        s.state.collect { st ->
+            if (!registry.isCurrent(c)) return@collect
+            for ((block, deskMark) in st.deskSeen) {
+                val mine = marks.seen.value[HomeMarks.key(hostId, block)]
+                val records = st.records[block].orEmpty()
+                // Only the reports the desk saw: a child that finished after it looked is news still.
+                if (records.any { markCovers(deskMark, it) && !markCovers(mine, it) }) seen(hostId, block, st, only = deskMark)
+            }
+            if (st.phase == Phase.Live) {
+                val gone = st.statusKnown.filterTo(HashSet()) { it !in st.blockStatus }
+                marks.prune(hostId) { it !in gone }
+            }
+        }
+    }
+
+    /**
+     * The person is looking at [block] of [hostId]: whatever its notification said, they see it now.
+     * Every report of the pane in [st] is marked seen, or, with [only], those that mark covers
+     * (what a desk saw).
+     */
+    private fun seen(hostId: String, block: String, st: PocketState, only: String? = null) {
+        Alerts.settle(app, hostId, block)
+        val records = st.records[block] ?: return
+        val looked = if (only == null) records else records.filter { markCovers(only, it) }
+        val key = HomeMarks.key(hostId, block)
+        val next = mergeMarks(marks.seen.value[key], seenMark(looked), records) ?: return
+        marks.mark(mapOf(key to next))
     }
 
     private fun alertFor(st: PocketState, target: SavedHost, block: String): Alert? {
