@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,7 +48,6 @@ import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.update.UpdateState
-import kotlin.math.roundToInt
 
 /** Where the credit for the interface goes; the README carries the long version. */
 private const val SOURCE_URL = "https://github.com/leizhiyuan/rexpocket"
@@ -487,27 +485,14 @@ internal fun SettingsSheet(
                         )
                     }
                     Group(stringResource(R.string.settings_font_size), icons = false) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                "${(fontScale * 100).roundToInt()}%",
-                                color = Colors.ink,
-                                fontSize = TextStyles.body,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FontStepChip("A−") { onFontScale(fontScale - 0.1f) }
-                                FontStepChip("100%") { onFontScale(1.0f) }
-                                FontStepChip("A+") { onFontScale(fontScale + 0.1f) }
-                            }
-                        }
+                        DefaultTextSize(fontScale, onFontScale, Modifier.padding(start = 16.dp, end = 4.dp))
                     }
+                    Text(
+                        stringResource(R.string.text_size_new_tabs_hint),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                     Group(stringResource(R.string.clipboard_read_title), icons = false) {
                         for (option in ClipboardReadPolicy.entries) {
                             SheetItem(
@@ -723,20 +708,6 @@ private fun CategoryNavRow(
             Spacer(Modifier.width(6.dp))
         }
         Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 20.dp)
-    }
-}
-
-@Composable
-private fun FontStepChip(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(Radius.chip))
-            .background(Colors.key)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Colors.ink, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
     }
 }
 
