@@ -20,6 +20,7 @@ import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.AuthResult
 import me.leaver.rexpocket.ui.LockGate
+import me.leaver.rexpocket.ui.Connections
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
 import me.leaver.rexpocket.ui.rememberDeviceAuthenticator
@@ -106,6 +107,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         activityOwners.current?.accept(intent)
+    }
+
+    // What `rex open` sends is opened only while this screen is in front.
+    override fun onResume() {
+        super.onResume()
+        if (activityOwners.current === this) Connections.of(application).clientOpener.resumed(this)
+    }
+
+    override fun onPause() {
+        Connections.of(application).clientOpener.paused(this)
+        super.onPause()
     }
 
     // Leaving the app is the usual trigger for a tunnel that has to find its way back, so the
