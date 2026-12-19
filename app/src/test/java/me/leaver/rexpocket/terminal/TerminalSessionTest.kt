@@ -4,6 +4,8 @@ import android.view.KeyEvent
 import java.util.Base64
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.Mod
+import me.leaver.rexpocket.core.SearchMatch
+import me.leaver.rexpocket.core.searchScrollback
 import me.leaver.rexpocket.ui.DeskKey
 import me.leaver.rexpocket.ui.metaState
 import org.junit.After
@@ -334,6 +336,134 @@ class TerminalSessionTest {
 
         session.scrollToBottom()
         assertTrue(session.frameOf().atBottom)
+    }
+
+    @Test
+    fun findReadsTheWholeScrollbackAndPutsTheViewportBack() {
+        val session = terminal(12, 4, (1..60).joinToString("\r\n") { "line $it" })
+        session.scroll(-10)
+        val before = session.frameOf()
+        val back = requireNotNull(session.scrollbackRows())
+        assertEquals(0, back.firstRow)
+        assertEquals(60, back.totalRows)
+        assertEquals(60, back.rows.size)
+        assertEquals("line 1", back.rows.first().cells.joinToString("").trimEnd())
+        assertEquals("line 60", back.rows.last().cells.joinToString("").trimEnd())
+        val after = session.frameOf()
+        assertEquals("the viewport is where it was", before.scrollOffset, after.scrollOffset)
+
+        val matches = searchScrollback(back.rows, "line 2")
+        // line 2 and line 20 to 29.
+        assertEquals(11, matches.size)
+        session.scrollToRow(matches.first().row)
+        val shown = session.frameOf()
+        assertTrue((0 until shown.rows).any { shown.rowText(it).trimEnd() == "line 2" })
+
+        // At the bottom, it stays at the bottom.
+        session.scrollToBottom()
+        session.scrollbackRows()
+        assertTrue(session.frameOf().atBottom)
+        // And only the newest rows when asked for fewer.
+        val newest = requireNotNull(session.scrollbackRows(maxRows = 10))
+        assertEquals(50, newest.firstRow)
+        assertEquals("line 51", newest.rows.first().cells.joinToString("").trimEnd())
+        assertEquals(10, newest.rows.size)
+    }
+
+    @Test
+    fun findSearchesALineTheTerminalWrappedAsOne() {
+        val session = terminal(5, 3, "xx panic here")
+        val back = requireNotNull(session.scrollbackRows())
+        val match = searchScrollback(back.rows, "panic").single()
+        assertEquals(0, match.row)
+        assertEquals(1, match.endRow)
+    }
+
+    @Test
+    fun findHasNothingToReadFromAClosedTerminal() {
+        val session = terminal(10, 3, "x")
+        session.close()
+        assertNull(session.scrollbackRows())
+    }
+
+    @Test
+    fun theScrollbackIsPendingUntilTheSnapshotsHistoryIsRestored() {
+        val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
+        val decoder = SnapshotStream()
+        try {
+            assertEquals(SnapshotStream.WHOLE, decoder.feed(stream.copyOfRange(0, SNAPSHOT_BYTES)))
+            val session = requireNotNull(decoder.ready()) { "did not restore" }
+            sessions += session
+            assertTrue(session.historyPending)
+            var rows = decoder.history()
+            while (rows >= 0) rows = decoder.history()
+            assertFalse(session.historyPending)
+
+            val text = requireNotNull(session.scrollbackRows()).rows.joinToString("\n") { it.cells.joinToString("") }
+            assertTrue(text, text.contains("λ🦀"))
+        } finally {
+            decoder.close()
+        }
+        assertFalse("a terminal with no snapshot behind it has no history to wait for", terminal(10, 3).historyPending)
+    }
+
+    @Test
+    fun outputAndFindsHighlightsTellTheView() {
+        val session = terminal(10, 3)
+        var outputs = 0
+        var changes = 0
+        session.onContentChanged = { outputs++ }
+        session.onChanged = { changes++ }
+
+        session.feedOutput("hi".toByteArray())
+        assertEquals(1, outputs)
+        val changed = changes
+        session.highlights = TerminalSession.Highlights(listOf(SearchMatch(0, 0, 0, 2)), 0, 0)
+        assertEquals(changed + 1, changes)
+        session.highlights = null
+        assertEquals(changed + 2, changes)
+    }
+
+    @Test
+    fun aResizeThatReflowsTheRowsTellsFindWhereScrollingAndHighlightsDoNot() {
+        val session = terminal(20, 3, "xx panic here")
+        var contentChanges = 0
+        session.onContentChanged = { contentChanges++ }
+
+        val before = searchScrollback(requireNotNull(session.scrollbackRows()).rows, "panic").single()
+        assertEquals(0, before.endRow)
+
+        session.scroll(-1)
+        session.scrollToRow(0)
+        session.scrollToBottom()
+        session.highlights = TerminalSession.Highlights(listOf(before), 0, 0)
+        session.highlights = null
+        assertEquals("Find's own view changes are not new content", 0, contentChanges)
+
+        session.resize(5, 3, 8, 16)
+        assertEquals(1, contentChanges)
+        val after = searchScrollback(requireNotNull(session.scrollbackRows()).rows, "panic").single()
+        assertEquals("the word now wraps onto the next row", 1, after.endRow)
+
+        session.resize(5, 3, 8, 16)
+        assertEquals("the same size changes nothing", 1, contentChanges)
+    }
+
+    @Test
+    fun aResizeThatSettlesLaterTellsFindToo() {
+        val scheduler = ManualScheduler()
+        val session = requireNotNull(TerminalSession.create(20, 3, scheduler)) { "no terminal" }
+        sessions += session
+        session.feedOutput("xx panic here".toByteArray())
+        session.resize(20, 3, 8, 16)
+        scheduler.runPending()
+        var contentChanges = 0
+        session.onContentChanged = { contentChanges++ }
+
+        session.resize(5, 3, 8, 16, immediate = false)
+        assertEquals(0, contentChanges)
+        scheduler.runPending()
+        assertEquals(1, contentChanges)
     }
 
     @Test
