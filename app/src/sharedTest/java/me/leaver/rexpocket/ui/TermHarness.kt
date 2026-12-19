@@ -1,7 +1,6 @@
 package me.leaver.rexpocket.ui
 
 import android.graphics.Typeface
-import android.os.Build
 import android.view.View
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -142,9 +141,6 @@ internal fun liveState(tab: WindowInfo = tabOf(testPane("left")), released: Bool
     owning = !released,
     released = released,
 )
-
-/** True on the JVM, where no window manager sends insets and the tests send them instead. */
-internal val onRobolectric: Boolean get() = Build.FINGERPRINT == "robolectric"
 
 /**
  * Sends [view]'s window the insets a phone with its bars [shown] would: a status bar of [statusPx]
