@@ -22,6 +22,9 @@ import me.leaver.rexpocket.core.ForkRelease
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.netbird.api.NetbirdAddon
 import me.leaver.rexpocket.ui.Colors
+import me.leaver.rexpocket.ui.Group
+import me.leaver.rexpocket.ui.SheetItem
+import me.leaver.rexpocket.ui.SheetScope
 import me.leaver.rexpocket.ui.TextStyles
 import me.leaver.rexpocket.ui.labelLeading
 import me.leaver.rexpocket.ui.openLink
@@ -101,6 +104,47 @@ internal fun TailnetBackendNote(backend: TailnetBackend) {
             }
         }
         else -> Text(stringResource(R.string.netbird_addon_installed), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+    }
+}
+
+/**
+ * What the tailnet's page says about [backend] under its state: for an add-on that is missing,
+ * not ours or older than this app, a row that says so and gets or updates it. Nothing otherwise.
+ */
+@Composable
+internal fun TailnetBackendRow(scope: SheetScope, backend: TailnetBackend) = with(scope) {
+    if (backend != TailnetBackend.NetbirdAddon) return@with
+    val context = LocalContext.current
+    val pkg = rememberAddonPackage()
+    when {
+        !pkg.installed -> Group(icons = false) {
+            SheetItem(
+                stringResource(R.string.netbird_addon_get),
+                color = Colors.accent,
+                supporting = stringResource(R.string.netbird_addon_missing, NetbirdAddon.APK_NAME),
+                keepOpen = true,
+            ) { openLink(context, NETBIRD_ADDON_URL) }
+        }
+        !pkg.trusted -> Group(icons = false) {
+            SheetItem(stringResource(R.string.netbird_addon_not_allowed), color = Colors.danger, enabled = false) {}
+            SheetItem(
+                stringResource(R.string.netbird_addon_app_info),
+                color = Colors.accent,
+                supporting = stringResource(R.string.netbird_addon_app_info_body),
+                keepOpen = true,
+            ) { openAddonInfo(context) }
+            SheetItem(stringResource(R.string.netbird_addon_get), color = Colors.accent, keepOpen = true) { openLink(context, NETBIRD_ADDON_URL) }
+        }
+        pkg.olderThan(BuildConfig.VERSION_NAME) -> Group(icons = false) {
+            SheetItem(
+                stringResource(R.string.netbird_addon_update),
+                color = Colors.accent,
+                supporting = updateProgress() ?: outdatedText(pkg),
+                keepOpen = true,
+                modifier = Modifier.testTag(ADDON_UPDATE_TAG),
+            ) { AddonUpdates.update(context) }
+        }
+        else -> Unit
     }
 }
 

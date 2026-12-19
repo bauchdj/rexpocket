@@ -3,6 +3,9 @@ package me.leaver.rexpocket.net.addon
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetProfile
+import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.net.TailnetException
 import me.leaver.rexpocket.netbird.api.INetbirdNode
 import me.leaver.rexpocket.netbird.api.INetbirdNodeListener
@@ -307,6 +310,22 @@ class AddonClientTest {
     }
 
     @Test
+    fun theFirstAccountIsTheAddonsFirst() {
+        assertEquals(NetbirdAddon.FIRST_PROFILE, addonProfile(""))
+        assertEquals(NetbirdAddon.FIRST_PROFILE, addonProfile(TailnetBackend.NetbirdAddon.storageKey))
+        assertEquals("netbird-addon-work", addonProfile("netbird-addon-work"))
+    }
+
+    /** The accounts' ids are what a build before this one stored: a phone that joined keeps its node. */
+    @Test
+    fun anAccountKeepsTheAddonsRegistrationItHad() {
+        val profiles = TailnetProfiles()
+        assertEquals(NetbirdAddon.FIRST_PROFILE, addonProfile(profiles.activeOf(TailnetBackend.NetbirdAddon).id))
+        val work = TailnetProfile(TailnetProfiles.newId(TailnetBackend.NetbirdAddon, "AB-12-cd"), TailnetBackend.NetbirdAddon, "Work")
+        assertEquals("netbird-addon-ab12cd", addonProfile(profiles.add(work).activate(work.id).activeOf(TailnetBackend.NetbirdAddon).id))
+    }
+
+    @Test
     fun anAddonSignedWithAnotherKeyIsNotAllowed() {
         val link = FakeLink(FakeNode()).apply { refuse = SecurityException("Not allowed to bind") }
         try {
@@ -414,5 +433,12 @@ class AddonClientTest {
             """{"backendState":"Starting","health":["say \"why\"\u000a"],"peers":[]}""",
             AddonClient.stateJson("Starting", "say \"why\"\n"),
         )
+    }
+
+    @Test
+    fun theAddonIsItsOwnBackend() {
+        assertFalse(TailnetBackend.NetbirdAddon.signsIn)
+        assertTrue("accounts, once the add-on has them", TailnetBackend.NetbirdAddon.accounts)
+        assertEquals(TailnetBackend.NetbirdAddon, TailnetBackend.fromStorage("netbird-addon"))
     }
 }

@@ -28,6 +28,12 @@ class TailnetBackendTest {
     }
 
     @Test
+    fun everyBackendKeepsAccounts() {
+        // Netbird's registration is per account, in the node's own directory or in the add-on's.
+        for (backend in TailnetBackend.entries) assertEquals(true, backend.accounts)
+    }
+
+    @Test
     fun theStepsRunFromStartToConnectWithSignInOnlyWhereTheBackendHasOne() {
         for (backend in TailnetBackend.entries) {
             assertEquals(backend.signsIn, TailnetStep.SignIn in tailnetSteps(backend))

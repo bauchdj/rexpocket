@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.net
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import me.leaver.rexpocket.core.StreamDialer
 import me.leaver.rexpocket.core.TailnetBackend
@@ -59,6 +60,9 @@ data class TailscaleConfig(
 ) : TailnetConfig
 
 class TailnetException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** [TailnetNode.keepsAccounts] of a node whose accounts are its own: always. */
+private val AlwaysKeepsAccounts: StateFlow<Boolean> = MutableStateFlow(true)
 
 /**
  * A network node the app runs itself, and the SOCKS5 proxy on loopback that dials through it. The
@@ -125,6 +129,12 @@ interface TailnetNode {
      * its sign-in forgotten. A node that keeps no accounts has nothing to delete.
      */
     fun forgetProfile(profile: String) = Unit
+
+    /**
+     * Whether the node can keep several accounts right now, beside [TailnetBackend.accounts]: a
+     * node run by another app keeps them only once that app is of a version that does.
+     */
+    val keepsAccounts: StateFlow<Boolean> get() = AlwaysKeepsAccounts
 }
 
 /** One backend the app can run: its [node], and whether this build can run it. */

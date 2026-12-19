@@ -189,13 +189,21 @@ internal class Connections private constructor(private val app: Application) {
     /** The account [backend]'s node runs. */
     fun accountOf(backend: TailnetBackend): String = profiles.value.activeOf(backend).id
 
+    /** Whether [backend]'s node can keep several accounts now: one run by another app, once that app can. */
+    fun keepsAccounts(backend: TailnetBackend): StateFlow<Boolean> = nodes[backend].keepsAccounts
+
     private fun nodeFor(settings: TailscaleSettings): TailnetNode = nodes[settings.backend]
 
     private fun configFor(settings: TailscaleSettings, setupKey: String): TailnetConfig = when (settings.backend) {
         TailnetBackend.Tailscale ->
             TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl, profile = accountOf(settings.backend))
         TailnetBackend.Netbird, TailnetBackend.NetbirdAddon ->
-            NetbirdConfig(setupKey = setupKey, hostname = settings.hostname, managementUrl = settings.managementUrl)
+            NetbirdConfig(
+                setupKey = setupKey,
+                hostname = settings.hostname,
+                managementUrl = settings.managementUrl,
+                profile = accountOf(settings.backend),
+            )
     }
 
     /**

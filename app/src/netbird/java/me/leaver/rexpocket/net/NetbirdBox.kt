@@ -5,6 +5,7 @@ import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.go.netbird.Netbird
 import me.leaver.rexpocket.go.netbird.Node
 import me.leaver.rexpocket.go.netbird.Platform
+import java.io.File
 
 /**
  * A Netbird node running inside the app - Netbird's embeddable client, through the `netbird` package
@@ -24,10 +25,12 @@ class NetbirdBox(context: Context) : TailnetBox(context, TailnetBackend.Netbird)
     /** Netbird does not recover by itself from a control connection that keeps failing: the watchdog restarts it. */
     override val watched: Boolean get() = true
 
+    override fun profileDirectory(profile: String): File = netbirdProfileDirectory(context.filesDir, profile)
+
     override fun open(config: TailnetConfig, hostname: String, events: NodeEvents): RunningNode {
         val netbird = config as? NetbirdConfig ?: throw IllegalArgumentException("Netbird needs a Netbird config")
         val node = Netbird.start(
-            netbirdStateDirectory(context.filesDir).apply { mkdirs() }.absolutePath,
+            netbirdProfileDirectory(context.filesDir, netbird.profile).apply { mkdirs() }.absolutePath,
             hostname,
             netbird.setupKey,
             netbird.managementUrl,
