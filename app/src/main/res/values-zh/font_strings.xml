@@ -20,4 +20,20 @@
     <string name="terminal_font_remove">从 RexPocket 移除字体 %1$s</string>
     <string name="terminal_font_delete_download">删除 %1$s 的下载副本</string>
     <string name="terminal_font_remove_failed">无法移除该字体，请重试。</string>
+    <string name="text_size_row">文字大小</string>
+    <string name="text_size_detail">%1$d%% · %2$d×%3$d</string>
+    <string name="text_size_percent">%1$d%%</string>
+    <string name="text_size_smaller">缩小文字</string>
+    <string name="text_size_bigger">放大文字</string>
+    <string name="text_size_reset">重置</string>
+    <string name="text_size_reset_a11y">将文字大小重置为默认值</string>
+    <string name="text_size_state">百分之 %1$d，%2$d 列 %3$d 行</string>
+    <string name="text_size_state_short">百分之 %1$d</string>
+    <string name="text_size_new_tabs">新标签页的文字大小：%1$d%%</string>
+    <string name="text_size_new_tabs_hint">新标签页以这个大小打开。捏合或 ⋮ › 文字大小只改变一个标签页。</string>
+    <string name="pinch_hint">用两根手指捏合可以改变文字大小。按住回车键可换行。</string>
+    <string name="pinch_hint_dismiss">知道了</string>
+    <string name="palette_font_bigger">放大文字</string>
+    <string name="palette_font_smaller">缩小文字</string>
+    <string name="palette_font_reset">重置文字大小</string>
 </resources>

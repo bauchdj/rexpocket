@@ -31,6 +31,7 @@ import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.core.Trouble
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
@@ -194,6 +195,21 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         connections.shownHost.value = _selectedHostId.value.takeIf { route.value == Route.Term }
     }
     val fontScale = MutableStateFlow(store.fontScale())
+
+    /** Each tab's own text size while the app runs; [fontScale] is the default. */
+    val textSizes = TabTextSizeState()
+
+    private val terminalPrefs = app.getSharedPreferences(TERMINAL_PREFS, android.content.Context.MODE_PRIVATE)
+
+    /** True until the terminal's one-time pinch hint has been dismissed, or a size changed. */
+    val pinchHint = MutableStateFlow(!terminalPrefs.getBoolean(KEY_PINCH_HINT_SEEN, false))
+
+    fun pinchHintSeen() {
+        if (!pinchHint.value) return
+        pinchHint.value = false
+        terminalPrefs.edit().putBoolean(KEY_PINCH_HINT_SEEN, true).apply()
+    }
+
     private val fontController = TerminalFontController(app, store, viewModelScope)
     val terminalTypeface = fontController.terminalTypeface
     internal val terminalFont = fontController.terminalFont
@@ -939,8 +955,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         syncTerminalUi()
     }
 
+    /** The terminal's default text size, for new tabs and every tab that has not set its own. */
     fun setFont(scale: Float) {
-        val next = scale.coerceIn(0.7f, 1.8f)
+        val next = TextScale.clamp(scale)
         fontScale.value = next
         store.setFontScale(next)
     }
@@ -1044,3 +1061,6 @@ internal fun shownPane(st: PocketState): Pair<String, String>? {
 
 /** Connection diagnostics: `adb logcat -s RexPocketConn`. */
 internal const val CONN_TAG = "RexPocketConn"
+
+private const val TERMINAL_PREFS = "terminal"
+private const val KEY_PINCH_HINT_SEEN = "pinch_hint_seen"

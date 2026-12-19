@@ -32,6 +32,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.core.opensPalette
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.TextScale
 
 internal fun viewportHiddenTopPx(
     frameRows: Int,
@@ -141,6 +142,8 @@ internal class TerminalView(context: Context) : View(context) {
 
     /** Ctrl+Shift+P (Meta+Shift+P) from a keyboard: the screen opens its command palette and the program never sees the key. */
     var onPalette: (() -> Unit)? = null
+    /** The grid the pane fits, in columns and rows, each time it changes: the Text size row shows it. */
+    var onGrid: ((columns: Int, rows: Int) -> Unit)? = null
 
     /** Reported when the lowest visible row with content or the cell height changes. */
     var onContentBoundsChanged: ((contentBottomRow: Int, cellHeightPx: Float) -> Unit)? = null
@@ -253,16 +256,42 @@ internal class TerminalView(context: Context) : View(context) {
         },
     )
 
+    /**
+     * The size a pinch in progress is at, in sp, or 0 with none. While the fingers move the last
+     * frame is drawn scaled to it; the size is set once, as they lift: each size set refits the
+     * grid, which has libghostty reflow all of the history and Rex resize the program, so setting
+     * it at every step of a pinch made the gesture lag on a long history.
+     */
+    private var pinchSp = 0f
+    private var pinchX = 0f
+    private var pinchY = 0f
+
     private val pinch = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                pinchSp = fontSizeSp
+                pinchX = detector.focusX
+                pinchY = detector.focusY
+                return true
+            }
+
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val target = (fontSizeSp * detector.scaleFactor).coerceIn(MIN_FONT_SP, MAX_FONT_SP)
-                // A change too small to move a cell is kept for the next event, which a refusal does.
-                if (abs(target - fontSizeSp) < PINCH_STEP_SP) return false
+                pinchSp = (pinchSp * detector.scaleFactor).coerceIn(MIN_FONT_SP, MAX_FONT_SP)
+                invalidate()
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                val target = pinchSp
+                pinchSp = 0f
+                // A change too small to move a cell is no change.
+                if (abs(target - fontSizeSp) < PINCH_STEP_SP) {
+                    invalidate()
+                    return
+                }
                 fontSizeSp = target
                 onFontSizeChanged?.invoke(target)
-                return true
             }
         },
     )
@@ -320,10 +349,13 @@ internal class TerminalView(context: Context) : View(context) {
 
     private fun measureFont() {
         val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, fontSizeSp, resources.displayMetrics)
-        regular.typeface = typeface
-        bold.typeface = Typeface.create(typeface, Typeface.BOLD)
-        italic.typeface = Typeface.create(typeface, Typeface.ITALIC)
-        boldItalic.typeface = Typeface.create(typeface, Typeface.BOLD_ITALIC)
+        // Its styles are made once per typeface, not on every size change.
+        if (regular.typeface !== typeface) {
+            regular.typeface = typeface
+            bold.typeface = Typeface.create(typeface, Typeface.BOLD)
+            italic.typeface = Typeface.create(typeface, Typeface.ITALIC)
+            boldItalic.typeface = Typeface.create(typeface, Typeface.BOLD_ITALIC)
+        }
         for (paint in listOf(regular, bold, italic, boldItalic)) paint.textSize = px
         cellWidth = regular.measureText("M").coerceAtLeast(1f)
         val metrics = regular.fontMetrics
@@ -347,6 +379,7 @@ internal class TerminalView(context: Context) : View(context) {
         val columns = max(1, floor(width / cellWidth).toInt())
         val rows = max(1, floor(height / cellHeight).toInt())
         active.resize(columns, rows, cellWidth.roundToInt(), cellHeight.roundToInt(), immediate = immediate)
+        onGrid?.invoke(columns, rows)
     }
 
     private fun reportContentBounds(frame: TerminalFrame) {
@@ -413,6 +446,11 @@ internal class TerminalView(context: Context) : View(context) {
         keepBitmaps(images)
         val checkpoint = canvas.save()
         canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+        if (pinchSp > 0f) {
+            // Pinching: the grid as it is, scaled about the fingers, until they lift.
+            val scale = pinchSp / fontSizeSp
+            canvas.scale(scale, scale, pinchX, pinchY)
+        }
         canvas.translate(0f, -hidden)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_BACKGROUND)
         for (row in firstRow until endRow) drawBackgrounds(canvas, frame, row, columns)
@@ -996,8 +1034,9 @@ internal class TerminalView(context: Context) : View(context) {
         if (point >= ' '.code && point != DELETE && point and COMBINING_ACCENT == 0) point else 0
 
     private companion object {
-        const val MIN_FONT_SP = 6f
-        const val MAX_FONT_SP = 40f
+        // The app's one text size range, so the row and Settings step within what a pinch reaches.
+        const val MIN_FONT_SP = TextScale.MIN * TextScale.BASE_SP
+        const val MAX_FONT_SP = TextScale.MAX * TextScale.BASE_SP
         const val PINCH_STEP_SP = 0.25f
         const val SWIPE_DP = 72f
         const val HORIZONTAL_RATIO = 1.5f

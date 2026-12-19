@@ -7,6 +7,7 @@ import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.TextScale
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -343,7 +344,8 @@ class HostStore(context: Context) {
         }.apply()
     }
 
-    fun fontScale(): Float = prefs.getFloat(KEY_FONT, 1f)
+    /** The terminal's text size for new tabs, as a share of 12 sp. */
+    fun fontScale(): Float = prefs.getFloat(KEY_FONT, TextScale.DEFAULT)
 
     fun terminalFont(): String = prefs.getString("terminal_font", null)
         ?: if (prefs.getBoolean("downloaded_font", false)) "jetbrains-mono" else SYSTEM_FONT
@@ -353,7 +355,7 @@ class HostStore(context: Context) {
     }
 
     fun setFontScale(scale: Float) {
-        prefs.edit().putFloat(KEY_FONT, scale.coerceIn(0.7f, 1.8f)).apply()
+        prefs.edit().putFloat(KEY_FONT, TextScale.clamp(scale)).apply()
     }
 
     fun clipboardReadPolicy(): ClipboardReadPolicy {

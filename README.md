@@ -160,7 +160,8 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
    host's menu starts a new session.
 4. **In the terminal:**
    - Tap the pane to type. Drag to scroll back, pinch to change the font size, long-press to
-     select, or long-press a link to open it.
+     select, or long-press a link to open it. A pinch sizes that tab only; **⋮ → Text size** steps
+     it with − and + and resets it, and Settings → Terminal sets the size new tabs start at.
    - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to lock it, and
      once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to a chord, or hold `Tab` and
      slide to `S-Tab`, `C-Tab` or `C-S-Tab`. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.

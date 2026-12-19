@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.TerminalFeed
+import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.terminal.SnapshotStream
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -104,6 +105,8 @@ internal fun TerminalPane(
     onPalette: (() -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
+    /** The grid the pane fits, in columns and rows, as it changes. */
+    onGrid: (columns: Int, rows: Int) -> Unit = { _, _ -> },
     /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
     canReadClipboard: () -> Boolean = { false },
     onError: (Exception) -> Unit = {},
@@ -127,6 +130,7 @@ internal fun TerminalPane(
     val currentSwipe = rememberUpdatedState(onSwipe)
     val currentPalette = rememberUpdatedState(onPalette)
     val currentContentBounds = rememberUpdatedState(onContentBounds)
+    val currentGrid = rememberUpdatedState(onGrid)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
     val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
@@ -200,7 +204,7 @@ internal fun TerminalPane(
     }
     val pane = remember(context) {
         TerminalView(context).also { view ->
-            view.onFontSizeChanged = { currentFont.value(it / 12f) }
+            view.onFontSizeChanged = { currentFont.value(it / TextScale.BASE_SP) }
             // A long press on a link offers it instead of selecting its text: agents print the pull
             // requests and sign-in pages they want you to open.
             view.onLink = { currentLink.value(it) }
@@ -214,6 +218,7 @@ internal fun TerminalPane(
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
+            view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
             view.onScrolledBack = { scrolledBack.value = it }
             view.onScrollActivity = { scrollTick.value++ }
         }
@@ -252,7 +257,7 @@ internal fun TerminalPane(
                 // here, so a pane never flips from the app's paper to a white one after a reconnect.
                 view.theme = theme
                 view.typeface = terminalTypeface
-                view.fontSizeSp = 12f * fontScale
+                view.fontSizeSp = TextScale.BASE_SP * fontScale
                 view.hardwareKeys = hardwareKeyboard
                 view.setGridFrozen(freezeGrid)
                 view.session = session
