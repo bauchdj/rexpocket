@@ -285,6 +285,18 @@
     <string name="alerts_watching">正在監聽 %1$s 上需要你處理的程式</string>
     <string name="alerts_stop">停止</string>
     <string name="alerts_failed">發生錯誤</string>
+    <string name="bg_title">背景連線</string>
+    <string name="bg_keep_host_follow">保持連線</string>
+    <string name="bg_keep_host_follow_body">如果離開時已連線，就在背景保持連線。</string>
+    <string name="bg_always">一律連線</string>
+    <string name="bg_always_body">RexPocket 每次啟動時都會連線，包括重新啟動後或中斷連線後，並在背景保持連線。</string>
+    <string name="bg_keep_host_off">放開</string>
+    <string name="bg_keep_host_off_body">RexPocket 離開螢幕一分鐘後會中斷這台主機，回來時再重新連線。</string>
+    <string name="bg_keep_mode_off">背景提醒已關閉，RexPocket 關閉時一切都會停止。</string>
+    <string name="bg_android_stopped">Android 停止了背景模式</string>
+    <string name="bg_android_stopped_body">%1$s 時它無法重新啟動。請允許不受限制的電池用量，然後開啟 RexPocket 重新連線。</string>
+    <string name="bg_stopped_title">背景提醒已停止</string>
+    <string name="bg_stopped_body">Android 沒有讓 RexPocket 在背景重新啟動。開啟它即可重新連線，並在設定中允許不受限制的電池用量。</string>
 
     <string name="update_title">更新</string>
     <string name="update_channel">更新通道</string>
