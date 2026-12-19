@@ -32,6 +32,7 @@ import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.alerts.alertText
 import me.leaver.rexpocket.alerts.noteText
 import me.leaver.rexpocket.alerts.replyOffered
+import me.leaver.rexpocket.alerts.answerStamp
 import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.AlertMove
 import me.leaver.rexpocket.core.AlertPrefs
@@ -61,11 +62,13 @@ import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.explainTailnetProblem
 import me.leaver.rexpocket.core.markCovers
+import me.leaver.rexpocket.core.PromptAnswer
 import me.leaver.rexpocket.core.mergeMarks
 import me.leaver.rexpocket.core.seenMark
 import me.leaver.rexpocket.core.tailnetRoute
 import me.leaver.rexpocket.core.tailnetStage
 import me.leaver.rexpocket.data.BackgroundStore
+import me.leaver.rexpocket.data.QuickReplyStore
 import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
@@ -134,6 +137,10 @@ internal class Connections private constructor(private val app: Application) {
 
     /** Which kinds of alert are on. */
     val alertPrefs = MutableStateFlow(store.alertPrefs())
+
+    /** The person's quick replies; a notification's Reply offers the first few as choices. */
+    val quickReplyStore = QuickReplyStore(app)
+    val quickReplies = MutableStateFlow(quickReplyStore.get())
 
     /** The networks this build can join, for the dialog to offer; one means there is nothing to choose. */
     val tailnetBackends: List<TailnetBackend> by lazy { nodes.available }
@@ -793,30 +800,49 @@ internal class Connections private constructor(private val app: Application) {
             reply = replyOffered(move.kind, record),
             // Ctrl+C means something to a program that is working or waiting.
             interrupt = record?.state == "working" || record?.state == "blocked",
+            answer = answerStamp(move.kind, message, record),
+            choices = quickReplies.value.choices(),
             windowId = view.windows.firstOrNull { w -> w.blocks.any { it.id == block } }?.id,
         )
     }
 
     /**
-     * A notification's Reply or Interrupt, sent on the connection to the host it came from: a
-     * connection that is redialing is given [ACTION_CONNECT_MS] to come back.
+     * A notification's Reply, Interrupt, Approve or Deny, sent on the connection to the host it came
+     * from: a connection that is redialing is given [ACTION_CONNECT_MS] to come back.
      */
     private suspend fun onAlertAction(target: AlertTarget, action: AlertAction): AlertOutcome {
         val c = withContext(Dispatchers.Main.immediate) { registry[target.hostId] }
         val s = c?.session
-        val sent = s != null && run {
-            s.retryNow()
-            withTimeoutOrNull(ACTION_CONNECT_MS) { s.state.first { it.phase == Phase.Live } } != null &&
-                when (action) {
-                    is AlertAction.Reply -> s.replyTo(target.sessionId, target.blockId, action.text)
-                    AlertAction.Interrupt -> s.interrupt(target.sessionId, target.blockId)
+        val outcome = when {
+            s == null -> AlertOutcome.NotSent
+            else -> {
+                s.retryNow()
+                if (withTimeoutOrNull(ACTION_CONNECT_MS) { s.state.first { it.phase == Phase.Live } } == null) {
+                    AlertOutcome.NotSent
+                } else {
+                    when (action) {
+                        is AlertAction.Reply -> s.replyTo(target.sessionId, target.blockId, action.text).outcome()
+                        AlertAction.Interrupt -> s.interrupt(target.sessionId, target.blockId).outcome()
+                        is AlertAction.Answer -> when (s.answerPrompt(target.sessionId, target.blockId, action.stamp, action.approve)) {
+                            PromptAnswer.Sent -> AlertOutcome.Sent
+                            PromptAnswer.Changed -> AlertOutcome.Changed
+                            PromptAnswer.NotSent -> AlertOutcome.NotSent
+                        }
+                    }
                 }
+            }
         }
-        val outcome = if (sent) AlertOutcome.Sent else AlertOutcome.NotSent
-        Diagnostics.event(CONN_TAG, "alert ${if (action is AlertAction.Reply) "reply" else "interrupt"}: $outcome")
-        if (sent) c?.alerts?.seen(target.blockId)
+        val what = when (action) {
+            is AlertAction.Reply -> "reply"
+            AlertAction.Interrupt -> "interrupt"
+            is AlertAction.Answer -> if (action.approve) "approve" else "deny"
+        }
+        Diagnostics.event(CONN_TAG, "alert $what: $outcome")
+        if (outcome == AlertOutcome.Sent) c?.alerts?.seen(target.blockId)
         return outcome
     }
+
+    private fun Boolean.outcome() = if (this) AlertOutcome.Sent else AlertOutcome.NotSent
 
     /** Connection diagnostics for `adb logcat -s RexPocketConn`: each phase change, and how long the first live state took. */
     private suspend fun logConnection(s: PocketSession) {

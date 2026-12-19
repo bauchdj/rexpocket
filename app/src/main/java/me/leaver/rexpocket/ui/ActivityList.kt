@@ -67,6 +67,7 @@ import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.activityAge
 import me.leaver.rexpocket.core.activityBySession
 import me.leaver.rexpocket.core.activitySections
+import me.leaver.rexpocket.core.approvalKeys
 import me.leaver.rexpocket.core.needsYouSections
 import me.leaver.rexpocket.core.runningItems
 import me.leaver.rexpocket.core.tabAttention
@@ -300,6 +301,12 @@ internal class AttentionOps(
     val manage: (ActivityItem) -> Unit,
     /** Marks a done or failed row seen, so it leaves the list (with Undo). */
     val dismiss: (ActivityItem) -> Unit,
+    /** Opens the reply to a waiting program; Needs you's and Activity's only. */
+    val reply: ((ActivityItem) -> Unit)? = null,
+    /** Ctrl+C to the pane of a program at work or waiting; Needs you's and Activity's only. */
+    val interrupt: ((ActivityItem) -> Unit)? = null,
+    /** Approve (true) or Deny an agent's approval prompt; Needs you's and Activity's only. */
+    val answer: ((ActivityItem, Boolean) -> Unit)? = null,
 )
 
 /** One connected host of a filtered list: its sections, already narrowed by the search. */
@@ -420,9 +427,9 @@ private fun NoteRow(text: String, action: Pair<String, () -> Unit>) {
 
 /** A text button under or beside a row, 48 dp high. */
 @Composable
-internal fun RowButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TextButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-        Text(label, color = Colors.accent, fontWeight = FontWeight.SemiBold, fontSize = TextStyles.label)
+internal fun RowButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+        Text(label, color = if (enabled) Colors.accent else Colors.muted, fontWeight = FontWeight.SemiBold, fontSize = TextStyles.label)
     }
 }
 
@@ -525,11 +532,33 @@ private fun AttentionRow(item: ActivityItem, state: PocketState, ops: AttentionO
             }
             RoundButton(R.drawable.ic_more, manageLabel, { ops.manage(item) }, tint = Colors.muted, size = 48.dp)
         }
+        // Approve and Deny for an agent's approval prompt the app knows the keys of; never a login.
+        val answer = ops.answer?.takeIf { item.group == ActivityGroup.Waiting && approvalKeys(item.record) != null }
+        // Reply answers a waiting program, but a login is typed into the pane, not a dialog.
+        val reply = ops.reply?.takeIf { item.group == ActivityGroup.Waiting && item.record.kind != "auth" }
+        val interrupt = ops.interrupt?.takeIf { item.block.id in state.busy }
         // A finished or failed row is news until seen: one tap says so, as the tab sheet's Mark as seen.
-        if (item.group == ActivityGroup.Done || item.group == ActivityGroup.Failed) {
+        val dismiss = item.group == ActivityGroup.Done || item.group == ActivityGroup.Failed
+        if (answer != null || reply != null || interrupt != null || dismiss) {
             FlowRow(Modifier.fillMaxWidth().padding(start = 52.dp, end = 8.dp, bottom = 4.dp)) {
-                val seenFor = stringResource(R.string.home_mark_seen_for, title)
-                RowButton(stringResource(R.string.home_mark_seen), { ops.dismiss(item) }, Modifier.semantics { contentDescription = seenFor })
+                if (answer != null) {
+                    val approveFor = stringResource(R.string.home_approve_for, title)
+                    val denyFor = stringResource(R.string.home_deny_for, title)
+                    RowButton(stringResource(R.string.alerts_approve), { answer(item, true) }, Modifier.semantics { contentDescription = approveFor })
+                    RowButton(stringResource(R.string.alerts_deny), { answer(item, false) }, Modifier.semantics { contentDescription = denyFor })
+                }
+                if (reply != null) {
+                    val replyFor = stringResource(R.string.home_reply_for, title)
+                    RowButton(stringResource(R.string.alerts_reply), { reply(item) }, Modifier.semantics { contentDescription = replyFor })
+                }
+                if (interrupt != null) {
+                    val interruptFor = stringResource(R.string.home_interrupt_for, title)
+                    RowButton(stringResource(R.string.alerts_interrupt), { interrupt(item) }, Modifier.semantics { contentDescription = interruptFor })
+                }
+                if (dismiss) {
+                    val seenFor = stringResource(R.string.home_mark_seen_for, title)
+                    RowButton(stringResource(R.string.home_mark_seen), { ops.dismiss(item) }, Modifier.semantics { contentDescription = seenFor })
+                }
             }
         }
     }

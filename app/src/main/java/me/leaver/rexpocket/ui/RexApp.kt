@@ -104,6 +104,7 @@ fun RexPocketApp(model: RexViewModel) {
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()
     val keyBar by model.keyBar.collectAsState()
+    val quickReplies by model.quickReplies.collectAsState()
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
     val updateChannel by model.updateChannel.collectAsState()
@@ -113,6 +114,8 @@ fun RexPocketApp(model: RexViewModel) {
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    // Settings opens on Terminal › Quick replies from the composer and the command palette.
+    var settingsOnQuickReplies by remember { mutableStateOf(false) }
     var creatingHost by remember { mutableStateOf(false) }
     var tailnetDetails by remember { mutableStateOf(false) }
     // A device picked in the tailnet sheet: a new host starts from its name and Rex's port.
@@ -236,7 +239,14 @@ fun RexPocketApp(model: RexViewModel) {
                         onAddHost = { creatingHost = true },
                         onImportHosts = model.hostImport::open,
                         onEditHost = { editingHost = it },
-                        onOpenSettings = { settingsOpen = true },
+                        onOpenSettings = { settingsOnQuickReplies = false; settingsOpen = true },
+                        quickReplies = quickReplies.items,
+                        drafts = model.drafts,
+                        onReply = model::reply,
+                        onInterrupt = model::interrupt,
+                        onAnswer = model::answerPrompt,
+                        onEditQuickReplies = { settingsOnQuickReplies = true; settingsOpen = true },
+                        notices = model.homeNotices,
                     )
                 }
             }
@@ -311,7 +321,9 @@ fun RexPocketApp(model: RexViewModel) {
                     onCancelUpload = { model.cancelUpload(epoch, target) },
                     onDismissUpload = { model.dismissUpload(epoch, target) },
                     onRetryUpload = { model.retryUpload(epoch, target) },
-                    onOpenSettings = { settingsOpen = true },
+                    onOpenSettings = { settingsOnQuickReplies = false; settingsOpen = true },
+                    quickReplies = quickReplies.items,
+                    onEditQuickReplies = { settingsOnQuickReplies = true; settingsOpen = true },
                     tabMuted = { window -> terminalHostId?.let { background.of(it).mutes(window) } == true },
                     onMuteTab = { window, muted -> terminalHostId?.let { model.muteTab(it, window, muted) } },
                     canReadClipboard = {
@@ -535,6 +547,9 @@ fun RexPocketApp(model: RexViewModel) {
                 onSecurity = model::setSecurity,
                 authenticate = authenticate,
                 lockProblem = { AppLockGate.problem(context) },
+                quickReplies = quickReplies,
+                onQuickReplies = model::setQuickReplies,
+                startOnQuickReplies = settingsOnQuickReplies,
             )
         }
         if (diagnosticsOpen) {

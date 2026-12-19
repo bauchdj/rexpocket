@@ -115,6 +115,7 @@ import me.leaver.rexpocket.core.PaneProgress
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
+import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.ServerAction
 import me.leaver.rexpocket.core.ServerActionKind
@@ -261,6 +262,10 @@ internal fun TermScreen(
     onPinchHintSeen: () -> Unit = {},
     /** Opens the app settings sheet directly from the terminal overflow menu or command palette. */
     onOpenSettings: (() -> Unit)? = null,
+    /** The person's quick replies: the command palette sends each in one tap. */
+    quickReplies: List<String> = emptyList(),
+    /** Opens Settings › Terminal › Quick replies, from the command palette; null leaves it out. */
+    onEditQuickReplies: (() -> Unit)? = null,
     /** Evaluates whether a program-initiated clipboard read is currently allowed for this pane. */
     canReadClipboard: () -> Boolean = { false },
     /** Whether the notifications of tab [windowId] are muted. */
@@ -445,6 +450,13 @@ internal fun TermScreen(
             paste(payload)
             sendKey("enter", mods = "", text = "", codepoint = 0, consumedMods = "")
         }
+    }
+
+    /** A quick reply from the command palette: pasted into the pane on screen, then Return. */
+    fun sendQuickReply(text: String) {
+        val v = view ?: return
+        val pane = focused ?: return
+        onAct { replyTo(v.sessionId, pane.id, text) }
     }
 
     fun toggleCompose() {
@@ -956,6 +968,13 @@ internal fun TermScreen(
                 }
                 if (onOpenSettings != null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.settings), icon = R.drawable.ic_settings, keywords = "settings preferences theme font keyboard") { onOpenSettings() })
+                }
+                if (onEditQuickReplies != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.quick_replies_edit_all), icon = R.drawable.ic_return, keywords = "quick replies settings edit") { onEditQuickReplies() })
+                }
+                val replyGroup = stringResource(R.string.palette_group_quick_reply)
+                for (reply in quickReplies) {
+                    add(PaletteCommand(replyGroup, QuickReplies.short(reply), icon = R.drawable.ic_return, keywords = "send reply snippet $reply") { sendQuickReply(reply) })
                 }
                 state.serverActions.forEach { action ->
                     add(
