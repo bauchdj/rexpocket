@@ -52,7 +52,9 @@ android {
         buildConfigField("boolean", "EMBEDDED_NETBIRD", withNetbird.toString())
 
         // The tailnet and Ghostty libraries are built for arm64 only, so the APK must not claim the other ABIs either.
-        ndk.abiFilters += "arm64-v8a"
+        // The device tests on an x86_64 emulator build both libraries for x86_64 and pass
+        // -Prexpocket.abi=x86_64 (see .github/workflows/device-test.yml); nothing else sets it.
+        ndk.abiFilters += (findProperty("rexpocket.abi") as String?) ?: "arm64-v8a"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -106,9 +108,19 @@ android {
             signingConfig = signingConfigs.findByName("ciDebug") ?: signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
+        // The optimized build with every class the instrumented tests call kept (renamed still):
+        // device-test.yml runs a set of the tests against it to catch a missing keep rule. Only
+        // what -Prexpocket.testBuildType=minified asks for; see docs/design/r8.md.
+        create("minified") {
+            initWith(getByName("optimized"))
+            proguardFile("proguard-test-keep.pro")
+            testProguardFiles("proguard-test.pro")
+        }
         // The debug APK CI publishes beside it carries the same key.
         signingConfigs.findByName("ciDebug")?.let { getByName("debug").signingConfig = it }
     }
+
+    (findProperty("rexpocket.testBuildType") as String?)?.let { testBuildType = it }
 
     buildFeatures {
         compose = true
@@ -130,10 +142,13 @@ android {
 
     // The screen tests in src/sharedTest run twice from one source: on the JVM (Robolectric) with
     // the debug unit tests, quick to run on any computer, and on a device with the instrumented
-    // ones. Debug only: the activity they put a screen in is declared in src/debug.
+    // ones. Debug only, and the minified build the device tests run against: the activity they put a
+    // screen in is declared in src/debug.
     sourceSets {
         getByName("testDebug").java.srcDir("src/sharedTest/java")
         getByName("androidTest").java.srcDir("src/sharedTest/java")
+        // The test host activity the Compose tests need, for the tests run against the minified build.
+        getByName("minified").manifest.srcFile("src/debug/AndroidManifest.xml")
     }
 
     packaging {
