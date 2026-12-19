@@ -36,7 +36,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import me.leaver.rexpocket.core.opensPalette
+
 import me.leaver.rexpocket.core.TextScale
 
 internal fun viewportHiddenTopPx(
@@ -170,8 +170,11 @@ internal class TerminalView(context: Context) : View(context) {
     /** A horizontal swipe; true when it went towards the next pane. */
     var onSwipe: ((forward: Boolean) -> Unit)? = null
 
-    /** Ctrl+Shift+P (Meta+Shift+P) from a keyboard: the screen opens its command palette and the program never sees the key. */
-    var onPalette: (() -> Unit)? = null
+    /**
+     * Offered every key from a keyboard before the terminal sees it; true when the screen took it
+     * as its own shortcut, such as the command palette's, so the program never gets it.
+     */
+    var onShortcut: ((KeyEvent) -> Boolean)? = null
     /** The grid the pane fits, in columns and rows, each time it changes: the Text size row shows it. */
     var onGrid: ((columns: Int, rows: Int) -> Unit)? = null
 
@@ -1100,9 +1103,7 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val openPalette = onPalette
-        if (openPalette != null && opensPalette(keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed, event.isMetaPressed)) {
-            if (event.repeatCount == 0) openPalette()
+        if (onShortcut?.invoke(event) == true) {
             handled.add(keyCode)
             return true
         }
