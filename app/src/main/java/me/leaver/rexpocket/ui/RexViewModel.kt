@@ -10,6 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import me.leaver.rexpocket.core.CheckFailure
+import me.leaver.rexpocket.core.CheckRoute
+import me.leaver.rexpocket.core.CheckRouteException
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
@@ -160,6 +163,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     private val connections = HostConnectionManager(viewModelScope, teardown)
     val hostStates: StateFlow<Map<String, PocketState>> = connections.states
     val tailnetPaths: StateFlow<Map<String, TailnetPath>> = connections.paths
+    val hostTester = HostTester(viewModelScope) { host -> checkRoute(host) }
     private val _selectedHostId = MutableStateFlow<String?>(null)
     private val selectedConnection: HostConnection? get() = connections[_selectedHostId.value]
     val host: SavedHost? get() = selectedConnection?.target
@@ -522,6 +526,34 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
         tailnetStarted.value = settings
         port
+    }
+
+    /**
+     * The tailnet route for the host dialog's Test connection: the built-in node, started as a
+     * connection starts it, and its SOCKS port. It changes no setting; the node stays up, as it
+     * would for the host's own connection.
+     */
+    private suspend fun checkRoute(host: String): CheckRoute {
+        val settings = tailscale.value
+        if (settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
+            throw CheckRouteException(CheckFailure.TailnetNotJoined, null)
+        }
+        val port = try {
+            ensureTailnet(settings)
+        } catch (e: CancellationException) {
+            // The settings changed under the test: that is the node failing it, unless the test itself was stopped.
+            currentCoroutineContext().ensureActive()
+            throw CheckRouteException(CheckFailure.TailnetDown, e.message)
+        } catch (e: Exception) {
+            throw CheckRouteException(CheckFailure.TailnetDown, e.message)
+        }
+        val settled = withTimeoutOrNull(NODE_READY_MS) {
+            tailscaleBox.status.first { it.backendState in setOf("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped") }
+        }?.backendState ?: tailscaleBox.status.value.backendState
+        if (settled != "Running") throw CheckRouteException(CheckFailure.TailnetDown, settled.ifBlank { null })
+        // A name the netmap does not list yet fails in the node's DNS; a connection waits as long.
+        tailscaleBox.awaitPeer(host, PEER_READY_MS)
+        return CheckRoute(socksPort = port)
     }
 
     private fun stopTailnet(settings: TailscaleSettings) {
