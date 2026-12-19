@@ -82,6 +82,17 @@ type savedConfig struct {
 // restart - and opens the proxy. setupKey is needed the first time a node joins; after that it may
 // be empty. managementURL may be empty for Netbird Cloud.
 func Start(dir, hostname, setupKey, managementURL string, platform Platform) (*Node, error) {
+	return start(dir, hostname, setupKey, managementURL, platform, true)
+}
+
+// StartPrivate is [Start] without the proxy: nothing listens on a port, and the node is reached
+// only through [Node.DialFd]. The Netbird add-on app runs its node this way, so no other app on the
+// phone can dial through it.
+func StartPrivate(dir, hostname, setupKey, managementURL string, platform Platform) (*Node, error) {
+	return start(dir, hostname, setupKey, managementURL, platform, false)
+}
+
+func start(dir, hostname, setupKey, managementURL string, platform Platform, proxy bool) (*Node, error) {
 	if platform == nil {
 		return nil, errors.New("netbird: no platform")
 	}
@@ -113,20 +124,24 @@ func Start(dir, hostname, setupKey, managementURL string, platform Platform) (*N
 	if err != nil {
 		return nil, err
 	}
-	return startClient(client, platform)
+	return startClient(client, platform, proxy)
 }
 
-// startClient starts the embedded client, then opens the SOCKS5 proxy that dials through it.
-func startClient(client *embed.Client, platform Platform) (*Node, error) {
+// startClient starts the embedded client, then, when proxy is set, opens the SOCKS5 proxy that
+// dials through it.
+func startClient(client *embed.Client, platform Platform, proxy bool) (*Node, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
 	if err := client.Start(ctx); err != nil {
 		return nil, fmt.Errorf("netbird: %w", err)
 	}
-	n := &Node{platform: platform, client: client, proxyPassword: rand.Text()}
-	if err := n.listen(); err != nil {
-		n.Close()
-		return nil, err
+	n := &Node{platform: platform, client: client}
+	if proxy {
+		n.proxyPassword = rand.Text()
+		if err := n.listen(); err != nil {
+			n.Close()
+			return nil, err
+		}
 	}
 
 	watchCtx, cancelWatch := context.WithCancel(context.Background())

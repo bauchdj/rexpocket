@@ -13,6 +13,10 @@
 # library stays as it is. The Netbird client adds about 30 MB to the APK; the Gradle property
 # -Prexpocket.netbird=true builds and links it.
 #
+# With REXPOCKET_NETBIRD=addon it builds Netbird's node alone, without Tailscale, into
+# netbirdaddon/libs/tailnet-netbird-addon.aar, for the Netbird add-on (:netbirdaddon), a separate
+# app that runs the node for the default build.
+#
 # Requires: Go (go.mod's toolchain is fetched when GOTOOLCHAIN allows it), JDK 17, an Android NDK
 # and the Android SDK. gomobile is installed into GOBIN by this script. ANDROID_NDK_HOME defaults
 # to the newest NDK in the SDK.
@@ -54,16 +58,24 @@ TAGS="$TAGS,ts_omit_qrcodes,ts_omit_cli"
 OUT="$ROOT/app/libs/tailnet.aar"
 PACKAGES="."
 LDFLAGS="-s -w -buildid="
-if [ "${REXPOCKET_NETBIRD:-0}" = 1 ]; then
-    TAGS="$TAGS,netbird"
-    OUT="$ROOT/app/libs/tailnet-netbird.aar"
-    PACKAGES=". ./netbird"
-    # Netbird reaches net's own interface list through go:linkname (github.com/wlynxg/anet), which
-    # Go 1.23 and later refuse to link unless the check is off.
-    LDFLAGS="$LDFLAGS -checklinkname=0"
-fi
+case "${REXPOCKET_NETBIRD:-0}" in
+    1)
+        TAGS="$TAGS,netbird"
+        OUT="$ROOT/app/libs/tailnet-netbird.aar"
+        PACKAGES=". ./netbird"
+        # Netbird reaches net's own interface list through go:linkname (github.com/wlynxg/anet), which
+        # Go 1.23 and later refuse to link unless the check is off.
+        LDFLAGS="$LDFLAGS -checklinkname=0"
+        ;;
+    addon)
+        TAGS="$TAGS,netbird"
+        OUT="$ROOT/netbirdaddon/libs/tailnet-netbird-addon.aar"
+        PACKAGES="./netbird"
+        LDFLAGS="$LDFLAGS -checklinkname=0"
+        ;;
+esac
 
-mkdir -p "$ROOT/app/libs"
+mkdir -p "$(dirname "$OUT")"
 # One ABI: a phone that runs this app is arm64. Android 15 devices can use 16 KB pages, and a
 # library whose LOAD segments are aligned to 4 KB does not load there, so the linker is told to
 # align to 16 KB; tools/check-16kb.sh checks it.
