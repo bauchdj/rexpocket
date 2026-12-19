@@ -37,7 +37,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.core.opensPalette
-import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.TextScale
 
 internal fun viewportHiddenTopPx(
@@ -405,7 +404,8 @@ internal class TerminalView(context: Context) : View(context) {
      */
     override fun performClick(): Boolean {
         super.performClick()
-        (onTap ?: onDoubleTap)?.invoke()
+        val tap = onTap
+        if (tap != null) tap() else onDoubleTap?.invoke(false)
         return true
     }
 
