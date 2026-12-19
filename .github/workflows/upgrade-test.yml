@@ -1,0 +1,92 @@
+name: upgrade-test
+
+# The in-place upgrade from a published release to a newer build, on an emulator: the old APK is
+# installed and given a host, the new one is installed over it, and the host must still be there.
+#
+# Both APKs come already signed: the old one from the release, the new one from an android-apk run
+# (its `rexpocket-apks` artifact, signed there with the permanent key). This workflow builds nothing
+# and holds no signing secret. Dispatch only:
+#   gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run id>
+#
+# The APKs carry arm64 native code only; the x86_64 image's ARM translation runs the app's start
+# (libghostty), which is all this needs: no tailnet node is started.
+on:
+  workflow_dispatch:
+    inputs:
+      apk_run:
+        description: android-apk run whose rexpocket-apks artifact is the new build
+        required: true
+      old_tag:
+        description: release whose APK is installed first
+        default: v0.1.4-preview.172
+      api_level:
+        description: emulator API level
+        default: "34"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    name: upgrade (${{ matrix.apk }})
+    strategy:
+      fail-fast: false
+      matrix:
+        apk: [rexpocket.apk, rexpocket-netbird.apk]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Fetch the old and the new APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          gh release download "${{ inputs.old_tag }}" -R "$GITHUB_REPOSITORY" -p "${{ matrix.apk }}" -D "$RUNNER_TEMP/old"
+          gh run download "${{ inputs.apk_run }}" -R "$GITHUB_REPOSITORY" -n rexpocket-apks -D "$RUNNER_TEMP/new"
+          ls -l "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+
+      - name: Same package, same signer, higher versionCode
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for f in "$RUNNER_TEMP/old/${{ matrix.apk }}" "$RUNNER_TEMP/new/${{ matrix.apk }}"; do
+            "$bt/aapt2" dump badging "$f" | head -1
+            "$bt/apksigner" verify --print-certs "$f" | grep -m1 'SHA-256'
+          done
+          old_cert=$("$bt/apksigner" verify --print-certs "$RUNNER_TEMP/old/${{ matrix.apk }}" | grep -m1 'SHA-256')
+          new_cert=$("$bt/apksigner" verify --print-certs "$RUNNER_TEMP/new/${{ matrix.apk }}" | grep -m1 'SHA-256')
+          [ "$old_cert" = "$new_cert" ] || { echo "::error::the new APK is signed with another key; Android would refuse the update"; exit 1; }
+          code() { "$bt/aapt2" dump badging "$1" | head -1 | sed -E "s/.*versionCode='([0-9]+)'.*/\1/"; }
+          [ "$(code "$RUNNER_TEMP/new/${{ matrix.apk }}")" -gt "$(code "$RUNNER_TEMP/old/${{ matrix.apk }}")" ] || { echo "::error::the new versionCode is not higher"; exit 1; }
+
+      - name: Allow KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Upgrade on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: sh tools/ci/upgrade-test.sh "$RUNNER_TEMP/old/${{ matrix.apk }}" "$RUNNER_TEMP/new/${{ matrix.apk }}" "$RUNNER_TEMP/shots"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: upgrade-shots-${{ matrix.apk }}
+          path: ${{ runner.temp }}/shots/
+          retention-days: 7
+          if-no-files-found: warn
