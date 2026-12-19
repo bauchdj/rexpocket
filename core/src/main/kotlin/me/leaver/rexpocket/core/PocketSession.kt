@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +116,14 @@ class PocketSession(
     private val uploadClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION) },
     /** Optional shared cap on simultaneous control handshakes across monitored hosts. */
     private val dialLimiter: Semaphore? = null,
+    /**
+     * The wait between connection attempts: ends after the given milliseconds or when the channel
+     * gets a signal (retry now, a network change, the screen coming back), and says whether it was
+     * woken. Tests replace it to see how long the waits are without sitting through them.
+     */
+    private val waitToRetry: suspend (Long, ReceiveChannel<Unit>) -> Boolean = { ms, wake ->
+        withTimeoutOrNull(ms) { wake.receive() } != null
+    },
     private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
@@ -248,6 +257,9 @@ class PocketSession(
     /** False while nobody can see the screen; the polls wait instead of reading it. */
     private val active = MutableStateFlow(true)
 
+    /** How many times a connection has gone live; the retry loop sees by it whether an attempt was up. */
+    @Volatile private var lives = 0
+
     /**
      * True while background alerts want each pane's status kept current. The status reader then
      * also runs with the screen off - it reads a pane once, after which Rex's events keep it - and
@@ -260,7 +272,10 @@ class PocketSession(
         runnerScope = scope
         val job = scope.launch {
             var backoff = MIN_BACKOFF_MS
+            // Failed attempts in a row, for the away cap: a host off all night is tried less and less.
+            var failures = 0
             while (isActive) {
+                val livesBefore = lives
                 try {
                     runConnection()
                 } catch (e: CancellationException) {
@@ -269,7 +284,11 @@ class PocketSession(
                     if (!isActive) break
                     trace("connection ended: " + generateSequence(e as Throwable) { it.cause }.joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" })
                     // A connection that was up starts over from the shortest wait.
-                    if (_state.value.phase == Phase.Live || _state.value.phase == Phase.Reconnecting) backoff = MIN_BACKOFF_MS
+                    if (lives != livesBefore) {
+                        backoff = MIN_BACKOFF_MS
+                        failures = 0
+                    }
+                    failures++
                     _state.update {
                         it.copy(
                             phase = if (it.phase == Phase.Live || it.phase == Phase.Reconnecting) Phase.Reconnecting else Phase.Connecting,
@@ -283,8 +302,12 @@ class PocketSession(
                     }
                     val jitter = if (dialLimiter == null) 0L
                         else kotlin.random.Random.nextLong(0, maxOf(1L, backoff / 4))
-                    val woken = withTimeoutOrNull(backoff + jitter) { retry.receive() } != null
-                    backoff = if (woken) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+                    val woken = waitToRetry(backoff + jitter, retry)
+                    // Away from the screen (background mode) a host that stays down is tried less
+                    // often: a network change, or the screen coming back, wakes the wait at once.
+                    val cap = if (active.value) MAX_BACKOFF_MS else awayBackoffCap(failures)
+                    backoff = if (woken) MIN_BACKOFF_MS else (backoff * 2).coerceAtMost(cap)
+                    if (woken) failures = 0
                 }
             }
         }
@@ -1008,6 +1031,7 @@ class PocketSession(
                         }
                         st.copy(phase = Phase.Live, problem = null, notice = nextNotice)
                     }
+                    lives++
                 }
                 bootstrapped.complete(snapshotSequence)
                 if (!ready.isCompleted) ready.complete(Unit)
@@ -2162,6 +2186,26 @@ class PocketSession(
 private const val MIN_BACKOFF_MS = 400L
 
 private const val MAX_BACKOFF_MS = 8_000L
+
+/**
+ * The longest wait between attempts away from the screen after [failures] failed attempts in a
+ * row: a minute at first, then 5 minutes once the host has been off for about ten minutes, then
+ * 15 minutes after about an hour. A network change and the screen coming back still try at once.
+ */
+internal fun awayBackoffCap(failures: Int): Long = when {
+    failures < AWAY_SLOWER_AFTER -> MAX_AWAY_BACKOFF_MS
+    failures < AWAY_SLOWEST_AFTER -> 5 * 60_000L
+    else -> 15 * 60_000L
+}
+
+/** The longest wait between attempts while the app is away at first: a minute, so a host that is off costs little. */
+private const val MAX_AWAY_BACKOFF_MS = 60_000L
+
+/** About 2 minutes of doubling to the minute, then 8 tries a minute apart. */
+private const val AWAY_SLOWER_AFTER = 18
+
+/** Then 10 tries 5 minutes apart. */
+private const val AWAY_SLOWEST_AFTER = 28
 
 /** Longest wait between the status reader's sweeps; a new pane in a view ends it sooner. */
 private const val STATUS_IDLE_MS = 30_000L

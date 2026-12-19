@@ -171,6 +171,68 @@ class ReconnectStateTest {
             }
         }
     }
+
+    @Test
+    fun theWaitGrowsWhileTheHostStaysDownAndStartsOverOnceItWasLive(): Unit = runBlocking {
+        ReconnectMockRex().use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val waits = CopyOnWriteArrayList<Long>()
+            val session = PocketSession(rex.endpoint, waitToRetry = { ms, _ -> waits += ms; false })
+            val phases = CopyOnWriteArrayList<Phase>()
+            val collector = scope.launch(Dispatchers.Unconfined) { session.state.collect { phases += it.phase } }
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.state.first { it.phase == Phase.Live } }
+                phases.clear()
+
+                // The connection drops and the next 4 handshakes are refused: the phase stays
+                // Reconnecting through them, and each wait is twice the one before.
+                rex.refusals.set(4)
+                rex.dropActiveControl()
+                withTimeout(10_000) {
+                    session.state.first { it.phase == Phase.Live && rex.controlConnections.get() >= 2 }
+                }
+                assertEquals(listOf(400L, 800L, 1_600L, 3_200L, 6_400L), waits.toList())
+                assertFalse("a dropped connection is Reconnecting, not Connecting", Phase.Connecting in phases)
+
+                // It was live again, so the next drop starts over from the shortest wait.
+                rex.dropActiveControl()
+                withTimeout(5_000) {
+                    session.state.first { it.phase == Phase.Live && rex.controlConnections.get() >= 3 }
+                }
+                assertEquals(400L, waits[5])
+            } finally {
+                collector.cancel()
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    /** The production retry loop, with the app away: a minute at most at first, then 5 minutes, then 15. */
+    @Test
+    fun awayTheWaitStopsGrowingAtTheCapForTheFailuresInARow(): Unit = runBlocking {
+        ReconnectMockRex().use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val waits = CopyOnWriteArrayList<Long>()
+            val session = PocketSession(rex.endpoint, waitToRetry = { ms, _ -> waits += ms; false })
+            try {
+                rex.refusals.set(Int.MAX_VALUE)
+                session.setActive(false)
+                session.start(scope)
+                withTimeout(30_000) { while (waits.size < 30) delay(10) }
+
+                // Doubling from 400 ms to the minute (17 failures at most), then up to 5 minutes
+                // (from the 18th failure), then up to 15 (from the 28th).
+                val expected = listOf(400L, 800L, 1_600L, 3_200L, 6_400L, 12_800L, 25_600L, 51_200L) +
+                    List(10) { 60_000L } + listOf(120_000L, 240_000L) + List(8) { 300_000L } + listOf(600_000L, 900_000L)
+                assertEquals(expected, waits.take(30))
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
 }
 
 private class ReconnectMockRex(
@@ -180,6 +242,8 @@ private class ReconnectMockRex(
 ) : Closeable {
     private val server = MockWebServer()
     val controlConnections = AtomicInteger()
+    /** The next control handshakes to refuse with a 503, before accepting one again. */
+    val refusals = AtomicInteger()
     val firstHelloReceived = CompletableDeferred<Unit>()
     val heldSecondBootstrap = CompletableDeferred<() -> Unit>()
     @Volatile var secondRevision: Long = 5
@@ -190,6 +254,7 @@ private class ReconnectMockRex(
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 if (request.path == "/api/control") {
+                    if (refusals.get() > 0 && refusals.getAndDecrement() > 0) return MockResponse().setResponseCode(503)
                     val connIndex = controlConnections.incrementAndGet()
                     return MockResponse().withWebSocketUpgrade(controlListener(connIndex))
                 }
