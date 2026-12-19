@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 
 
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,6 +48,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 
 import androidx.compose.ui.text.TextStyle
@@ -145,6 +150,13 @@ internal fun Field(
     minLines: Int = 1,
     /** What an empty field says inside the box, so it is clear what belongs in it. */
     placeholder: String? = null,
+    /**
+     * The keyboard for what goes in: [KeyboardType.Uri] for an address, [KeyboardType.Ascii] for a
+     * user name. A password field always gets the password keyboard.
+     */
+    keyboardType: KeyboardType = KeyboardType.Text,
+    /** False for what is not prose - an address, a user name - which a keyboard must not "correct". */
+    autoCorrect: Boolean = true,
     /** The keyboard's action key: [ImeAction.Next] moves on, [ImeAction.Done] runs [onDone]. */
     imeAction: ImeAction = ImeAction.Default,
     onDone: (() -> Unit)? = null,
@@ -170,15 +182,16 @@ internal fun Field(
         if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
     }
     Column {
-        Text(hint, color = Colors.muted, fontSize = TextStyles.label)
-        // The placeholder is painted behind the field, which stays the thing that takes the tap.
-        Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        // The hint is the field's name for TalkBack too: it is said with the field, not as a line of its own.
+        Text(hint, color = Colors.muted, fontSize = TextStyles.label, modifier = Modifier.clearAndSetSemantics {})
+        // The placeholder is painted behind the field, which stays the thing that takes the tap. It
+        // wraps rather than being cut off with large text, and the field's box grows to hold it.
+        Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(IntrinsicSize.Min)) {
             if (placeholder != null && field.text.isEmpty()) {
                 Text(
                     placeholder,
                     color = Colors.muted,
                     fontSize = TextStyles.body,
-                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 13.dp),
                 )
             }
@@ -194,7 +207,8 @@ internal fun Field(
                 minLines = minLines,
                 visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+                    keyboardType = if (password) KeyboardType.Password else keyboardType,
+                    autoCorrectEnabled = autoCorrect && !password,
                     imeAction = imeAction,
                 ),
                 keyboardActions = KeyboardActions(
@@ -203,9 +217,10 @@ internal fun Field(
                     onDone = if (onDone != null) { { currentDone.value?.invoke() } } else null,
                     onNext = next?.let { target -> { target.requestFocus() } },
                 ),
-                modifier = Modifier.fillMaxWidth().border(1.dp, Colors.line, RoundedCornerShape(Radius.chip))
+                modifier = Modifier.fillMaxWidth().fillMaxHeight().border(1.dp, Colors.line, RoundedCornerShape(Radius.chip))
                     .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .focusRequester(focus),
+                    .focusRequester(focus)
+                    .semantics { contentDescription = hint },
             )
         }
     }
