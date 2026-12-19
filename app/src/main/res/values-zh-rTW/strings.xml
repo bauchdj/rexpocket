@@ -553,6 +553,17 @@
     <string name="bg_oem">如果手機仍然停止它</string>
     <string name="bg_oem_body">有些手機會在 Android 設定之外自行停止應用程式。dontkillmyapp.com 說明了你的手機要改哪些設定。</string>
 
+    <string name="widget_name">RexPocket 動態</string>
+    <string name="widget_description">每台主機上受阻、失敗、已完成和工作中的程式。</string>
+    <string name="widget_blocked">%1$d 受阻</string>
+    <string name="widget_failed">%1$d 失敗</string>
+    <string name="widget_done">%1$d 已完成</string>
+    <string name="widget_working">%1$d 工作中</string>
+    <string name="widget_updated">更新於 %1$s</string>
+    <string name="widget_stale">背景已關閉 · 數字可能已過時 · %1$s</string>
+    <string name="widget_never">開啟 RexPocket 即可在這裡看到你的主機</string>
+    <string name="widget_no_hosts">沒有已連線的主機</string>
+
     <string name="update_title">更新</string>
     <string name="update_channel">更新通道</string>
     <string name="update_channel_stable">穩定</string>

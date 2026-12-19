@@ -98,6 +98,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   that pane. Needs you offers the same buttons on its rows, and Reply there has a **Compose** button
   for a longer prompt; the quick replies are kept in Settings › Terminal › Quick replies and are in the command
   palette.
+- **Home screen widget.** Per connected host, how many tabs are blocked, failed, done and working,
+  counted as the Activity view counts them, with when they were read. Tap it to open Activity. With
+  background alerts on the counts follow the programs; with them off they are the ones from when the
+  app left the screen, and the widget says so.
 - **Private when you want.** Settings › Security locks the app behind the phone's fingerprint, face or
   screen lock, after the wait you choose, and can block screenshots and the picture in recent apps.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the

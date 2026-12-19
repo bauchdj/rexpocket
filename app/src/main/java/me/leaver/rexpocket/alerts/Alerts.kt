@@ -33,7 +33,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -807,6 +810,7 @@ class AlertActionReceiver : BroadcastReceiver() {
 class WatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var follow: Job? = null
+    private var widget: Job? = null
     private lateinit var connections: Connections
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -839,6 +843,14 @@ class WatchService : Service() {
         if (follow == null) follow = scope.launch {
             connections.states.map { connections.watchLabel() }.distinctUntilChanged().collect { repost() }
         }
+        // The home screen widget's counts follow the hosts' programs while the watch runs, at most
+        // every few seconds: a launcher redraws a widget slowly, and a count is not a call to act.
+        if (widget == null) widget = scope.launch {
+            combine(connections.states, connections.marks.seen) { _, _ -> }.conflate().collect {
+                HomeWidget.update(this@WatchService, connections, background = true)
+                delay(WIDGET_MS)
+            }
+        }
         return START_STICKY
     }
 
@@ -852,6 +864,8 @@ class WatchService : Service() {
     override fun onDestroy() {
         running = false
         scope.cancel()
+        // The widget says from now on that its counts may be stale.
+        runCatching { HomeWidget.update(this, connections, background = false) }
         super.onDestroy()
     }
 
@@ -908,5 +922,8 @@ class WatchService : Service() {
 
         private const val WATCH_ID = 1
         private const val TAG = "RexPocketWatch"
+
+        /** The least time between two writes of the widget's counts. */
+        private const val WIDGET_MS = 3_000L
     }
 }
