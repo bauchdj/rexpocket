@@ -1,7 +1,9 @@
 package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which notification each status, desktop notification and bell makes. */
@@ -171,5 +173,39 @@ class AlertPlannerTest {
         assertEquals("evil", plainText("\u202eevil\u200b"))
         assertNull(plainText(" \n\u0007 "))
         assertEquals("abcd…", plainText("abcdefgh", max = 5))
+    }
+
+    private fun views(vararg tabs: Pair<String, List<String>>) = listOf(
+        SessionView(
+            revision = 1,
+            sessionId = "s",
+            label = "s",
+            activeWindowId = tabs.first().first,
+            windows = tabs.map { (id, blocks) -> WindowInfo(id, id, null, null, blocks.map { BlockInfo(it, it, null, null, null) }) },
+        ),
+    )
+
+    @Test
+    fun aMutedTabsPostsAreSilencedWhateverMadeThem() {
+        val tabs = views("w1" to listOf("a"), "w2" to listOf("b"))
+        val muted = HostBackground().withMuted("w1", true)
+        // A status, a program's own notification and a bell: in a muted tab none of them is raised.
+        val moves = planner.status(mapOf("a" to record("blocked"), "b" to record("error")), away = true, prefs)
+        assertEquals(listOf(post("b", AlertKind.Failed)), moves.filterNot { muted.silences(it, tabs) })
+        now += AlertPlanner.FOLD_MS + 1
+        assertTrue(muted.silences(planner.message("a", away = true, prefs)!!, tabs))
+        assertFalse(muted.silences(planner.message("b", away = true, prefs)!!, tabs))
+        assertTrue(muted.silences(AlertMove.Post("a", AlertKind.Message, loud = true, bell = true), tabs))
+    }
+
+    @Test
+    fun whatAMutedTabHasUpStillGoesAndAPaneNobodyPlacedIsNotMuted() {
+        val tabs = views("w1" to listOf("a"))
+        val muted = HostBackground().withMuted("w1", true)
+        planner.status(mapOf("a" to record("blocked")), away = true, prefs)
+        val cancel = planner.status(emptyMap(), away = true, prefs).single()
+        assertEquals(AlertMove.Cancel("a"), cancel)
+        assertFalse(muted.silences(cancel, tabs))
+        assertFalse(muted.silences(post("elsewhere", AlertKind.Waiting), tabs))
     }
 }
