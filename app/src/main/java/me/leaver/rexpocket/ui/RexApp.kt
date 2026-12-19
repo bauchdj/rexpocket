@@ -150,6 +150,9 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     var creatingHost by remember { mutableStateOf(false) }
     var tailnetDetails by remember { mutableStateOf(false) }
     var confirmTailnetOff by remember { mutableStateOf(false) }
+    var leavingTailnet by remember { mutableStateOf(false) }
+    // A tailnet left from its dialog: the home's snackbar offers to join it again.
+    val tailnetLefts = remember { MutableSharedFlow<TailnetLeft>(extraBufferCapacity = 1) }
     // The hosts a Disconnect of the tailnet took with it: the home's snackbar offers to bring them back.
     val tailnetDisconnects = remember { MutableSharedFlow<List<SavedHost>>(extraBufferCapacity = 1) }
     val disconnectTailnet: () -> Unit = {
@@ -248,6 +251,17 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
         }
         settingsOpen = page != null
     }
+    val accountOps = TailnetAccountOps(
+        switch = model::switchTailnetAccount,
+        // The new account's node asks for a sign-in, and the link opens by itself, as after Join.
+        add = { name ->
+            loginGate.asked(tailnetStage)
+            model.addTailnetAccount(name)
+        },
+        rename = model::renameTailnetAccount,
+        remove = model::removeTailnetAccount,
+        hostsNaming = model::hostsNamingAccount,
+    )
     RexTheme(designMode, terminalThemePreset, textSize, terminalColors) {
         GuideLayer(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
@@ -300,6 +314,13 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                         tailnetOff = tailscale.mode == TailscaleMode.BuiltIn && tailnetUsage.off,
                         tailnetDisconnects = tailnetDisconnects,
                         onTailnetReconnect = { model.connectTailnet(it) },
+                        accountSwitches = model.accountSwitches,
+                        onAccountUndo = model::undoAccountSwitch,
+                        tailnetLefts = tailnetLefts,
+                        onRejoin = model::rejoinTailnet,
+                        otherAccountOf = { host ->
+                            if (tailscale.mode == TailscaleMode.BuiltIn) tailnetUsage.otherAccountOf(host)?.name else null
+                        },
                         onDismissHostNotice = model::dismissHostNotice,
                         onAddHost = { creatingHost = true },
                         onImportHosts = model.hostImport::open,
@@ -493,6 +514,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 HostDialog(
                     initial = editing,
                     tailscale = tailscale,
+                    accounts = tailnetUsage.accounts,
                     existingHosts = hosts,
                     tester = model.hostTester,
                     fromLink = linkedHost,
@@ -534,6 +556,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 onConnect = { model.connectTailnet() },
                 onDisconnect = askDisconnectTailnet,
                 onRestart = model::restartTailnetNode,
+                accountOps = accountOps,
                 onProbe = { openHost?.let { model.probeTailnetPath(it.id) } },
                 onPeer = { peer, saved ->
                     if (saved != null) {
@@ -675,9 +698,18 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                     model.useExternalTailscale()
                     tailscaleOpen = false
                 },
-                onLeave = {
+                onLeave = { leavingTailnet = true },
+            )
+        }
+        if (leavingTailnet) {
+            LeaveTailnetDialog(
+                network = tailscale.backend.displayName,
+                hosts = tailnetUsage.hosts,
+                onDismiss = { leavingTailnet = false },
+                onLeave = { forgetSignIn ->
                     loginGate.cancel()
-                    model.leaveTailnet()
+                    tailnetLefts.tryEmit(model.leaveTailnet(forgetSignIn))
+                    leavingTailnet = false
                     tailscaleOpen = false
                 },
             )

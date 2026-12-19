@@ -602,6 +602,48 @@
     <string name="tailnet_alert_failed">%1$s stopped working</string>
     <string name="tailnet_alert_failed_body">Hosts on it cannot be reached. Tap to open RexPocket and try again.</string>
     <string name="host_parked_tailnet_off">%1$s is off</string>
+    <string name="host_parked_other_account">On account %1$s</string>
+    <string name="tailnet_group_accounts">Accounts</string>
+    <string name="tailnet_account_in_use">In use</string>
+    <string name="tailnet_account_add">Add an account</string>
+    <string name="tailnet_account_add_action">Add and switch</string>
+    <string name="tailnet_account_sign_in_note">%1$s starts again on the new account and asks you to sign in.</string>
+    <string name="tailnet_account_key_note">%1$s starts again on the new account; join it with its key in Tailnet settings.</string>
+    <string name="tailnet_account_name">Name</string>
+    <string name="tailnet_account_use">Use this account</string>
+    <string name="tailnet_account_switch_body">The tailnet starts again on this account.</string>
+    <plurals name="tailnet_account_switch_hosts">
+        <item quantity="one">The tailnet starts again on this account. %2$s disconnects, and comes back on it unless it is on another account.</item>
+        <item quantity="other">The tailnet starts again on this account. %2$s disconnect, and come back on it unless they are on another account.</item>
+    </plurals>
+    <string name="tailnet_account_remove">Remove</string>
+    <string name="tailnet_account_remove_title">Remove %1$s?</string>
+    <string name="tailnet_account_remove_body">Its sign-in on this phone is deleted.</string>
+    <plurals name="tailnet_account_remove_hosts">
+        <item quantity="one">%2$s is on it, and follows the account in use from then on.</item>
+        <item quantity="other">%2$s are on it, and follow the account in use from then on.</item>
+    </plurals>
+    <string name="tailnet_account_label">Tailnet account</string>
+    <string name="tailnet_account_follow">The one in use</string>
+    <string name="tailnet_account_remove_in_use">In use: switch to another account first to remove it.</string>
+    <string name="tailnet_account_remove_only">The only account: add another to remove it, or leave the tailnet and forget its sign-in.</string>
+    <string name="tailnet_leave_title">Leave %1$s?</string>
+    <string name="tailnet_leave_body">This phone stops being a device on it, and hosts on it can\'t be reached until you join again.</string>
+    <plurals name="tailnet_leave_hosts">
+        <item quantity="one">%2$s is connected through it and disconnects.</item>
+        <item quantity="other">%2$s are connected through it and disconnect.</item>
+    </plurals>
+    <string name="tailnet_leave_forget">Forget the sign-in on this phone</string>
+    <string name="tailnet_leave_forget_body">Joining %1$s again asks you to sign in.</string>
+    <string name="tailnet_leave_and_forget">Leave and forget sign-in</string>
+    <string name="tailnet_left">Left %1$s</string>
+    <string name="tailnet_left_forgot">Left %1$s and forgot its sign-in</string>
+    <string name="tailnet_rejoin">Rejoin</string>
+    <string name="tailnet_switched_to">Switched %1$s to %2$s</string>
+    <plurals name="tailnet_switched_hosts">
+        <item quantity="one">%1$d host disconnected</item>
+        <item quantity="other">%1$d hosts disconnected</item>
+    </plurals>
     <string name="home_disconnected">Disconnected %1$s</string>
     <string name="action_reconnect">Reconnect</string>
     <string name="bg_android_stopped">Android stopped background mode</string>

@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -26,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +55,7 @@ import me.leaver.rexpocket.core.PeerLink
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetPeer
+import me.leaver.rexpocket.core.TailnetProfile
 import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.needsAttention
 import me.leaver.rexpocket.core.TailnetPolicy
@@ -383,6 +388,7 @@ internal fun TailnetSheet(
     onRestart: () -> Unit,
     onProbe: () -> Unit,
     onPeer: (TailnetPeer, SavedHost?) -> Unit,
+    accountOps: TailnetAccountOps,
 ) {
     val context = LocalContext.current
     val network = backend.displayName
@@ -391,6 +397,7 @@ internal fun TailnetSheet(
         clipboardSet(context, text)
         toast(context, copied)
     }
+    var accountEdit by remember { mutableStateOf<String?>(null) }
     ActionSheet(onDismiss = onDismiss, title = network) {
         Group(stringResource(R.string.tailnet_section_this_phone), icons = false) {
             val (dot, detail) = when {
@@ -436,6 +443,7 @@ internal fun TailnetSheet(
             }
             SheetItem(stringResource(R.string.action_tailnet_settings), onClick = onSettings)
         }
+        if (backend.accounts) AccountsGroup(usage) { accountEdit = it }
         val peers = status.peers.sortedWith(
             compareBy<TailnetPeer>(
                 { p -> if (hosts.any { p.answersTo(it.host) }) 0 else 1 },
@@ -461,6 +469,7 @@ internal fun TailnetSheet(
                 )
             }
         }
+        accountEdit?.let { edit -> TailnetAccountDialog(backend, usage, accountOps, edit) { accountEdit = null } }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -475,7 +484,14 @@ data class TailnetUsage(
     val lingerUntil: Long? = null,
     /** The hosts connected through it now. */
     val hosts: List<SavedHost> = emptyList(),
-)
+    /** The accounts of its backend, and the id of the one it runs. */
+    val accounts: List<TailnetProfile> = emptyList(),
+    val account: String = "",
+) {
+    /** The account [host] names when it is not the one running, or null. */
+    fun otherAccountOf(host: SavedHost): TailnetProfile? =
+        accounts.firstOrNull { it.id == host.tailnetProfile && it.id != account }.takeIf { host.viaTailscale }
+}
 
 /** "Used by 2 hosts", or when it waits out its linger "No host uses it · stops in 4 minutes"; null otherwise. */
 @Composable
@@ -512,6 +528,48 @@ internal fun TailnetDisconnectDialog(network: String, hosts: List<SavedHost>, on
         },
         confirmButton = {
             TextButton(onClick = onDisconnect) { Text(stringResource(R.string.action_disconnect), color = Colors.danger) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) } },
+    )
+}
+
+/**
+ * Leave tailnet's confirm: what leaving does, the hosts connected through it that disconnect with
+ * it, and Forget the sign-in on this phone, after which joining again asks for one. [onLeave] is
+ * told whether to forget it.
+ */
+@Composable
+internal fun LeaveTailnetDialog(network: String, hosts: List<SavedHost>, onDismiss: () -> Unit, onLeave: (forgetSignIn: Boolean) -> Unit) {
+    var forget by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = { Text(stringResource(R.string.tailnet_leave_title, network), color = Colors.ink) },
+        text = {
+            Column {
+                Text(stringResource(R.string.tailnet_leave_body), color = Colors.muted)
+                if (hosts.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(pluralStringResource(R.plurals.tailnet_leave_hosts, hosts.size, hosts.size, hostNames(hosts)), color = Colors.muted)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = forget, role = Role.Checkbox) { forget = it },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = forget, onCheckedChange = null)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(stringResource(R.string.tailnet_leave_forget), color = Colors.ink, fontSize = TextStyles.body)
+                        Text(stringResource(R.string.tailnet_leave_forget_body, network), color = Colors.muted, fontSize = TextStyles.label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onLeave(forget) }) {
+                Text(stringResource(if (forget) R.string.tailnet_leave_and_forget else R.string.tailscale_leave), color = Colors.danger)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) } },
     )
