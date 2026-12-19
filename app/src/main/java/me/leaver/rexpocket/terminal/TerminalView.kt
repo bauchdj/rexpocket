@@ -21,6 +21,8 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.OverScroller
+import androidx.core.view.ViewCompat
+import me.leaver.rexpocket.R
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -248,6 +250,9 @@ internal class TerminalView(context: Context) : View(context) {
         },
     )
 
+    /** The lines TalkBack reads; see [TerminalAccessibility]. */
+    internal val access = TerminalAccessibility(this)
+
     init {
         // Typing goes through TerminalImeView, which sits under this view: its own input connection
         // would answer the keyboard with no text type at all.
@@ -255,7 +260,30 @@ internal class TerminalView(context: Context) : View(context) {
         isFocusableInTouchMode = false
         isLongClickable = true
         measureFont()
+        // TalkBack reads the pane line by line, and the output that comes while it listens there.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = context.getString(R.string.terminal_a11y_label)
+        ViewCompat.setAccessibilityDelegate(this, access)
     }
+
+    /** What the pane shows now, for [access]. */
+    internal fun screenFrame(): TerminalFrame? = selection?.frame ?: currentFrame()
+
+    /** A row's height in pixels, for [access]. */
+    internal val rowHeight: Float get() = cellHeight
+
+    /**
+     * TalkBack's double tap on the pane, or on a line of it. It cannot make the gesture the keyboard
+     * setting waits for, so it does what that gesture does.
+     */
+    override fun performClick(): Boolean {
+        super.performClick()
+        (onTap ?: onDoubleTap)?.invoke()
+        return true
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+        access.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
     /**
      * True while a keyboard other than the screen's is attached. The pane then takes the focus - it
@@ -315,7 +343,7 @@ internal class TerminalView(context: Context) : View(context) {
         callback(bottomRow, cellHeight)
     }
 
-    private fun hiddenTopPx(frame: TerminalFrame): Float {
+    internal fun hiddenTopPx(frame: TerminalFrame): Float {
         return viewportHiddenTopPx(
             frameRows = frame.rows,
             contentBottomRow = frame.contentBottomRow(),
@@ -378,6 +406,7 @@ internal class TerminalView(context: Context) : View(context) {
         drawHandles(canvas)
         canvas.restoreToCount(checkpoint)
         drawScrollbar(canvas, frame)
+        access.screenChanged(frame)
     }
 
     /**
@@ -836,6 +865,7 @@ internal class TerminalView(context: Context) : View(context) {
         clearSelection()
         dropBitmaps()
         scroller.abortAnimation()
+        access.release()
         super.onDetachedFromWindow()
     }
 

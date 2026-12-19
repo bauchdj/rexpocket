@@ -159,6 +159,18 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun concealedTextReadsAsSpacesWhereTheCellsAreHidden() {
+        val frame = terminal(20, 2, "ab \u001b[8msecret\u001b[0m cd\r\n\u001b[8msecret\u001b[0m").frameOf()
+
+        assertTrue(frame.flags[frame.index(3, 0)] and TerminalFrame.FLAG_INVISIBLE != 0)
+        // The cells stay where they are: the words around them do not run together.
+        assertEquals("ab        cd", frame.rowText(0, hideConcealed = true).trimEnd())
+        assertEquals("", frame.rowText(1, hideConcealed = true).trimEnd())
+        // Selecting and copying still see the text.
+        assertEquals("ab secret cd", frame.rowText(0).trimEnd())
+    }
+
+    @Test
     fun aSnapshotFromRexRestoresThePaneAndTheStreamAfterItContinuesIt() {
         val stream = javaClass.getResourceAsStream("/rex-stream.bin")!!.readBytes()
         // Real stream from a Rex server: its first 1260 bytes are the GHOSTSNP snapshot.
