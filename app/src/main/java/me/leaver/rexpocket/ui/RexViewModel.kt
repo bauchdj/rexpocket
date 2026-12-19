@@ -13,6 +13,7 @@ import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
@@ -306,7 +307,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
     val keyBarCtrlC = MutableStateFlow(store.keyBarCtrlC())
-    val keyboardDoubleTap = MutableStateFlow(store.keyboardDoubleTap())
+    val gestures = MutableStateFlow(store.gestures())
     private var foreground = true
     val tailnetError: StateFlow<String?> = connections.tailnetError
 
@@ -409,9 +410,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         keyBarCtrlC.value = choice
     }
 
-    fun setKeyboardDoubleTap(enabled: Boolean) {
-        store.setKeyboardDoubleTap(enabled)
-        keyboardDoubleTap.value = enabled
+    fun setGestures(settings: GestureSettings) {
+        store.setGestures(settings)
+        gestures.value = settings
     }
 
     /** Settings › Security: the app lock and the screenshot block, both off until turned on. */

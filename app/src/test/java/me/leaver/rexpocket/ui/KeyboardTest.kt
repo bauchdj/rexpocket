@@ -293,4 +293,19 @@ class KeyboardTest {
             ),
         )
     }
+
+    @Test
+    fun `full screen hides the terminal chrome whatever the keyboard does`() {
+        for (resize in listOf(false, true)) for (ime in listOf(false, true)) for (dock in listOf(false, true)) {
+            assertTrue(
+                shouldHideTerminalChrome(
+                    resizeOnKeyboard = resize,
+                    imeVisible = ime,
+                    imeBottomPx = if (ime) 1000 else 0,
+                    dock = dock,
+                    fullScreen = true,
+                ),
+            )
+        }
+    }
 }

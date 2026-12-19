@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
+import android.view.ViewConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -37,8 +38,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.DoubleTapAction
+import me.leaver.rexpocket.core.GestureSettings
+import me.leaver.rexpocket.core.LongPressAction
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.TextScale
+import me.leaver.rexpocket.core.keyboardAfterDoubleTap
+import me.leaver.rexpocket.core.keyboardAfterTap
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.terminal.SnapshotStream
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -97,8 +103,12 @@ internal fun TerminalPane(
     voiceTyping: Boolean = false,
     /** Whether the keyboard may autocorrect terminal input. */
     autocorrect: Boolean = true,
-    /** Double-tap the terminal pane to show the software keyboard. */
-    keyboardDoubleTap: Boolean = false,
+    /** What a tap, a double tap and a long press on the pane do, and how long each one takes. */
+    gestures: GestureSettings = GestureSettings(),
+    /** True in full screen, where the key bar and its keyboard key are gone. */
+    fullScreen: Boolean = false,
+    /** Goes in or out of full screen, for a gesture set to do that. */
+    onFullScreen: () -> Unit = {},
     /** A horizontal swipe across the pane: forward means towards the next pane. */
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     /** Ctrl+Shift+P from a keyboard: the key the screen takes for its command palette. */
@@ -229,13 +239,45 @@ internal fun TerminalPane(
     LaunchedEffect(hardwareKeyboard) {
         if (hardwareKeyboard && !keyboard.hasFocus()) pane.requestFocus()
     }
-    // Terminal taps follow the keyboard activation setting. In double-tap mode, a single tap stays
-    // available to mouse-aware programs; a double tap opens the software keyboard.
+    // A tap on the pane is a tap on its text: by default it raises the keyboard, which the pane
+    // never asks for itself. What each gesture does is the person's choice (Settings › Keyboard ›
+    // Terminal controls); a program that reads the mouse gets its click on every tap regardless.
+    //
+    // Unless the person asked to wait, a tap acts at once even when a double tap is listened for, so
+    // the first tap of a double tap may have moved the keyboard by the time the second lands; the
+    // double tap then sets it from where it was before that first tap.
+    val taps = remember { TapMemory() }
+    val currentFullScreen = rememberUpdatedState(onFullScreen)
+    val currentGestures = rememberUpdatedState(gestures)
+    val inFullScreen = rememberUpdatedState(fullScreen)
+    val viewConfig = remember(context) { ViewConfiguration.get(context) }
     SideEffect {
         keyboard.pane = pane
         keyboard.onModifiedCommit = { text -> currentTyped.value(text.toByteArray(Charsets.UTF_8), input::flush) }
-        pane.onTap = if (keyboardDoubleTap) null else ({ keyboard.showIme() })
-        pane.onDoubleTap = if (keyboardDoubleTap) ({ keyboard.showIme() }) else null
+        pane.gestureTiming = gestures.timing(
+            systemDoubleTapMs = ViewConfiguration.getDoubleTapTimeout(),
+            systemLongPressMs = ViewConfiguration.getLongPressTimeout(),
+            touchSlop = viewConfig.scaledTouchSlop.toFloat(),
+            doubleTapSlop = viewConfig.scaledDoubleTapSlop.toFloat(),
+        )
+        pane.onTap = {
+            val up = keyboard.imeUp()
+            taps.keyboardUpBeforeTap = up
+            keyboardAfterTap(currentGestures.value.tap, up, inFullScreen.value)?.let { keyboard.setIme(it) }
+        }
+        pane.onDoubleTap = if (gestures.doubleTap == DoubleTapAction.Nothing) null else {
+            { firstTapActed ->
+                val action = currentGestures.value.doubleTap
+                val before = if (firstTapActed) taps.keyboardUpBeforeTap else keyboard.imeUp()
+                keyboard.setIme(keyboardAfterDoubleTap(before, action))
+                if (action == DoubleTapAction.FullScreen) currentFullScreen.value()
+            }
+        }
+        pane.onLongPress = when (gestures.longPress) {
+            LongPressAction.Select -> null
+            LongPressAction.FullScreen -> { { currentFullScreen.value() } }
+            LongPressAction.Keyboard -> { { keyboard.setIme(!keyboard.imeUp()) } }
+        }
     }
     // Published before the terminal view exists, so the key row can raise the keyboard at once.
     LaunchedEffect(keyboard) { currentKeyboard.value(keyboard) }
@@ -454,6 +496,17 @@ internal suspend fun collectTerminalFeeds(
     } finally {
         withContext(NonCancellable + ioDispatcher) { snapshots?.close() }
     }
+}
+
+/** What the pane remembers from one tap to the next; plain fields, since nothing draws from them. */
+private class TapMemory {
+    /** Whether the keyboard was up before the last tap moved it. */
+    var keyboardUpBeforeTap = false
+}
+
+/** Raises the keyboard for the pane, or puts it away. */
+private fun TerminalImeView.setIme(up: Boolean) {
+    if (up) showIme() else hideIme()
 }
 
 /** Sends what the emulator produces, and reports its grid, through the screen's callbacks. */
