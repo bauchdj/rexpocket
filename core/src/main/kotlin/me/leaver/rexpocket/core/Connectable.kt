@@ -84,6 +84,33 @@ fun TailnetStage.linkState(): LinkState = when (this) {
     TailnetStage.Stopped, is TailnetStage.Failed -> LinkState.Failed
 }
 
+/** What a tap on a Quick Settings tile does; see [tileTap]. */
+enum class TileTap {
+    /** The tile has nothing to connect, or what it had is gone: the picker. */
+    Pick,
+
+    /** A sign-in is done in the app: the page that has it. */
+    SignIn,
+
+    /** Tried again now, as the page's Retry now does. */
+    Retry,
+    Connect,
+
+    /** A tailnet that hosts are connected through: asked first, in the app, naming them. */
+    ConfirmOff,
+    Disconnect,
+}
+
+/** What a tap on a tile does: [item] is what it is bound to, null when it is not or it is gone. */
+fun tileTap(item: Connectable?, state: LinkState, hostsThrough: Int): TileTap = when {
+    item == null -> TileTap.Pick
+    state == LinkState.NeedsSignIn -> TileTap.SignIn
+    state == LinkState.Failed -> TileTap.Retry
+    state == LinkState.Off -> TileTap.Connect
+    item.kind == ConnectableKind.Tailnet && hostsThrough > 0 -> TileTap.ConfirmOff
+    else -> TileTap.Disconnect
+}
+
 /**
  * One tailnet's choices. [use] and [lingerMs] (null: never stop) say when it is up while the app is
  * open; [keep] what it does while the app is away; [notify] whether it tells the person, while
