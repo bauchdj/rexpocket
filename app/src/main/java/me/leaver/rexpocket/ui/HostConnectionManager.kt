@@ -12,6 +12,8 @@ import me.leaver.rexpocket.core.AlertPlanner
 import me.leaver.rexpocket.core.AttentionLedger
 import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.ConnectStep
+import me.leaver.rexpocket.core.HostDialer
+import me.leaver.rexpocket.core.HostRoute
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -25,6 +27,12 @@ internal class HostConnection(val target: SavedHost, cached: List<ListedSession>
         internal set
     var session: PocketSession? = null
     var sshTunnel: SshTunnel? = null
+
+    /** With other addresses to try: the addresses and their transports, closed with the connection. */
+    var dialer: HostDialer? = null
+
+    /** The address the connection uses now, or tries next; null before the first dial and for a host with one address. */
+    val route = MutableStateFlow<HostRoute?>(null)
     var connectJob: Job? = null
     var sessionJob: Job? = null
     var watch: Job? = null
@@ -125,6 +133,7 @@ internal class HostConnectionManager(
                 c.session?.stop()
             } finally {
                 c.sshTunnel?.close()
+                c.dialer?.close()
             }
         }
         pending[id] = job

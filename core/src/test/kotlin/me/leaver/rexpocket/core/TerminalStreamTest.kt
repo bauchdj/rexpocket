@@ -48,7 +48,7 @@ class TerminalStreamTest {
                 val view = parseView(control.call("session.attach", JSONObject().put("session_id", sessionId)).getJSONObject("view"))
                 val block = view.focusedBlock()!!.id
 
-                val stream = TerminalStream(endpoint, { RexClient.defaultHttp() }) {
+                val stream = TerminalStream({ endpoint }, { RexClient.defaultHttp() }) {
                     control.call(
                         "data.connect",
                         JSONObject()
@@ -138,7 +138,7 @@ class TerminalStreamTest {
                 val trace: (String) -> Unit = {
                     if (it.startsWith("stream dropped") || it.startsWith("stream failed")) drops.incrementAndGet()
                 }
-                val stream = TerminalStream(endpoint, { RexClient.defaultHttp() }, trace) {
+                val stream = TerminalStream({ endpoint }, { RexClient.defaultHttp() }, trace) {
                     // The first ticket is one Rex never issued, so that connection is refused.
                     if (tickets.getAndIncrement() == 0) {
                         Base64.getUrlEncoder().encodeToString(ByteArray(16) { 7 })

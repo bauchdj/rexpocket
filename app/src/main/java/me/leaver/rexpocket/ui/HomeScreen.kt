@@ -463,7 +463,7 @@ internal fun HomeScreen(
                             HostHeader(
                                 host = host,
                                 live = connected,
-                                status = if (connected) phaseText(state.copy(phase = displayPhase)) else null,
+                                status = if (connected) hostStatusText(host, state.copy(phase = displayPhase)) else null,
                                 parked = if (!connected && tailnetOff && host.viaTailscale) {
                                     stringResource(R.string.host_parked_tailnet_off, tailnetBackend.displayName)
                                 } else null,

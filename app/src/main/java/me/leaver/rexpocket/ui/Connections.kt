@@ -53,12 +53,17 @@ import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.NotReadyException
 import me.leaver.rexpocket.core.BellMove
 import me.leaver.rexpocket.core.HostBackground
+import me.leaver.rexpocket.core.HostDialer
+import me.leaver.rexpocket.core.HostRoute
+import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.PaneSignal
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.Problem
+import me.leaver.rexpocket.core.ProblemException
 import me.leaver.rexpocket.core.RexClient
+import me.leaver.rexpocket.core.RouteCursor
 import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
@@ -448,23 +453,25 @@ internal class Connections private constructor(private val app: Application) {
         if (next != now) store.setConnectedHosts(next)
     }
 
-    fun usesBuiltInTailscale(target: SavedHost?): Boolean =
-        target != null && tailnetRoute(target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
+    /** Whether [c] goes through the built-in node now: by the address in use, or by its own before one is. */
+    fun usesBuiltInTailscale(c: HostConnection): Boolean =
+        tailnetRoute(c.route.value?.viaTailnet ?: c.target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
 
     fun probeTailnetPath(hostId: String) {
         val c = registry[hostId] ?: return
-        if (!usesBuiltInTailscale(c.target)) return
+        if (!usesBuiltInTailscale(c)) return
         c.pathJob?.cancel()
+        val host = c.route.value?.endpoint?.host ?: c.target.host
         c.pathJob = scope.launch {
             val path = try {
-                withContext(Dispatchers.IO) { nodeFor(tailscale.value).probePath(c.target.host) }
+                withContext(Dispatchers.IO) { nodeFor(tailscale.value).probePath(host) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 TailnetPath.Unreachable(e.message ?: "Path probe failed")
             }
             if (!registry.publishPath(c, path)) return@launch
-            Diagnostics.event(CONN_TAG, "tailnet path to ${c.target.host}: $path")
+            Diagnostics.event(CONN_TAG, "tailnet path to $host: $path")
         }
     }
 
@@ -496,7 +503,7 @@ internal class Connections private constructor(private val app: Application) {
         foreground.value = visible
         screenSeen = true
         if (visible) settledAway.value = false
-        val builtInTailnet = registry.values.any { usesBuiltInTailscale(it.target) }
+        val builtInTailnet = registry.values.any { usesBuiltInTailscale(it) }
         if (leaving && builtInTailnet) nodeFor(tailscale.value).leave()
         if (returning && builtInTailnet) scope.launch(Dispatchers.IO) { nodeFor(tailscale.value).returned() }
         registry.values.forEach { it.session?.setActive(visible) }
@@ -621,6 +628,13 @@ internal class Connections private constructor(private val app: Application) {
         parked.remove(target.id)
         remember(target.id, connected = true)
         val previousSession = store.lastSession(target.id)
+        val last = store.lastRoute(target.id)
+        val routes = target.routes(last?.first, last?.second ?: 0)
+        // A host with other addresses is dialed address by address; one address is the plain path below.
+        if (routes.size > 1) {
+            startRoutes(c, routes, cached, previousSession)
+            return c
+        }
         val settings = storedTailscale()
         val endpoint = target.endpoint()
         val tailnet = tailnetRoute(target.viaTailscale, settings.mode, settings.enabled)
@@ -749,14 +763,138 @@ internal class Connections private constructor(private val app: Application) {
                 trace = trace,
                 dialLimiter = registry.dialLimiter,
             )
-            c.session = s
-            c.ready.complete(s)
-            s.setActive(foreground.value)
-            s.setWatching(Alerts.enabled.value)
-            c.sessionJob = s.start(scope, previousSession)
-            c.watch = scope.launch { follow(c, s) }
+            launchSession(c, s, previousSession)
         }
         return c
+    }
+
+    private fun launchSession(c: HostConnection, s: PocketSession, previousSession: String?) {
+        c.session = s
+        c.ready.complete(s)
+        s.setActive(foreground.value)
+        s.setWatching(Alerts.enabled.value)
+        c.sessionJob = s.start(scope, previousSession)
+        c.watch = scope.launch { follow(c, s) }
+    }
+
+    /**
+     * Connects a host that has other addresses: one session whose dials go through [routes] in turn,
+     * the host's own first (or the one that worked last, while that is recent). An address that
+     * cannot be reached moves the session on to the next at once, and the tailnet node is started for
+     * an address only when it is dialed. The address that connected is remembered for the next time.
+     */
+    private fun startRoutes(c: HostConnection, routes: List<HostRoute>, cached: List<ListedSession>, previousSession: String?) {
+        val target = c.target
+        val cursor = RouteCursor(routes) { route ->
+            store.setLastRoute(target.id, route.key, System.currentTimeMillis())
+            c.route.value = route
+        }
+        c.route.value = cursor.current
+        Diagnostics.event(
+            CONN_TAG,
+            "connect ${cursor.current.endpoint.label()} with ${routes.size - 1} other addresses, " +
+                "${if (cursor.current.main) "its own first" else "the last that worked first"} ssh=${target.viaSsh}",
+        )
+        registry.publish(c, PocketState(phase = Phase.Connecting, endpointLabel = cursor.current.endpoint.label(), sessions = cached))
+        c.connectJob = scope.launch {
+            nodeGate.awaitClosed()
+            if (!registry.awaitPriorTeardown(c)) return@launch
+            val opened = if (target.viaSsh) {
+                // The secrets are opened here, off the main thread, now that a connection asks for them.
+                withContext(Dispatchers.IO) { store.withSecrets(target) }
+            } else {
+                target
+            }
+            if (opened.secretsUnreadable) {
+                // Dialing without the secret would only be refused: say what is wrong. A retry asks the keystore again.
+                Diagnostics.event(CONN_TAG, "a saved SSH secret could not be opened from the keystore")
+                registry.publish(c, PocketState(
+                    phase = Phase.Failed, endpointLabel = cursor.current.endpoint.label(), sessions = cached,
+                    problem = Problem(Trouble.SshSecretUnreadable, null),
+                ))
+                c.ready.completeExceptionally(NotReadyException("A saved SSH secret could not be opened from the keystore"))
+                return@launch
+            }
+            val trace = { line: String -> if (BuildConfig.DEBUG) Log.i(CONN_TAG, line) }
+            // Every SSH address is checked against the one host key the person confirmed for the host.
+            val dialer = HostDialer(
+                cursor,
+                sshSettings = { route, socksPort ->
+                    if (!route.endpoint.viaSsh) null
+                    else SshSettings(
+                        host = route.endpoint.host,
+                        port = route.endpoint.port,
+                        user = route.endpoint.sshUser.orEmpty(),
+                        credentials = SshCredentials(
+                            password = opened.sshPassword.takeIf { it.isNotEmpty() },
+                            privateKey = opened.sshPrivateKey.takeIf { it.isNotEmpty() },
+                            passphrase = opened.sshPassphrase.takeIf { it.isNotEmpty() },
+                        ),
+                        hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
+                        socksPort = socksPort,
+                    )
+                },
+                trace = trace,
+            ).also { c.dialer = it }
+            // What `rex client ls` shows for this phone: the build's own version, never a constant.
+            val clientInfo = ClientInfo(version = BuildConfig.VERSION_NAME)
+            val s = PocketSession(
+                target.mainRoute().endpoint,
+                httpFactory = dialer::http,
+                clientFactory = { dialer.client(ClientOpen.API_REVISION, clientInfo) },
+                // Uploads reserve a file on their own revision-11 connection, over the same address.
+                uploadClientFactory = { dialer.client(FileUpload.API_REVISION, clientInfo) },
+                clientOpen = ClientOpen(
+                    endpoint = { cursor.current.endpoint },
+                    httpFactory = dialer::http,
+                    directory = clientOpener.directory,
+                    openUrl = clientOpener::openUrl,
+                    openFile = clientOpener::openFile,
+                    beforeOpen = clientOpener::checkCanOpen,
+                ),
+                routes = cursor,
+                prepare = { route ->
+                    c.route.value = route
+                    Diagnostics.event(CONN_TAG, "dial ${route.endpoint.label()} (${routes.indexOf(route) + 1} of ${routes.size})")
+                    dialer.setSocksPort(route, readyTailnetFor(route))
+                },
+                cachedSessions = cached,
+                trace = trace,
+                dialLimiter = registry.dialLimiter,
+            )
+            launchSession(c, s, previousSession)
+        }
+    }
+
+    /**
+     * Readies the tailnet for [route] as a connection does for its host, and returns the node's
+     * SOCKS port, or 0 for an address on the phone's own network. A failure is the problem of the
+     * connection, which then moves on to the next address.
+     */
+    private suspend fun readyTailnetFor(route: HostRoute): Int {
+        val settings = storedTailscale()
+        when (tailnetRoute(route.viaTailnet, settings.mode, settings.enabled)) {
+            TailnetRoute.Direct -> return 0
+            TailnetRoute.NeedsBuiltInJoin -> throw ProblemException(Problem(Trouble.TailnetNotJoined, null))
+            TailnetRoute.BuiltIn -> Unit
+        }
+        val port = try {
+            ensureTailnet(settings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ProblemException(Problem(Trouble.Tailnet, e.message))
+        }
+        val node = nodeFor(settings)
+        val settled = withTimeoutOrNull(NODE_READY_MS) {
+            node.status.first {
+                it.backendState in setOf("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped")
+            }
+        }
+        if (settled?.backendState == "Running" && !node.awaitPeer(route.endpoint.host, PEER_READY_MS)) {
+            Diagnostics.event(CONN_TAG, "${route.endpoint.host} is not in the netmap yet; dialing anyway")
+        }
+        return port
     }
 
     private suspend fun follow(c: HostConnection, s: PocketSession) = coroutineScope {
