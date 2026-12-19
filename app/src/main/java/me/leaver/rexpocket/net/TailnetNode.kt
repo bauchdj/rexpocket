@@ -1,0 +1,123 @@
+package me.leaver.rexpocket.net
+
+import android.content.Context
+import kotlinx.coroutines.flow.StateFlow
+import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetPath
+
+/** What a node reports about itself: its own state machine. */
+data class TailscaleStatus(
+    val backendState: String = "",
+    val text: String = "",
+    val authUrl: String = "",
+    val networkName: String = "",
+    /** The node printed a login link that is not HTTPS; the app does not open it. */
+    val loginLinkRejected: Boolean = false,
+)
+
+/** What a node is started with. Each backend takes its own credential and settings. */
+sealed interface TailnetConfig {
+    val hostname: String
+
+    /**
+     * Whether [other] is the same node: the same settings, whatever credential it was started with.
+     * A credential that was used once to join is not a reason to start the node again.
+     */
+    fun sameNode(other: TailnetConfig): Boolean = this == other
+}
+
+/**
+ * What the user filled in for the built-in Tailscale node: an auth key is optional, the login is
+ * otherwise interactive. [controlUrl] is a custom control server, blank for Tailscale's own.
+ */
+data class TailscaleConfig(
+    val authKey: String,
+    override val hostname: String,
+    val controlUrl: String = "",
+) : TailnetConfig
+
+class TailnetException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * A network node the app runs itself, and the SOCKS5 proxy on loopback that dials through it. The
+ * Rex connection of a host on the tailnet is pointed at that proxy. Only one node runs at a time.
+ */
+interface TailnetNode {
+    /** Live node state, so the home screen can say whether it still needs a login. */
+    val status: StateFlow<TailscaleStatus>
+
+    /** Port of the local SOCKS5 proxy while the node runs, 0 otherwise. */
+    val proxyPort: Int
+
+    /** Whether the node can route to [host] yet: an address always, a name once the netmap lists it. */
+    fun knows(host: String): Boolean
+
+    /** Waits until [knows] says yes, for at most [timeoutMs]; true when it did. */
+    suspend fun awaitPeer(host: String, timeoutMs: Long): Boolean
+
+    /** How this phone's node reaches [host]. Blocking: call from an IO dispatcher. */
+    fun probePath(host: String): TailnetPath
+
+    /**
+     * Tells the node its network changed under it, so it finds its paths again at once. [reason]
+     * says which change it was, for the report.
+     */
+    fun resetNetwork(reason: String)
+
+    /** The app left the screen: remember the network the node's paths were found on. */
+    fun leave()
+
+    /** The app is back: the node finds its paths again only if the network moved while it was away. */
+    fun returned()
+
+    /** Starts the node for [config] and returns the SOCKS5 port, or reuses the running one. Blocking. */
+    fun start(config: TailnetConfig): Int
+
+    /** Stops the node and its proxy. */
+    fun stop()
+
+    /** Stops the node off the caller's thread; closing it can talk to the control plane. */
+    fun stopAsync()
+}
+
+/**
+ * One backend the app can run: its [node], and whether this build has it. A backend whose library
+ * was left out of the build is still listed, so a choice stored by another build has a node to
+ * stop, but it is not offered.
+ */
+class TailnetEntry(
+    val backend: TailnetBackend,
+    val node: TailnetNode,
+    val available: () -> Boolean = { true },
+)
+
+/**
+ * The nodes the app can run, one per backend. [of] is the one place a backend is registered; a
+ * test hands in its own, since the real nodes need the Go library, which only a phone loads.
+ */
+class TailnetNodes(entries: List<TailnetEntry>) {
+    private val byBackend: Map<TailnetBackend, TailnetEntry> = entries.associateBy { it.backend }
+
+    init {
+        require(TailnetBackend.Tailscale in byBackend) { "the Tailscale node is always registered" }
+    }
+
+    /** The node of [backend]; one that is not registered falls back to Tailscale. */
+    operator fun get(backend: TailnetBackend): TailnetNode =
+        (byBackend[backend] ?: byBackend.getValue(TailnetBackend.Tailscale)).node
+
+    /** Every registered backend, in [TailnetBackend] order. */
+    val registered: List<TailnetBackend> get() = TailnetBackend.entries.filter { it in byBackend }
+
+    /** The backends this build can run, in [TailnetBackend] order. */
+    val available: List<TailnetBackend> get() = registered.filter { byBackend.getValue(it).available() }
+
+    /** Every registered node, so all of them can be stopped. */
+    val all: List<TailnetNode> get() = registered.map { byBackend.getValue(it).node }
+
+    companion object {
+        fun of(context: Context): TailnetNodes = TailnetNodes(
+            listOf(TailnetEntry(TailnetBackend.Tailscale, TailscaleBox(context))),
+        )
+    }
+}
