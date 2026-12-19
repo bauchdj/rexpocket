@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.BackgroundHosts
+import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.TailscaleMode
@@ -61,6 +63,7 @@ private enum class SettingsPage {
     Root,
     General,
     RemoteHosts,
+    Background,
     Themes,
     Terminal,
     Keyboard,
@@ -85,6 +88,10 @@ internal fun SettingsSheet(
     onAlertOnFinished: (Boolean) -> Unit,
     batteryUnrestricted: Boolean,
     onBatteryOptimization: () -> Unit,
+    /** When Android last stopped background mode and could not start it again, or null. */
+    androidStop: Long?,
+    background: BackgroundHosts,
+    onBackground: (hostId: String, keep: BackgroundKeep) -> Unit,
     designMode: DesignMode,
     onDesignMode: (DesignMode) -> Unit,
     terminalThemePreset: TerminalThemePreset,
@@ -176,6 +183,7 @@ internal fun SettingsSheet(
         SettingsPage.Root -> stringResource(R.string.settings)
         SettingsPage.General -> stringResource(R.string.settings_group_general)
         SettingsPage.RemoteHosts -> stringResource(R.string.settings_remote_hosts)
+        SettingsPage.Background -> stringResource(R.string.bg_title)
         SettingsPage.Themes -> stringResource(R.string.settings_themes)
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
@@ -494,6 +502,36 @@ internal fun SettingsSheet(
                                 onClick = onBatteryOptimization,
                             )
                         }
+                        if (hosts.isNotEmpty()) {
+                            SheetItem(
+                                label = stringResource(R.string.bg_title),
+                                icon = R.drawable.ic_host,
+                                onClick = { page = SettingsPage.Background },
+                            )
+                        }
+                        if (androidStop != null) {
+                            SheetItem(
+                                label = stringResource(R.string.bg_android_stopped),
+                                icon = R.drawable.ic_bolt,
+                                detail = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(androidStop)),
+                                color = Colors.danger,
+                                keepOpen = true,
+                                onClick = onBatteryOptimization,
+                            )
+                        }
+                    }
+                    if (androidStop != null) {
+                        Text(
+                            stringResource(
+                                R.string.bg_android_stopped_body,
+                                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(androidStop)),
+                            ),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
 
@@ -518,6 +556,40 @@ internal fun SettingsSheet(
                             icon = R.drawable.ic_add,
                             onClick = onAddHost,
                         )
+                    }
+                }
+
+                SettingsPage.Background -> {
+                    val choices = listOf(
+                        Triple(BackgroundKeep.Follow, stringResource(R.string.bg_keep_host_follow), stringResource(R.string.bg_keep_host_follow_body)),
+                        Triple(BackgroundKeep.Always, stringResource(R.string.bg_always), stringResource(R.string.bg_always_body)),
+                        Triple(BackgroundKeep.Off, stringResource(R.string.bg_keep_host_off), stringResource(R.string.bg_keep_host_off_body)),
+                    )
+                    Text(
+                        choices.joinToString("\n\n") { (_, name, body) -> "$name: $body" },
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    if (!alerts) {
+                        Text(
+                            stringResource(R.string.bg_keep_mode_off),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    hosts.forEach { host ->
+                        Group(host.label, icons = false) {
+                            for ((keep, name, _) in choices) {
+                                SheetItem(
+                                    label = name,
+                                    marked = background.of(host.id).keep == keep,
+                                    keepOpen = true,
+                                    onClick = { onBackground(host.id, keep) },
+                                )
+                            }
+                        }
                     }
                 }
 

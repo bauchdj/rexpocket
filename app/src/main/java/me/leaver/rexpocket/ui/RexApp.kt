@@ -79,6 +79,7 @@ fun RexPocketApp(model: RexViewModel) {
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
+    val background by model.background.collectAsState()
     val designMode by model.designMode.collectAsState()
     val textSize by model.textSize.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
@@ -105,6 +106,7 @@ fun RexPocketApp(model: RexViewModel) {
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
     var batteryUnrestricted by remember { mutableStateOf(Alerts.batteryUnrestricted(context)) }
+    var androidStop by remember { mutableStateOf(Alerts.androidStop(context)) }
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.setAlerts(true) else toast(context, context.getString(R.string.alerts_blocked))
     }
@@ -140,6 +142,7 @@ fun RexPocketApp(model: RexViewModel) {
     }
     LifecycleResumeEffect(context) {
         batteryUnrestricted = Alerts.batteryUnrestricted(context)
+        androidStop = Alerts.androidStop(context)
         onPauseOrDispose { }
     }
     // A node that still needs a login can only say so through the link it prints, so take the
@@ -362,6 +365,9 @@ fun RexPocketApp(model: RexViewModel) {
                     Alerts.requestBatteryUnrestricted(context)
                     batteryUnrestricted = Alerts.batteryUnrestricted(context)
                 },
+                androidStop = androidStop,
+                background = background,
+                onBackground = model::setBackground,
                 designMode = designMode,
                 onDesignMode = model::setDesignMode,
                 terminalThemePreset = terminalThemePreset,

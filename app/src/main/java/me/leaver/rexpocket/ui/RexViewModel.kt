@@ -17,6 +17,8 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.BackgroundHosts
+import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -219,6 +221,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opt-in: also raise a background alert when an actively working pane enters done or idle. */
     val alertOnFinished = connections.alertOnFinished
+
+    /** What each host does while the app is away; see [BackgroundHosts]. */
+    val background: StateFlow<BackgroundHosts> = connections.background
+
+    fun setBackground(hostId: String, keep: BackgroundKeep) = connections.setBackground(hostId, keep)
 
     val designMode = MutableStateFlow(store.designMode())
 
@@ -530,6 +537,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (store.lastHost() == id) store.setLastHost(null, terminalOpen = false)
         connections.stop(id)
         store.delete(id)
+        connections.setBackground(id, BackgroundKeep.Follow)
         hosts.value = store.list()
         updateWatchNotification()
     }
@@ -694,14 +702,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Connects every host the person had connected, and reopens the terminal that was open. */
+    /** Connects the hosts that were connected, the one open last first, and reopens the terminal that was open. */
     fun restore() {
         if (restored) return
         restored = true
         if (tailscale.value.mode == TailscaleMode.BuiltIn && tailscale.value.enabled &&
             !connections.tailnetStartedFor(tailscale.value)) connections.startTailnet(tailscale.value)
         val last = store.lastHost()?.let(store::find)
-        val wanted = connections.launchHosts()
+        val wanted = connections.launchHosts(last?.id)
         wanted.forEach { connections.ensureConnected(it) }
         updateWatchNotification()
         // An alert or a user tap may already have selected a terminal before this startup effect.

@@ -289,6 +289,18 @@
     <string name="alerts_watching">Watching %1$s for programs that need you</string>
     <string name="alerts_stop">Stop</string>
     <string name="alerts_failed">failed</string>
+    <string name="bg_title">Background connections</string>
+    <string name="bg_keep_host_follow">Stay connected</string>
+    <string name="bg_keep_host_follow_body">Stays connected in the background if it was connected when you left.</string>
+    <string name="bg_always">Always connected</string>
+    <string name="bg_always_body">Connects whenever RexPocket starts, also after a restart or a Disconnect, and stays connected in the background.</string>
+    <string name="bg_keep_host_off">Let go</string>
+    <string name="bg_keep_host_off_body">RexPocket lets this host go a minute after it leaves the screen, and connects it again when you come back.</string>
+    <string name="bg_keep_mode_off">Background alerts are off, so everything stops when RexPocket closes.</string>
+    <string name="bg_android_stopped">Android stopped background mode</string>
+    <string name="bg_android_stopped_body">On %1$s it could not start again. Allow unrestricted battery use, then open RexPocket to reconnect.</string>
+    <string name="bg_stopped_title">Background alerts stopped</string>
+    <string name="bg_stopped_body">Android did not let RexPocket start again in the background. Open it to reconnect, and allow unrestricted battery use in Settings.</string>
 
     <string name="update_title">Updates</string>
     <string name="update_channel">Update channel</string>
