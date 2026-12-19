@@ -42,12 +42,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.Flow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +108,11 @@ import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.net.TailscaleStatus
+import me.leaver.rexpocket.ui.guide.ALL_GUIDE_PLACES
+import me.leaver.rexpocket.ui.guide.GuideOpens
+import me.leaver.rexpocket.ui.guide.GuidePlace
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.guideTarget
 
 // The hosts, each with its sessions under it and their tabs under those: one list to search, one
 // place to connect from.
@@ -312,11 +319,39 @@ internal fun HomeScreen(
     }
     // Back closes the search first, as the platform's search does.
     BackHandler(enabled = searchOpen, onBack = closeSearch)
+    // Help asked for a place on this screen: nothing of the screen's over it, and the list where the
+    // control is.
+    var scrollToEnd by remember { mutableIntStateOf(0) }
+    GuideOpens(ALL_GUIDE_PLACES) { asked ->
+        menuHost = null
+        hostFilterOpen = false
+        tabSheet = null
+        statusDetails = null
+        when (asked.place) {
+            GuidePlace.HostSheet -> menuHost = hosts.firstOrNull { it.id == asked.hostId }
+            GuidePlace.Home -> closeSearch()
+            GuidePlace.HomeList, GuidePlace.HomeEnd -> {
+                onBrowse()
+                closeSearch()
+                if (filter != HomeFilter.All) onHomeFilter(HomeFilter.All)
+                hostFilter = HostFilter()
+                if (asked.place == GuidePlace.HomeEnd) scrollToEnd = asked.serial
+            }
+            else -> Unit
+        }
+    }
 
     if (hosts.isEmpty()) {
         EmptyHome(onAdd = onAddHost, onImport = onImportHosts)
     } else {
         val listState = rememberLazyListState()
+        // The end of the list, once the filter and search above have changed the list.
+        LaunchedEffect(scrollToEnd) {
+            if (scrollToEnd == 0) return@LaunchedEffect
+            repeat(2) { withFrameNanos { } }
+            listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            scrollToEnd = 0
+        }
         // A user's drag supersedes automatic restore. Restoring the list position or
         // scrolling after an explicit open must not cancel that open.
         if (opening == null) {
@@ -405,7 +440,7 @@ internal fun HomeScreen(
                 needsYou = needsYou,
                 running = running,
                 onFilter = { onBrowse(); onHomeFilter(it) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 4.dp).guideTarget(GuideSpot.HomeFilters),
                 partial = unheard.isNotEmpty(),
             )
             Box(Modifier.weight(1f)) {
@@ -480,6 +515,7 @@ internal fun HomeScreen(
                                 canCreate = opening?.isCreate != true && state.phase != Phase.Failed,
                                 onNewSession = { onNewSession(host) },
                                 onMenu = { onBrowse(); menuHost = host },
+                                menuTarget = index == 0,
                             )
                             if (connected) HostStatus(
                                 state = state,
@@ -570,8 +606,8 @@ internal fun HomeScreen(
                     if (!searchOpen && filter == HomeFilter.All && hosts.isNotEmpty()) {
                         item(key = "add-host") {
                             Spacer(Modifier.height(12.dp))
-                            AddHostRow(onClick = { onBrowse(); onAddHost() })
-                            ImportHostsRow(onClick = { onBrowse(); onImportHosts() })
+                            AddHostRow(onClick = { onBrowse(); onAddHost() }, modifier = Modifier.guideTarget(GuideSpot.HomeAddHost))
+                            ImportHostsRow(onClick = { onBrowse(); onImportHosts() }, modifier = Modifier.guideTarget(GuideSpot.HomeImportHosts))
                         }
                     }
                 }
@@ -874,7 +910,7 @@ internal fun HomeScreen(
                         templateSheets.open(host.id, st?.activeSessionId ?: st?.sessions?.firstOrNull()?.id)
                     }
                 }
-                SheetItem(stringResource(R.string.action_edit_host), icon = R.drawable.ic_edit) {
+                SheetItem(stringResource(R.string.action_edit_host), icon = R.drawable.ic_edit, modifier = Modifier.guideTarget(GuideSpot.HostEdit)) {
                     menuHost = null
                     onEditHost(host)
                 }
@@ -930,6 +966,8 @@ private fun HostHeader(
     canCreate: Boolean,
     onNewSession: () -> Unit,
     onMenu: () -> Unit,
+    /** True for the first host's, whose buttons Help points at. */
+    menuTarget: Boolean = false,
 ) {
     val folded = stringResource(R.string.state_folded)
     Layout(
@@ -969,8 +1007,15 @@ private fun HostHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            NewSessionButton(canCreate, onNewSession)
-            RoundButton(R.drawable.ic_more, stringResource(R.string.action_more), onMenu, tint = Colors.muted, size = 48.dp)
+            NewSessionButton(canCreate, onNewSession, Modifier.guideTarget(GuideSpot.HostNew.takeIf { menuTarget }))
+            RoundButton(
+                R.drawable.ic_more,
+                stringResource(R.string.action_more),
+                onMenu,
+                modifier = Modifier.guideTarget(GuideSpot.HostActions.takeIf { menuTarget }),
+                tint = Colors.muted,
+                size = 48.dp,
+            )
         },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -1301,9 +1346,9 @@ private fun TabRow(
  * hosts rather than in the settings, because adding one is a thing to do to this list.
  */
 @Composable
-private fun AddHostRow(onClick: () -> Unit) {
+private fun AddHostRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1363,7 +1408,7 @@ private fun FloatingControls(
             R.drawable.ic_settings,
             stringResource(R.string.settings),
             onSettings,
-            modifier = Modifier.align(Alignment.BottomStart).floating(),
+            modifier = Modifier.align(Alignment.BottomStart).guideTarget(GuideSpot.HomeSettings).floating(),
             size = 56.dp,
             iconSize = 24.dp,
         )
@@ -1380,6 +1425,7 @@ private fun FloatingControls(
                     R.drawable.ic_search,
                     stringResource(R.string.action_search),
                     onSearch,
+                    modifier = Modifier.guideTarget(GuideSpot.HomeSearch),
                     size = 48.dp,
                     iconSize = 24.dp,
                 )
@@ -1458,9 +1504,9 @@ private fun EmptyHome(onAdd: () -> Unit, onImport: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(32.dp))
-        PrimaryButton(stringResource(R.string.action_add_host), onClick = onAdd)
+        PrimaryButton(stringResource(R.string.action_add_host), Modifier.guideTarget(GuideSpot.HomeAddHost), onClick = onAdd)
         Spacer(Modifier.height(12.dp))
-        SecondaryButton(stringResource(R.string.import_hosts_title), icon = R.drawable.ic_host, onClick = onImport)
+        SecondaryButton(stringResource(R.string.import_hosts_title), Modifier.guideTarget(GuideSpot.HomeImportHosts), icon = R.drawable.ic_host, onClick = onImport)
     }
 }
 

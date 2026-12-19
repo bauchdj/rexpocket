@@ -632,10 +632,10 @@ internal fun importProblemText(p: ImportProblem): String {
 
 /** Under Add host at the end of the list: many hosts at once, from a host list or a connected Rex. */
 @Composable
-internal fun ImportHostsRow(onClick: () -> Unit) {
+internal fun ImportHostsRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Spacer(Modifier.height(8.dp))
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+        modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
