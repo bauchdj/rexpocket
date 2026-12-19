@@ -21,6 +21,8 @@ import me.leaver.rexpocket.core.mergeMarks
 import me.leaver.rexpocket.core.seenMark
 import me.leaver.rexpocket.core.Problem
 import me.leaver.rexpocket.core.PromptReply
+import me.leaver.rexpocket.core.PromptAnswer
+import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailscaleMode
@@ -70,6 +72,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -259,6 +263,54 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Which kinds of alert are on. */
     val alertPrefs = connections.alertPrefs
+
+    /** The person's quick replies, in their order: a notification's Reply, the palette and Reply's dialog offer them. */
+    val quickReplies: StateFlow<QuickReplies> = connections.quickReplies
+
+    fun setQuickReplies(replies: QuickReplies) {
+        connections.quickReplyStore.set(replies)
+        connections.quickReplies.value = replies
+    }
+
+    /** The prompt composer's drafts, by host and pane, and its Return after, by host, kept. */
+    val drafts = PromptDrafts(app.getSharedPreferences("terminal", android.content.Context.MODE_PRIVATE))
+
+    private val _homeNotices = MutableSharedFlow<HomeNotice>(extraBufferCapacity = 8)
+
+    /** What the home says in a snackbar of its own accord. */
+    val homeNotices: SharedFlow<HomeNotice> = _homeNotices
+
+    /** A Needs you row's Reply: [text] pasted into the pane of [hostId], then Return when [enter]. */
+    fun reply(hostId: String, sessionId: String, blockId: String, text: String, enter: Boolean = true) {
+        val s = connections[hostId]?.session ?: return
+        viewModelScope.launch {
+            // Answered: its notification has done its job.
+            if (s.replyTo(sessionId, blockId, text, enter)) Alerts.settle(getApplication(), hostId, blockId)
+        }
+    }
+
+    /** A Needs you row's Interrupt: Ctrl+C to the pane, on its host's connection. */
+    fun interrupt(hostId: String, sessionId: String, blockId: String) {
+        val s = connections[hostId]?.session ?: return
+        viewModelScope.launch {
+            if (s.interrupt(sessionId, blockId)) Alerts.settle(getApplication(), hostId, blockId)
+        }
+    }
+
+    /**
+     * A Needs you row's Approve or Deny, for the prompt [stamp] names. When the pane asks something
+     * else by now, nothing is sent and the home says so, then opens the pane to show what it asks.
+     */
+    fun answerPrompt(hostId: String, sessionId: String, windowId: String, blockId: String, stamp: String, approve: Boolean) {
+        val s = connections[hostId]?.session ?: return
+        viewModelScope.launch {
+            when (s.answerPrompt(sessionId, blockId, stamp, approve)) {
+                PromptAnswer.Sent -> Alerts.settle(getApplication(), hostId, blockId)
+                PromptAnswer.Changed -> _homeNotices.tryEmit(HomeNotice.PromptChanged(hostId, sessionId, windowId, blockId))
+                PromptAnswer.NotSent -> _homeNotices.tryEmit(HomeNotice.NotAnswered)
+            }
+        }
+    }
 
     /** What each host does while the app is away; see [BackgroundHosts]. */
     val background: StateFlow<BackgroundHosts> = connections.background
@@ -1054,6 +1106,15 @@ internal fun shouldLeaveTerminal(state: PocketState): Boolean {
     val active = state.activeSessionId ?: return true
     val view = state.view ?: return false
     return view.sessionId == active && view.focusedBlock() == null
+}
+
+/** What the home tells in a snackbar of its own accord. */
+sealed interface HomeNotice {
+    /** Approve or Deny found the pane asking something else: nothing was sent, and the pane opens. */
+    data class PromptChanged(val hostId: String, val sessionId: String, val windowId: String, val blockId: String) : HomeNotice
+
+    /** Approve or Deny could not reach the pane. */
+    data object NotAnswered : HomeNotice
 }
 
 internal fun shownPane(st: PocketState): Pair<String, String>? {

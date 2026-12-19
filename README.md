@@ -68,9 +68,13 @@ sends with the window, so a pane that spans two rows is drawn that way.
   bar opens that pane's.
 - **Background alerts.** Optional: the app stays connected while it is away and notifies you when a
   program waits for approval, an answer or a login, fails, finishes, or asks for a notification. A
-  pane has one notification, which **Reply** answers and **Interrupt** stops without opening the
-  app, and **Mute tab** silences the pane's tab until you unmute it from the tab's ⋮ menu. Each kind
-  of alert has its own switch. Tap the alert to open that pane.
+  pane has one notification, which **Approve** and **Deny** answer for an agent's approval prompt
+  (Claude Code, Codex, omp), which **Reply** answers, with your quick replies as its choices, and
+  **Interrupt** stops, all without opening the app. **Mute tab** silences the pane's tab until you
+  unmute it from the tab's ⋮ menu. Each kind of alert has its own switch. Tap the alert to open
+  that pane. Needs you offers the same buttons on its rows, and Reply there has a **Compose** button
+  for a longer prompt; the quick replies are kept in Settings › Terminal › Quick replies and are in the command
+  palette.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is

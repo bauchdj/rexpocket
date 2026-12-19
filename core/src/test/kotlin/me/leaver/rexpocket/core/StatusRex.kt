@@ -57,6 +57,9 @@ internal class StatusRex(
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
 
+    /** What clients typed into panes, in order: `block key` for each `client.key`, `block paste` for a paste. */
+    val typed = CopyOnWriteArrayList<String>()
+
     private val server = MockWebServer()
     val endpoint: Endpoint
 
@@ -311,6 +314,15 @@ internal class StatusRex(
                 else -> throw Refusal("not_found", 404, "client $client not found")
             }
             JSONObject().put("client", JSONObject().put("client_id", client).put("info", info))
+        }
+        // Typing is only noted, not run: what a pane's terminal does with a key is not this Rex's business.
+        "client.key" -> {
+            typed += payload.optString("block_id") + " " + payload.getJSONObject("key").optString("key")
+            JSONObject()
+        }
+        "block.event" -> {
+            typed += payload.optString("block_id") + " " + payload.getJSONObject("event").optString("type")
+            JSONObject()
         }
         else -> throw Refusal("method_not_found", 404, "unknown method $method")
     }

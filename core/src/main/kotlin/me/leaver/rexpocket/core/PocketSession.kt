@@ -963,6 +963,31 @@ class PocketSession(
             if (enter) enqueueInput("client.key", keyPayload(sessionId, blockId, "enter", "", "", 0, "")).await()
         }
 
+    /**
+     * Approve or Deny for the approval prompt in [blockId] of [sessionId], shown or not: the pane's
+     * records are read again from Rex first, and the agent's keys ([approvalKeys]) go only when its
+     * prompt is still the one [stamp] names ([promptStamp]), the one the person saw. Anything else,
+     * a new question, a record gone or a program that stopped asking, is [PromptAnswer.Changed] and
+     * nothing is typed. [PromptAnswer.NotSent] when the pane could not be reached.
+     */
+    suspend fun answerPrompt(sessionId: String, blockId: String, stamp: String, approve: Boolean): PromptAnswer {
+        var answer = PromptAnswer.NotSent
+        sendToPane("answer") {
+            val args = JSONObject().put("session_id", sessionId).put("block_id", blockId).put("args", JSONObject())
+            val now = summarizeStatus(parseProgramRecords(rpc("com.superlogical.terminal.program_status", args)))
+            val keys = now?.takeIf { promptStamp(it) == stamp }?.let { approvalKeys(it) }?.keys(approve)
+            if (keys == null) {
+                answer = PromptAnswer.Changed
+                return@sendToPane
+            }
+            for (key in keys) {
+                enqueueInput("client.key", keyPayload(sessionId, blockId, key.code, "", key.text, key.codepoint, "")).await()
+            }
+            answer = PromptAnswer.Sent
+        }
+        return answer
+    }
+
     /** Ctrl+C to the program in [blockId] of [sessionId]: a notification's Interrupt. False when the pane could not be reached. */
     suspend fun interrupt(sessionId: String, blockId: String): Boolean =
         sendToPane("interrupt") {

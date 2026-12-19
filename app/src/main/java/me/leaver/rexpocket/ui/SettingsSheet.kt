@@ -51,6 +51,7 @@ import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.PocketState
+import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.data.ClipboardReadPolicy
@@ -75,6 +76,7 @@ private enum class SettingsPage {
     Terminal,
     Keyboard,
     About,
+    QuickReplies,
 }
 
 @Composable
@@ -128,13 +130,27 @@ internal fun SettingsSheet(
     onUpdate: () -> Unit,
     channel: UpdateChannel,
     onChannel: (UpdateChannel) -> Unit,
+    quickReplies: QuickReplies,
+    onQuickReplies: (QuickReplies) -> Unit,
+    /** Opens on Terminal › Quick replies, where the composer and the command palette send the person. */
+    startOnQuickReplies: Boolean = false,
 ) {
     val context = LocalContext.current
-    var page by remember { mutableStateOf(SettingsPage.Root) }
+    var page by remember { mutableStateOf(if (startOnQuickReplies) SettingsPage.QuickReplies else SettingsPage.Root) }
     var search by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+    // The quick reply the editor is open on, so Back closes it before it leaves the page.
+    var replyEditing by remember { mutableStateOf<Int?>(null) }
 
-    BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
+    // Back goes up a level: an open editor to its list, the list to Terminal, a page to the root.
+    fun goBack() {
+        when {
+            page == SettingsPage.QuickReplies && replyEditing != null -> replyEditing = null
+            page == SettingsPage.QuickReplies -> page = SettingsPage.Terminal
+            else -> page = SettingsPage.Root
+        }
+    }
+    BackHandler(enabled = page != SettingsPage.Root, onBack = ::goBack)
 
     val builtIn = tailscale.mode == TailscaleMode.BuiltIn
     val joined = builtIn && tailscale.enabled && tailscaleStatus.backendState == "Running"
@@ -161,6 +177,7 @@ internal fun SettingsSheet(
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
         SettingsPage.About -> stringResource(R.string.settings_group_about)
+        SettingsPage.QuickReplies -> stringResource(R.string.quick_replies_title)
     }
 
     ActionSheet(onDismiss = onDismiss) {
@@ -175,7 +192,7 @@ internal fun SettingsSheet(
                 RoundButton(
                     R.drawable.ic_back,
                     stringResource(R.string.action_back),
-                    { page = SettingsPage.Root },
+                    ::goBack,
                     plate = Colors.key,
                     size = 38.dp,
                     iconSize = 20.dp,
@@ -284,6 +301,17 @@ internal fun SettingsSheet(
                             icon = R.drawable.ic_paste,
                             detail = stringResource(clipboardReadPolicy.label),
                             onClick = { page = SettingsPage.Terminal; search = "" },
+                        )
+                    }
+                }
+                val quickRepliesLabel = stringResource(R.string.quick_replies_title)
+                if (quickRepliesLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = quickRepliesLabel,
+                            icon = R.drawable.ic_return,
+                            detail = quickRepliesDetail(quickReplies),
+                            onClick = { page = SettingsPage.QuickReplies; search = "" },
                         )
                     }
                 }
@@ -743,7 +771,17 @@ internal fun SettingsSheet(
                             )
                         }
                     }
+                    Group {
+                        CategoryNavRow(
+                            label = stringResource(R.string.quick_replies_title),
+                            icon = R.drawable.ic_return,
+                            detail = quickRepliesDetail(quickReplies),
+                            onClick = { page = SettingsPage.QuickReplies },
+                        )
+                    }
                 }
+
+                SettingsPage.QuickReplies -> QuickRepliesPage(quickReplies, onQuickReplies, replyEditing) { replyEditing = it }
 
                 SettingsPage.Keyboard -> {
                     Group {

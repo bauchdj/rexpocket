@@ -76,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.ActivityGroup
 import me.leaver.rexpocket.core.ActivitySection
@@ -87,6 +89,8 @@ import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TabAttention
 import me.leaver.rexpocket.core.WindowInfo
+import me.leaver.rexpocket.core.approvalKeys
+import me.leaver.rexpocket.core.promptStamp
 import me.leaver.rexpocket.core.paneRecords
 import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.markable
@@ -195,8 +199,24 @@ internal fun HomeScreen(
     onAddHost: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
     onOpenSettings: () -> Unit,
+    /** The person's quick replies, for Reply's dialog and the composer. */
+    quickReplies: List<String> = emptyList(),
+    /** The composer's drafts, by host and pane, and its Return after, by host. */
+    drafts: PromptDrafts = remember { PromptDrafts() },
+    /** [text] to the pane, then Return when [enter]: a Needs you row's Reply. */
+    onReply: (hostId: String, sessionId: String, blockId: String, text: String, enter: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onInterrupt: (hostId: String, sessionId: String, blockId: String) -> Unit = { _, _, _ -> },
+    /** Approve (true) or Deny the approval prompt [stamp] names, in a pane of a tab. */
+    onAnswer: (hostId: String, sessionId: String, windowId: String, blockId: String, stamp: String, approve: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    /** Opens Settings › Terminal › Quick replies. */
+    onEditQuickReplies: (() -> Unit)? = null,
+    /** What the home says of its own accord: an answer that found another prompt, or no pane. */
+    notices: Flow<HomeNotice> = emptyFlow(),
 ) {
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
+    // The pane a Reply is being written to: its dialog, then the composer for a longer prompt.
+    var replyTo by remember { mutableStateOf<ReplyTarget?>(null) }
+    var composeTo by remember { mutableStateOf<ReplyTarget?>(null) }
     var hostFilterOpen by remember { mutableStateOf(false) }
     // The tab whose sheet is open, and the one whose Status details are.
     var tabSheet by remember { mutableStateOf<TabRef?>(null) }
@@ -295,7 +315,9 @@ internal fun HomeScreen(
                 h.id to searched(filterSections(st, filter, seenOn(h.id), activityPrefs), st, query)
             }
         }
-        // What a filtered row's buttons do, on its host.
+        // What a filtered row's buttons do, on its host. Reply, Interrupt, Approve and Deny are for
+        // where something may wait on the person: Needs you and Activity.
+        val answers = filter == HomeFilter.NeedsYou || filter == HomeFilter.Activity
         fun opsFor(host: SavedHost) = AttentionOps(
             open = { item -> onOpenPane(host, item.sessionId, item.window.id, item.block.id) },
             manage = { item -> onBrowse(); tabSheet = TabRef(host.id, item.sessionId, item.window.id) },
@@ -303,6 +325,21 @@ internal fun HomeScreen(
                 hostStates[host.id]?.let { st ->
                     unseenPanes(st, seenOn(host.id), listOf(item.window)).takeIf { it.isNotEmpty() }?.let { markSeen(host.id, it) }
                 }
+            },
+            reply = if (answers) {
+                { item -> replyTo = ReplyTarget(host.id, item.sessionId, item.block.id, paneTitle(item.block, item.record, hostStates[host.id]?.programs?.get(item.block.id))) }
+            } else {
+                null
+            },
+            interrupt = if (answers) {
+                { item -> onInterrupt(host.id, item.sessionId, item.block.id) }
+            } else {
+                null
+            },
+            answer = if (answers) {
+                { item, approve -> onAnswer(host.id, item.sessionId, item.window.id, item.block.id, promptStamp(item.record), approve) }
+            } else {
+                null
             },
         )
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -489,6 +526,37 @@ internal fun HomeScreen(
                     }
                     SheetItem(stringResource(R.string.status_details), icon = R.drawable.ic_eye) { statusDetails = ref }
                 }
+                val live = state.phase == Phase.Live
+                val why = if (live) null else stringResource(R.string.host_not_connected)
+                val waiting = tabAttention(window, state, seenOn(host.id))?.takeIf { it.group == ActivityGroup.Waiting }
+                val busy = waiting?.block?.takeIf { it.id in state.busy } ?: window.blocks.firstOrNull { it.id in state.busy }
+                if (waiting != null || busy != null) {
+                    Group {
+                        if (waiting != null) {
+                            val record = waiting.record
+                            val block = waiting.block
+                            if (approvalKeys(record) != null) {
+                                val stamp = promptStamp(record)
+                                SheetItem(stringResource(R.string.alerts_approve), icon = R.drawable.ic_check, enabled = live, detail = why) {
+                                    onAnswer(host.id, ref.sessionId, window.id, block.id, stamp, true)
+                                }
+                                SheetItem(stringResource(R.string.alerts_deny), icon = R.drawable.ic_block, enabled = live, detail = why) {
+                                    onAnswer(host.id, ref.sessionId, window.id, block.id, stamp, false)
+                                }
+                            }
+                            if (record.kind != "auth") {
+                                SheetItem(stringResource(R.string.alerts_reply), icon = R.drawable.ic_return, enabled = live, detail = why) {
+                                    replyTo = ReplyTarget(host.id, ref.sessionId, block.id, paneTitle(block, record, state.programs[block.id]))
+                                }
+                            }
+                        }
+                        if (busy != null) {
+                            SheetItem(stringResource(R.string.alerts_interrupt), icon = R.drawable.ic_stop, enabled = live, detail = why) {
+                                onInterrupt(host.id, ref.sessionId, busy.id)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -499,6 +567,57 @@ internal fun HomeScreen(
         val details = state?.let { tabDetails(it, ref.windowId) { block -> seenMarks[HomeMarks.key(ref.hostId, block)] } }
         if (state != null && view != null && details != null) {
             StatusDetailsSheet(tabTitle(view, details.window, state).text, details) { statusDetails = null }
+        }
+    }
+
+    replyTo?.let { target ->
+        ReplyDialog(
+            title = stringResource(R.string.home_reply_title, target.title),
+            onDismiss = { replyTo = null },
+            quickReplies = quickReplies,
+            onCompose = { text ->
+                val key = PromptDrafts.key(target.hostId, target.blockId)
+                if (text.isNotBlank()) drafts[key] = joinReply(drafts[key], text)
+                replyTo = null
+                composeTo = target
+            },
+        ) { text ->
+            replyTo = null
+            onReply(target.hostId, target.sessionId, target.blockId, text, true)
+        }
+    }
+
+    composeTo?.let { target ->
+        val key = PromptDrafts.key(target.hostId, target.blockId)
+        PromptComposer(
+            target = target.title,
+            draft = drafts[key],
+            onDraft = { drafts[key] = it },
+            quickReplies = quickReplies,
+            // Return after, as the person last chose it on this host.
+            enterAfter = drafts.enterAfter(target.hostId),
+            onEnterAfter = { drafts.setEnterAfter(target.hostId, it) },
+            onSend = { text, enter ->
+                onReply(target.hostId, target.sessionId, target.blockId, text, enter)
+                // The draft is for the prompt just sent.
+                if (drafts[key] == text) drafts[key] = ""
+            },
+            onEditReplies = onEditQuickReplies,
+            onDismiss = { composeTo = null },
+        )
+    }
+
+    LaunchedEffect(notices) {
+        notices.collect { notice ->
+            when (notice) {
+                // Nothing was typed: the pane opens, so the person sees what it asks now. A toast,
+                // as the home it would be a snackbar of goes as the terminal comes up.
+                is HomeNotice.PromptChanged -> {
+                    toast(context, context.getString(R.string.home_prompt_changed))
+                    hosts.firstOrNull { it.id == notice.hostId }?.let { onOpenPane(it, notice.sessionId, notice.windowId, notice.blockId) }
+                }
+                HomeNotice.NotAnswered -> snack(context.getString(R.string.home_answer_failed))
+            }
         }
     }
 
