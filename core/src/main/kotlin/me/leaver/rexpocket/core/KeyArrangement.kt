@@ -51,6 +51,19 @@ sealed class BarKey(val pref: String, val kind: KeyKind) {
     /** Whether the terminal is resized for the keyboard: a switch, lit while it is on. */
     data object ResizeOnKeyboard : BarKey("resize_on_keyboard", KeyKind.Rest)
 
+    /** Opens Insert path: a folder browser of the host that types the path picked into the pane. */
+    data object InsertPath : BarKey("insert_path", KeyKind.Bar)
+
+    /** Turns full screen on or off for the terminal. */
+    data object FullScreen : BarKey("full_screen", KeyKind.Rest)
+
+    /**
+     * A stored name this build does not know: a key of a later or an earlier build (the prompt
+     * composer's `compose`, the `quick_replies` panel). It is never drawn, never listed and never
+     * offered, but it stays in its place in the stored list and is written back as it was.
+     */
+    data class Unknown(val name: String) : BarKey(name, KeyKind.Bar)
+
     /** The key that pins group [id]'s panel. Fn's keeps the name it had before groups. */
     data class Group(val id: String) : BarKey(if (id == FN_GROUP) "fn" else "group_$id", KeyKind.Group)
 
@@ -89,7 +102,7 @@ sealed class BarKey(val pref: String, val kind: KeyKind) {
          * Group keys are the arrangement's own (see [KeyArrangement.catalogue]).
          */
         val catalogue: List<BarKey> by lazy {
-            listOf(Escape, CtrlC, Tab, Enter, Ctrl, Shift, Alt, Paste, Attach, Slash, CommandPalette, ComposeInput, Arrows, Keyboard, ResizeOnKeyboard) +
+            listOf(Escape, CtrlC, Tab, Enter, Ctrl, Shift, Alt, Paste, Attach, InsertPath, Slash, CommandPalette, ComposeInput, Arrows, Keyboard, ResizeOnKeyboard, FullScreen) +
                 DeskKey.entries.map { Desk(it) } +
                 ARROW_CODES.map { Arrow(it) } +
                 ('a'..'z').filter { it != 'c' }.map { Chord(it) } +
@@ -112,6 +125,9 @@ sealed class BarKey(val pref: String, val kind: KeyKind) {
             return null
         }
 
+        /** The key a stored list's entry means: [fromPref], or [Unknown] for a name this build does not know. Null only for a blank entry. */
+        fun fromStored(value: String): BarKey? = fromPref(value) ?: value.trim().takeIf { it.isNotEmpty() }?.let(::Unknown)
+
         /** A group id is short and plain, so it is safe in a stored list and a preference's name. */
         fun validGroupId(id: String): Boolean = id.isNotEmpty() && id.length <= 16 && id.all { it in 'a'..'z' || it in '0'..'9' }
 
@@ -123,9 +139,13 @@ sealed class BarKey(val pref: String, val kind: KeyKind) {
     }
 }
 
-/** A named panel of keys, opened by its key ([BarKey.Group]) on the bar. */
+/**
+ * A named panel of keys, opened by its key ([BarKey.Group]) on the bar. [keys] is as stored; [shown]
+ * is what the panel draws and settings lists: without the keys this build does not know.
+ */
 data class KeyGroup(val id: String, val name: String, val keys: List<BarKey>) {
     val key: BarKey.Group get() = BarKey.Group(id)
+    val shown: List<BarKey> get() = keys.filter { it !is BarKey.Unknown }
 }
 
 /**
@@ -177,9 +197,15 @@ data class KeyArrangement(
         Pill.Rest -> rest
     }
 
+    /**
+     * [pill]'s keys the settings list shows, in order: all of them but those this build does not
+     * know ([BarKey.Unknown]), which stay stored, in their places, and are neither drawn nor listed.
+     */
+    fun listed(pill: Pill): List<BarKey> = order(pill).filter { it !is BarKey.Unknown }
+
     /** [pill]'s keys the bar draws, in order: a group with no keys has no key, as it opens nothing. */
     fun shown(pill: Pill): List<BarKey> =
-        if (pill == Pill.Keys) keys.filter { it !is BarKey.Group || group(it.id)?.keys?.isNotEmpty() == true } else order(pill)
+        if (pill == Pill.Keys) listed(pill).filter { it !is BarKey.Group || group(it.id)?.shown?.isNotEmpty() == true } else listed(pill)
 
     fun group(id: String): KeyGroup? = groups.firstOrNull { it.id == id }
 
@@ -191,7 +217,7 @@ data class KeyArrangement(
      * A modifier that cannot be reached is let go, so it never stays held with no key to free it.
      */
     fun isShown(key: BarKey): Boolean {
-        val drawn = shown(Pill.Keys) + left + rest
+        val drawn = shown(Pill.Keys) + shown(Pill.Left) + shown(Pill.Rest)
         return key in drawn || groups.any { it.key in drawn && key in it.keys }
     }
 
@@ -206,15 +232,14 @@ data class KeyArrangement(
         if (!key.removable || !has(key)) this else withPill(key.pill, order(key.pill) - key)
 
     /** [key] moved [by] places within its pill (negative is towards the start), kept in bounds. */
-    fun move(key: BarKey, by: Int): KeyArrangement = moveTo(key, order(key.pill).indexOf(key) + by)
+    fun move(key: BarKey, by: Int): KeyArrangement = moveTo(key, listed(key.pill).indexOf(key) + by)
 
-    /** [key] put at [index] of its pill's order, kept in bounds: where a drag lets it go. */
-    fun moveTo(key: BarKey, index: Int): KeyArrangement {
-        val list = order(key.pill).toMutableList()
-        if (!list.remove(key)) return this
-        list.add(index.coerceIn(0, list.size), key)
-        return withPill(key.pill, list)
-    }
+    /**
+     * [key] put at [index] of the pill's keys the person sees ([listed]), kept in bounds: where a
+     * drag lets it go. Keys this build does not know keep the places they have in the stored order.
+     */
+    fun moveTo(key: BarKey, index: Int): KeyArrangement =
+        withPill(key.pill, order(key.pill).reordered(key, index) ?: return this)
 
     /** The groups as settings lists them: in their keys' order on the bar, then those off it. */
     fun groupsInOrder(): List<KeyGroup> {
@@ -253,15 +278,12 @@ data class KeyArrangement(
     fun removeFromGroup(id: String, key: BarKey): KeyArrangement = mapGroup(id) { it.copy(keys = it.keys - key) }
 
     fun moveInGroup(id: String, key: BarKey, by: Int): KeyArrangement {
-        val at = group(id)?.keys?.indexOf(key) ?: return this
+        val at = group(id)?.shown?.indexOf(key)?.takeIf { it >= 0 } ?: return this
         return moveInGroupTo(id, key, at + by)
     }
 
     fun moveInGroupTo(id: String, key: BarKey, index: Int): KeyArrangement = mapGroup(id) { g ->
-        val list = g.keys.toMutableList()
-        if (!list.remove(key)) return@mapGroup g
-        list.add(index.coerceIn(0, list.size), key)
-        g.copy(keys = list)
+        g.copy(keys = g.keys.reordered(key, index) ?: return@mapGroup g)
     }
 
     /** Whether [key] may be added to the key pill ([group] null) or to [group]. */
@@ -335,7 +357,13 @@ data class KeyArrangement(
 
         fun cleanName(name: String): String? = name.trim().replace(Regex("\\s+"), " ").take(MAX_NAME).trim().ifEmpty { null }
 
-        private fun parse(list: String?): List<BarKey>? = list?.split(',')?.mapNotNull { BarKey.fromPref(it) }?.distinct()
+        /**
+         * The keys of a stored list, in its order. A name this build does not know is kept as
+         * [BarKey.Unknown] when [keepUnknown], so writing the list back loses nothing; a hidden
+         * list is read without them, as it only ever names keys a bar has by default.
+         */
+        private fun parse(list: String?, keepUnknown: Boolean = true): List<BarKey>? =
+            list?.split(',')?.mapNotNull { if (keepUnknown) BarKey.fromStored(it) else BarKey.fromPref(it) }?.distinct()
 
         /**
          * The arrangement as stored. With nothing stored yet ([order] and [hidden] null), it is the
@@ -366,7 +394,7 @@ data class KeyArrangement(
                 }
             }
             val ids = groupList.map { it.id }.toSet()
-            val off: Set<BarKey> = parse(hidden)?.toSet() ?: buildSet {
+            val off: Set<BarKey> = parse(hidden, keepUnknown = false)?.toSet() ?: buildSet {
                 if (!legacyShift) add(BarKey.Shift)
                 if (!legacyAlt) add(BarKey.Alt)
                 if (legacyCtrlCHidden) add(BarKey.CtrlC)
@@ -388,4 +416,16 @@ data class KeyArrangement(
             return KeyArrangement(pill(Pill.Left), pill(Pill.Keys), pill(Pill.Rest), groupList)
         }
     }
+}
+
+/**
+ * This list with [key] moved to [index] among the keys this build knows, kept in bounds; the keys it
+ * does not know ([BarKey.Unknown]) stay at the places they have. Null if [key] is not in it.
+ */
+private fun List<BarKey>.reordered(key: BarKey, index: Int): List<BarKey>? {
+    val known = filter { it !is BarKey.Unknown }.toMutableList()
+    if (!known.remove(key)) return null
+    known.add(index.coerceIn(0, known.size), key)
+    val next = known.iterator()
+    return map { if (it is BarKey.Unknown) it else next.next() }
 }
