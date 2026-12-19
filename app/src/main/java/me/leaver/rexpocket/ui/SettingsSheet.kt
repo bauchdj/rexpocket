@@ -23,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -148,6 +149,9 @@ internal fun SettingsSheet(
     onQuickReplies: (QuickReplies) -> Unit,
     /** Opens on Terminal › Quick replies, where the composer and the command palette send the person. */
     startOnQuickReplies: Boolean = false,
+    /** True when a Quick Settings tile asked for the Background and notifications page. */
+    showNotifications: Boolean,
+    onNotificationsShown: () -> Unit,
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(if (startOnQuickReplies) SettingsPage.QuickReplies else SettingsPage.Root) }
@@ -183,6 +187,14 @@ internal fun SettingsSheet(
     var confirmReset by remember { mutableStateOf(false) }
     // The quick reply the editor is open on, so Back closes it before it leaves the page.
     var replyEditing by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(showNotifications) {
+        if (showNotifications) {
+            page = SettingsPage.Notifications
+            search = ""
+            onNotificationsShown()
+        }
+    }
 
     // Back goes up a level: an open editor to its list, the list to Terminal, Terminal controls to
     // Keyboard (it opens from there), a page to the root.
@@ -736,6 +748,7 @@ internal fun SettingsSheet(
                             )
                         }
                     }
+                    TileSlotsGroup(hosts)
                     // The switches above as the app comes, after a confirm. Background mode, each host's
                     // choices and Android's own settings are not this page's to reset.
                     val reset = alertPrefs.reset()

@@ -112,9 +112,11 @@ fun RexPocketApp(model: RexViewModel) {
     val security by model.security.collectAsState()
     val authenticate = rememberDeviceAuthenticator()
     val share by model.share.collectAsState()
+    val notificationsRequest by model.notificationsRequest.collectAsState()
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(notificationsRequest) { if (notificationsRequest) settingsOpen = true }
     // Settings opens on Terminal › Quick replies from the composer and the command palette.
     var settingsOnQuickReplies by remember { mutableStateOf(false) }
     var creatingHost by remember { mutableStateOf(false) }
@@ -557,6 +559,8 @@ fun RexPocketApp(model: RexViewModel) {
                 quickReplies = quickReplies,
                 onQuickReplies = model::setQuickReplies,
                 startOnQuickReplies = settingsOnQuickReplies,
+                showNotifications = notificationsRequest,
+                onNotificationsShown = model::notificationsShown,
             )
         }
         if (diagnosticsOpen) {
