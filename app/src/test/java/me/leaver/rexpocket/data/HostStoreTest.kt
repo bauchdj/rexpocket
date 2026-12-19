@@ -2,6 +2,7 @@ package me.leaver.rexpocket.data
 
 import android.content.SharedPreferences
 import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.ui.asSavedHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,6 +189,25 @@ class HostStoreTest {
         val host = working().find("p")!!
         assertNull(host.stored)
         assertFalse(host.secretsUnreadable)
+    }
+
+    @Test
+    fun theTerminalColoursAreKeptUnderTheirNameApartFromTheThemePreset() {
+        assertEquals(TerminalColors.MatchApp, working().terminalColors())
+
+        working().apply {
+            setTerminalThemePreset(TerminalThemePreset.TokyoNight)
+            setTerminalColors(TerminalColors.Dark)
+        }
+        assertEquals("dark", prefs.getString("terminal_colors", null))
+        assertEquals(TerminalColors.Dark, working().terminalColors())
+        assertEquals(TerminalThemePreset.TokyoNight, working().terminalThemePreset())
+
+        // What an installed app stored, and a name nothing reads.
+        prefs.edit().putString("terminal_colors", "light").apply()
+        assertEquals(TerminalColors.Light, working().terminalColors())
+        prefs.edit().putString("terminal_colors", "sepia").apply()
+        assertEquals(TerminalColors.MatchApp, working().terminalColors())
     }
 }
 

@@ -54,6 +54,7 @@ import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
@@ -110,6 +111,8 @@ internal fun SettingsSheet(
     onDesignMode: (DesignMode) -> Unit,
     terminalThemePreset: TerminalThemePreset,
     onTerminalThemePreset: (TerminalThemePreset) -> Unit,
+    terminalColors: TerminalColors,
+    onTerminalColors: (TerminalColors) -> Unit,
     textSize: TextSize,
     onTextSize: (TextSize) -> Unit,
     fontScale: Float,
@@ -323,6 +326,17 @@ internal fun SettingsSheet(
                             label = textSizeLabel,
                             icon = R.drawable.ic_palette,
                             detail = textSize.label(),
+                            onClick = { page = SettingsPage.Themes; search = "" },
+                        )
+                    }
+                }
+                val terminalColorsLabel = stringResource(R.string.appearance_terminal)
+                if (terminalColorsLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = terminalColorsLabel,
+                            icon = R.drawable.ic_palette,
+                            detail = stringResource(terminalColors.label),
                             onClick = { page = SettingsPage.Themes; search = "" },
                         )
                     }
@@ -782,6 +796,23 @@ internal fun SettingsSheet(
                             )
                         }
                     }
+                    Group(stringResource(R.string.appearance_terminal)) {
+                        for (option in TerminalColors.entries) {
+                            SheetItem(
+                                label = stringResource(option.label),
+                                marked = option == terminalColors,
+                                keepOpen = true,
+                                icon = option.mark,
+                                onClick = { onTerminalColors(option) },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.appearance_terminal_hint),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                    )
                     Group(stringResource(R.string.settings_text_size), icons = false) {
                         for (option in TextSize.entries) {
                             SheetItem(
@@ -1142,6 +1173,20 @@ private val DesignMode.mark: Int
         DesignMode.System -> R.drawable.ic_brightness_auto
         DesignMode.Light -> R.drawable.ic_light_mode
         DesignMode.Dark -> R.drawable.ic_dark_mode
+    }
+
+private val TerminalColors.label: Int
+    get() = when (this) {
+        TerminalColors.MatchApp -> R.string.appearance_match_app
+        TerminalColors.Dark -> R.string.appearance_always_dark
+        TerminalColors.Light -> R.string.appearance_always_light
+    }
+
+private val TerminalColors.mark: Int
+    get() = when (this) {
+        TerminalColors.MatchApp -> R.drawable.ic_contrast
+        TerminalColors.Dark -> R.drawable.ic_dark_mode
+        TerminalColors.Light -> R.drawable.ic_light_mode
     }
 
 private val TerminalThemePreset.label: Int

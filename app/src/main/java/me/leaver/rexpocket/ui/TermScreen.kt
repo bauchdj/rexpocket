@@ -549,7 +549,7 @@ internal fun TermScreen(
     // are known all along, so leaving full screen makes room for them at once too.
     val cutout = if (chrome.fullScreen) WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal) else WindowInsets.displayCutout
     val bars = if (chrome.fullScreen) Modifier else Modifier.windowInsetsPadding(systemBarsRoom())
-    Box(Modifier.fillMaxSize().background(Colors.terminal).then(bars).windowInsetsPadding(cutout)) {
+    Box(Modifier.fillMaxSize().background(if (chrome.fullScreen) Colors.pane else Colors.terminal).then(bars).windowInsetsPadding(cutout)) {
         Column(
             Modifier.fillMaxSize()
                 .imePadding()
@@ -570,8 +570,11 @@ internal fun TermScreen(
                 )
             }
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
-            // way a terminal fills the screen. Banners float over it so they never resize the PTY.
-            Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
+            // way a terminal fills the screen. A terminal on it has the terminal's colours, which
+            // Settings › Themes can set apart from the app's; the note in its place is the app's.
+            // Banners float over it so they never resize the PTY.
+            val paper = if (closed != null && view != null) Colors.terminal else Colors.pane
+            Box(Modifier.weight(1f).fillMaxWidth().background(paper).clipToBounds()) {
                 if (closed != null && view != null) {
                     ClosedPaneNote(
                         closed = closed,

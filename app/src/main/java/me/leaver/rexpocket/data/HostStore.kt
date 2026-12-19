@@ -12,6 +12,7 @@ import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TextScale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -376,6 +377,13 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         prefs.edit().putString(KEY_THEME_PRESET, preset.name).apply()
     }
 
+    /** The pane's colours apart from the app's: the app's own until set. */
+    fun terminalColors(): TerminalColors = TerminalColors.fromPref(prefs.getString(KEY_TERMINAL_COLORS, null))
+
+    fun setTerminalColors(colors: TerminalColors) {
+        prefs.edit().putString(KEY_TERMINAL_COLORS, colors.pref).apply()
+    }
+
     /**
      * Whether the key bar stays on screen with a keyboard attached. Off by default: the bar is the
      * screen keyboard's, and a desk keyboard already has every key on it.
@@ -575,6 +583,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_DESIGN_MODE = "design_mode"
         private const val KEY_TEXT_SIZE = "text_size"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
+        private const val KEY_TERMINAL_COLORS = "terminal_colors"
         private const val KEY_KEY_BAR = "key_bar_always"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_APP_LOCK_AFTER = "app_lock_after"

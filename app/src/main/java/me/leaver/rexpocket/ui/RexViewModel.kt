@@ -42,6 +42,7 @@ import me.leaver.rexpocket.core.Trouble
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.update
+import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.UploadPhase
@@ -320,6 +321,13 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setTerminalThemePreset(preset: TerminalThemePreset) {
         store.setTerminalThemePreset(preset)
         terminalThemePreset.value = preset
+    }
+
+    val terminalColors = MutableStateFlow(store.terminalColors())
+
+    fun setTerminalColors(colors: TerminalColors) {
+        store.setTerminalColors(colors)
+        terminalColors.value = colors
     }
 
     val clipboardReadPolicy = MutableStateFlow(store.clipboardReadPolicy())

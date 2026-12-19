@@ -509,6 +509,11 @@
     <string name="settings_font_size">Font size</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_text_size_hint">The terminal keeps its own size</string>
+    <string name="appearance_terminal">Terminal colours</string>
+    <string name="appearance_terminal_hint">The terminal\'s own colours, apart from the app\'s theme</string>
+    <string name="appearance_match_app">Match app</string>
+    <string name="appearance_always_dark">Always dark</string>
+    <string name="appearance_always_light">Always light</string>
     <string name="settings_search_hint">Search settings</string>
     <string name="theme_auto">Auto</string>
     <string name="theme_merino_light">Merino Light</string>
