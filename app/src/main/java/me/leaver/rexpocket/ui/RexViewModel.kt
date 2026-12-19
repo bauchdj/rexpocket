@@ -796,8 +796,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private fun phoneSettings() = PhoneSettings(
-        appearance = Appearance(designMode.value.toBackup(), terminalThemePreset.value.toBackup(), textSize.value.toBackup()),
-        terminalPreset = terminalThemePreset.value,
+        appearance = Appearance(designMode.value.toBackup(), terminalColors.value, textSize.value.toBackup()),
         fontScale = fontScale.value,
         alertPrefs = alertPrefs.value,
         backgroundMode = Alerts.enabled.value,
@@ -817,8 +816,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         w.appearance?.let { a ->
             setDesignMode(a.app.toDesign())
             setTextSize(a.text.toTextSize())
-            // The terminal's colours are themes here: a theme already dark (or light) as the file says stays.
-            if (a.terminal != terminalThemePreset.value.toBackup()) setTerminalThemePreset(a.terminal.toPreset())
+            setTerminalColors(a.terminal)
         }
         w.fontScale?.let(::setFont)
         w.alertPrefs?.let(::setAlertPrefs)
