@@ -87,10 +87,13 @@ import me.leaver.rexpocket.terminal.TerminalLink
 import me.leaver.rexpocket.terminal.TerminalLinks
 import me.leaver.rexpocket.terminal.TerminalSession
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
+import me.leaver.rexpocket.core.DirListing
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
@@ -184,6 +187,9 @@ internal sealed interface Sheet {
     data object Navigator : Sheet
     data object CommandPalette : Sheet
     data class PaneActions(val blockId: String) : Sheet
+
+    /** Insert path: the host's folders, from where the pane's program is. */
+    data object InsertPath : Sheet
 }
 
 @Composable
@@ -321,6 +327,27 @@ internal fun TermScreen(
             val out = paneText()
             if (out.text.isBlank()) toast(context, context.getString(R.string.toast_output_empty)) else shareText(context, out.text)
         }
+    }
+
+    /** A folder for Insert path, read through the session; null when it could not be in time. */
+    suspend fun listFolder(path: String): DirListing? {
+        val answer = CompletableDeferred<DirListing?>()
+        onAct {
+            try {
+                answer.complete(listDir(path))
+            } finally {
+                answer.complete(null)
+            }
+        }
+        return withTimeoutOrNull(LIST_DIR_WAIT_MS) { answer.await() }
+    }
+
+    /**
+     * The path Insert path picked, typed into the pane as a paste: nothing runs until Return. The
+     * pane first goes back to its newest output, where the prompt the path lands on is.
+     */
+    fun insertPath(word: String) {
+        paneInput.paste(word)
     }
     fun sendComposed(text: String) {
         if (paneInput.sendComposed(text)) composeDraft = ""
@@ -644,6 +671,7 @@ internal fun TermScreen(
                     SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Pane, focused.id, focused.label)
                     }
+                    SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder) { sheet = Sheet.InsertPath }
                 }
                 if (focused != null && panes.size > 1) {
                     SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
@@ -753,6 +781,9 @@ internal fun TermScreen(
                 if (upload?.running != true) {
                     add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
                 }
+                if (focused != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.insert_path), icon = R.drawable.ic_folder, keywords = "insert path folder directory browse cd file list_dir") { sheet = Sheet.InsertPath })
+                }
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { termSession?.scroll(-100_000) })
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { termSession?.scrollToBottom() })
                 if (focused != null) {
@@ -844,6 +875,13 @@ internal fun TermScreen(
                     sheet = Sheet.Sessions
                 },
                 onOpenActions = { sessionId -> gridSessionActionsId = sessionId },
+            )
+        }
+        Sheet.InsertPath -> if (focused != null) {
+            InsertPathSheet(
+                list = { path -> listFolder(path) },
+                onInsert = ::insertPath,
+                onDismiss = { sheet = null },
             )
         }
         is Sheet.PaneActions -> {
@@ -1563,6 +1601,9 @@ internal fun SingleLineLabel(
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** How long Insert path waits for a folder before it says it could not read it. */
+private const val LIST_DIR_WAIT_MS = 15_000L
 
 /** How long a failed action stays on the terminal screen. */
 internal const val NOTICE_MS = 4_000L

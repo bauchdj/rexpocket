@@ -65,6 +65,9 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
+- **Insert path.** Browse the folders of the computer from where the pane's program is, from the
+  menu or the command palette, and tap a file or folder to type its path at the cursor, quoted for
+  a shell. Nothing runs until you press Return.
 - **Themes.** Six terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light
   and Tokyo Night - in Settings → Themes, each listed with the background and cursor it brings.
   Auto follows the design mode, so the pane turns with the rest of the app.
