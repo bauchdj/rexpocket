@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,9 @@ import me.leaver.rexpocket.core.HostImportParse
 import me.leaver.rexpocket.core.HostImportPlan
 import me.leaver.rexpocket.core.HostListFormat
 import me.leaver.rexpocket.core.HostSecret
+import me.leaver.rexpocket.core.IdentityGap
+import me.leaver.rexpocket.core.IdentityStatus
+import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.ImportPlan
 import me.leaver.rexpocket.core.ImportProblem
 import me.leaver.rexpocket.core.ImportStatus
@@ -56,6 +60,7 @@ import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarPrefs
 import me.leaver.rexpocket.core.NotRestored
 import me.leaver.rexpocket.core.OpenedSecrets
+import me.leaver.rexpocket.core.PlannedIdentity
 import me.leaver.rexpocket.core.PublicKeyList
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.SettingChange
@@ -67,6 +72,7 @@ import me.leaver.rexpocket.core.SettingsParse
 import me.leaver.rexpocket.core.SettingsProblem
 import me.leaver.rexpocket.core.SettingsSnapshot
 import me.leaver.rexpocket.core.SshKeys
+import me.leaver.rexpocket.core.TailnetIdentity
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.WrongPassphraseException
 import me.leaver.rexpocket.core.applyTo
@@ -147,24 +153,28 @@ data class SettingsWrite(
     val security: SecurityPrefs? = null,
 )
 
-/** The sealed credentials of the file being imported. */
+/** The sealed credentials of the file being imported: SSH sign-ins and tailnet identities. */
 sealed interface BackupSecrets {
     data object None : BackupSecrets
 
-    /** Not opened yet; [wrong] after a passphrase that did not open them. */
-    data class Locked(val hosts: Int, val wrong: Boolean = false, val opening: Boolean = false) : BackupSecrets
-    data class Opened(val hosts: Map<String, HostSecret>) : BackupSecrets
+    /** Not opened yet, with how many hosts and tailnet identities it holds; [wrong] after a passphrase that did not open them. */
+    data class Locked(val hosts: Int, val tailnets: Int = 0, val wrong: Boolean = false, val opening: Boolean = false) : BackupSecrets
+    data class Opened(val hosts: Map<String, HostSecret>, val tailnets: List<TailnetIdentity> = emptyList()) : BackupSecrets
 }
 
 sealed interface BackupStep {
     /** Export and import; [problem] is why the last file could not be imported. */
     data class Menu(
         val includeKeys: Boolean = false,
+        /** Seal each tailnet node's identity too: restore it only on this phone after a reinstall. */
+        val includeIdentity: Boolean = false,
         val busy: Boolean = false,
         val problem: SettingsProblem? = null,
         /** The hosts a last import gave a new key because the file's sealed keys were left sealed: the same file can still unlock them. */
         val retryHosts: List<String> = emptyList(),
         val exported: SettingsExport? = null,
+        /** The backends whose identity could not go in the export, and why. */
+        val identityLeft: List<BackendIdentity> = emptyList(),
         /** A file built to share, waiting for the sheet to hand it to the share sheet. */
         val share: String? = null,
         val failed: Boolean = false,
@@ -183,10 +193,14 @@ sealed interface BackupStep {
         val replaceKeys: Set<String> = emptySet(),
         /** The saved hosts with a sign-in of their own that the unlocked file would overwrite: offered, never done unticked. */
         val overwritable: List<OverwriteKey> = emptyList(),
-        /** The person's explicit choice to import without the file's sealed SSH keys, not unlocking them. */
+        /** The person's explicit choice to import without the file's sealed items (SSH keys, tailnet identities), not unlocking them. */
         val skipSealed: Boolean = false,
         /** The passphrase dialog is open: it opens by itself on a file with a sealed box, and again from Unlock. */
         val asking: Boolean = false,
+        /** The file's identities, each with whether this phone can put it back; known once they are opened. */
+        val identityPlan: List<PlannedIdentity> = emptyList(),
+        /** The person confirmed putting the identities back, on this phone after a reinstall. */
+        val restoreIdentity: Boolean = false,
     ) : BackupStep {
         /**
          * The file has a sealed box (whatever its header counts say) and the person has neither
@@ -223,9 +237,21 @@ class SettingsBackupper(
     private val _step = MutableStateFlow<BackupStep?>(null)
     val step: StateFlow<BackupStep?> = _step
 
+    private val _identityLines = MutableStateFlow<List<BackendIdentity>>(emptyList())
+
+    /** What each backend this build runs supports of tailnet identity: the lines under Include tailnet identity. */
+    val identityLines: StateFlow<List<BackendIdentity>> = _identityLines
+
     fun open() {
         _step.value = BackupStep.Menu()
         scope.launch {
+            // Without the node library (a JVM test, never a phone) nothing is said of identity support.
+            _identityLines.value = try {
+                identitySupports(Connections.of(app))
+            } catch (e: LinkageError) {
+                Diagnostics.event(TAG, "identity support unknown: ${e.javaClass.simpleName}")
+                emptyList()
+            }
             val retry = withContext(Dispatchers.IO) { retryHosts() }
             (_step.value as? BackupStep.Menu)?.let { _step.value = it.copy(retryHosts = retry) }
         }
@@ -251,8 +277,14 @@ class SettingsBackupper(
         _step.value = menu.copy(includeKeys = on)
     }
 
-    /** What the phone has, as a backup writes it. */
-    internal fun snapshot(withSecrets: Boolean): SettingsSnapshot {
+    fun includeIdentity(on: Boolean) {
+        val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
+        _step.value = menu.copy(includeIdentity = on)
+        if (on) scope.launch { _identityLines.value = identitySupports(Connections.of(app)) }
+    }
+
+    /** What the phone has, as a backup writes it; [identities] only go in with a passphrase, like [withSecrets]. */
+    internal fun snapshot(withSecrets: Boolean, identities: List<TailnetIdentity> = emptyList()): SettingsSnapshot {
         val now = read()
         val hosts = store.listWithSecrets()
         // A file names its hosts, and keeps only the first of two with one name: the parts by host
@@ -278,21 +310,28 @@ class SettingsBackupper(
             secrets = if (!withSecrets) emptyList() else hosts.filter { it.viaSsh }.map { h ->
                 HostSecret(h.label, h.sshPassword.ifEmpty { null }, h.sshPrivateKey.ifBlank { null }, h.sshPassphrase.ifEmpty { null })
             },
+            identities = identities,
         )
     }
 
     private suspend fun build(passphrase: String?): SettingsExport? {
         val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
-        _step.value = menu.copy(busy = true, exported = null, failed = false, problem = null)
-        val export = withContext(Dispatchers.Default) {
-            runCatching { SettingsFormat.write(snapshot(passphrase != null && menu.includeKeys), passphrase) }.getOrNull()
+        _step.value = menu.copy(busy = true, exported = null, identityLeft = emptyList(), failed = false, problem = null)
+        // Read off the main thread, under each node's lock; sealed at once and zeroed after.
+        val identities = if (passphrase != null && menu.includeIdentity) gatherIdentities(Connections.of(app)) else emptyList()
+        val export = try {
+            withContext(Dispatchers.Default) {
+                runCatching { SettingsFormat.write(snapshot(passphrase != null && menu.includeKeys, identities), passphrase) }.getOrNull()
+            }
+        } finally {
+            identities.forEach { it.data.fill(0) }
         }
         if (export == null) {
             _step.value = menu.copy(busy = false, failed = true)
             return null
         }
-        // Counts only: never a host's credentials or the passphrase.
-        Diagnostics.event(TAG, "export: ${export.hosts.size} hosts, ${export.left.size} left out, ${export.sealedHosts} sealed")
+        // Counts only: never a host's credentials, a node's identity or the passphrase.
+        Diagnostics.event(TAG, "export: ${export.hosts.size} hosts, ${export.left.size} left out, ${export.sealedHosts} sealed, ${export.sealedTailnets} identities")
         return export
     }
 
@@ -304,7 +343,7 @@ class SettingsBackupper(
                 runCatching { app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(export.text.toByteArray()) } != null }.getOrDefault(false)
             }
             val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
-            _step.value = menu.copy(busy = false, exported = export.takeIf { ok }, failed = !ok)
+            _step.value = menu.copy(busy = false, exported = export.takeIf { ok }, identityLeft = identityLeft(menu, passphrase), failed = !ok)
         }
     }
 
@@ -313,7 +352,7 @@ class SettingsBackupper(
         scope.launch {
             val export = build(passphrase) ?: return@launch
             val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
-            _step.value = menu.copy(busy = false, exported = export, share = export.text)
+            _step.value = menu.copy(busy = false, exported = export, identityLeft = identityLeft(menu, passphrase), share = export.text)
         }
     }
 
@@ -410,14 +449,13 @@ class SettingsBackupper(
                     )
                     is HostImportPlan.Planned -> {
                         val changes = settingChanges(backup, current(hosts), planned.plan)
-                        // A box of another build's tailnet identities alone holds nothing for this build to open.
-                        val sealed = backup.secrets?.takeUnless { it.identitiesOnly }
+                        val sealed = backup.secrets
                         Diagnostics.event(TAG, "import read: ${backup.hosts.size} hosts, ${changes.size} settings, secrets=${backup.secrets != null}")
                         _step.value = BackupStep.Preview(
                             backup,
                             planned.plan,
                             changes,
-                            secrets = sealed?.let { BackupSecrets.Locked(it.hosts) } ?: BackupSecrets.None,
+                            secrets = sealed?.let { BackupSecrets.Locked(it.hosts, it.tailnets) } ?: BackupSecrets.None,
                             replaceKeys = store.keysToRetry(hosts),
                             // A sealed box asks for its passphrase as part of the flow.
                             asking = sealed != null,
@@ -457,8 +495,8 @@ class SettingsBackupper(
     /** Opens the file's sealed SSH credentials with [passphrase], off the main thread (PBKDF2 takes a moment). */
     fun unlock(passphrase: String) {
         val preview = _step.value as? BackupStep.Preview ?: return
-        val sealed = preview.backup.secrets?.takeUnless { it.identitiesOnly } ?: return
-        _step.value = preview.copy(secrets = BackupSecrets.Locked(sealed.hosts, opening = true), asking = false)
+        val sealed = preview.backup.secrets ?: return
+        _step.value = preview.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, opening = true), asking = false)
         scope.launch {
             val opened = withContext(Dispatchers.Default) {
                 try {
@@ -477,13 +515,20 @@ class SettingsBackupper(
                     h != null && h.sshPassword == secret.password.orEmpty() && h.sshPrivateKey == secret.privateKey.orEmpty() && h.sshPassphrase == secret.passphrase.orEmpty()
                 }.map { OverwriteKey(it.existing!!.id, it.imported.name) }
             }.orEmpty()
+            // What this phone says of each identity now: in use, already held, or not supported here.
+            val plan = (opened as? OpenedSecrets.Opened)?.let { planIdentityRestore(Connections.of(app), it.tailnets) }.orEmpty()
             _step.value = when (opened) {
-                null -> now.copy(secrets = BackupSecrets.Locked(sealed.hosts, wrong = true))
-                is OpenedSecrets.Opened -> now.copy(secrets = BackupSecrets.Opened(opened.hosts), overwritable = overwritable)
+                null -> now.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, wrong = true))
+                is OpenedSecrets.Opened -> now.copy(
+                    secrets = BackupSecrets.Opened(opened.hosts, opened.tailnets),
+                    identityPlan = plan,
+                    restoreIdentity = false,
+                    overwritable = overwritable,
+                )
                 // A box that opens and holds the wrong things is a bad file: nothing of it is imported.
                 is OpenedSecrets.Failed -> BackupStep.Menu(problem = opened.problem)
             }
-            Diagnostics.event(TAG, "keys ${if (opened is OpenedSecrets.Opened) "opened (${opened.hosts.size} hosts)" else "not opened"}")
+            Diagnostics.event(TAG, "keys ${if (opened is OpenedSecrets.Opened) "opened (${opened.hosts.size} hosts, ${opened.tailnets.size} identities)" else "not opened"}")
         }
     }
 
@@ -518,6 +563,16 @@ class SettingsBackupper(
         _step.value = preview.copy(replaceKeys = if (on) preview.replaceKeys + all else preview.replaceKeys - all)
     }
 
+    /** The person's confirm to put the file's tailnet identities back, which they only do on this phone after a reinstall. */
+    fun confirmIdentity(on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(restoreIdentity = on)
+    }
+
+    /** The backends the export left without an identity, and why: nothing for a passphrase-less export or one that did not ask. */
+    private fun identityLeft(menu: BackupStep.Menu, passphrase: String?): List<BackendIdentity> =
+        if (passphrase != null && menu.includeIdentity) _identityLines.value.filter { it.support is IdentitySupport.No } else emptyList()
+
     /** The one confirm: the hosts by Import hosts' rules, then every setting the preview showed. */
     fun apply() {
         val preview = _step.value as? BackupStep.Preview ?: return
@@ -526,9 +581,12 @@ class SettingsBackupper(
         val result = preview.plan.confirm(preview.confirmed)
         val secrets = (preview.secrets as? BackupSecrets.Opened)?.hosts.orEmpty()
         val replace = preview.replaceKeys
+        val identities = if (preview.restoreIdentity) (preview.secrets as? BackupSecrets.Opened)?.tailnets.orEmpty() else emptyList()
         val held = result.held.map { it.imported.name.lowercase() }.toSet()
         _step.value = BackupStep.Menu(busy = true)
         scope.launch {
+            // Identities first, each checked again: one in use here or already held is refused, never overwritten.
+            val restore = if (identities.isEmpty()) null else restoreIdentities(Connections.of(app), identities)
             val keyed = (result.creates + result.updates).filter { it.needsKey && credentialsFor(it, secrets, replace) == null }
             val keys: Map<String, GeneratedKey> = withContext(Dispatchers.Default) {
                 keyed.associate { it.imported.name to SshKeys.generate(it.imported.commentForKey) }
@@ -597,6 +655,7 @@ class SettingsBackupper(
             val entries = keyed.mapNotNull { p -> keys[p.imported.name]?.let { PublicKeyList.Entry(p.imported.name, it.publicKey) } }
             _step.value = null
             if (!backgroundOk) toast(app, app.getString(R.string.backup_background_not_on))
+            restore?.let { toast(app, identityMessage(app, it)) }
             // Plainly: keys that stayed sealed were not restored, and where to try again.
             if (sealedLeft && keys.isNotEmpty()) toast(app, app.getString(R.string.backup_keys_not_restored, keys.size))
             if (entries.isNotEmpty()) {
@@ -665,7 +724,33 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                             color = Colors.ok,
                             fontSize = TextStyles.label,
                         )
+                        if (e.sealedTailnets > 0) {
+                            Text(stringResource(R.string.backup_written_identity, e.sealedTailnets), color = Colors.ok, fontSize = TextStyles.label)
+                            Text(stringResource(R.string.backup_identity_warning), color = Colors.amber, fontSize = TextStyles.label, lineHeight = labelLeading)
+                        }
+                        step.identityLeft.forEach { line ->
+                            val no = line.support as? IdentitySupport.No ?: return@forEach
+                            Text(
+                                stringResource(R.string.backup_identity_left, line.backend.displayName, identityGapText(no.reason)),
+                                color = Colors.muted,
+                                fontSize = TextStyles.label,
+                                lineHeight = labelLeading,
+                            )
+                        }
                         LeftOut(e.left, e.reasons)
+                    }
+                    if (step.includeIdentity) {
+                        // What each backend of this build can do, before the person exports.
+                        val lines by backupper.identityLines.collectAsState()
+                        lines.forEach { line ->
+                            val no = line.support as? IdentitySupport.No ?: return@forEach
+                            Text(
+                                stringResource(R.string.backup_identity_unsupported, line.backend.displayName, identityGapText(no.reason)),
+                                color = Colors.muted,
+                                fontSize = TextStyles.label,
+                                lineHeight = labelLeading,
+                            )
+                        }
                     }
                 }
                 Group(stringResource(R.string.backup_group_export)) {
@@ -677,11 +762,19 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                         keepOpen = true,
                         enabled = !step.busy,
                     ) { backupper.includeKeys(!step.includeKeys) }
+                    SheetItem(
+                        label = stringResource(R.string.backup_include_identity),
+                        icon = R.drawable.ic_lock,
+                        supporting = stringResource(R.string.backup_include_identity_body) + " " + stringResource(R.string.backup_identity_warning),
+                        detail = stringResource(if (step.includeIdentity) R.string.alerts_on else R.string.alerts_off),
+                        keepOpen = true,
+                        enabled = !step.busy,
+                    ) { backupper.includeIdentity(!step.includeIdentity) }
                     SheetItem(stringResource(R.string.backup_save_file), icon = R.drawable.ic_attach_file, keepOpen = true, enabled = !step.busy) {
-                        if (step.includeKeys) asking = ExportTo.File else export(ExportTo.File, null)
+                        if (step.includeKeys || step.includeIdentity) asking = ExportTo.File else export(ExportTo.File, null)
                     }
                     SheetItem(stringResource(R.string.backup_share), icon = R.drawable.ic_share, keepOpen = true, enabled = !step.busy) {
-                        if (step.includeKeys) asking = ExportTo.Share else export(ExportTo.Share, null)
+                        if (step.includeKeys || step.includeIdentity) asking = ExportTo.Share else export(ExportTo.Share, null)
                     }
                 }
                 Group(stringResource(R.string.backup_group_import)) {
@@ -736,13 +829,15 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
             }
             when (val s = step.secrets) {
                 BackupSecrets.None -> Unit
-                is BackupSecrets.Locked -> Group(stringResource(R.string.backup_group_keys)) {
+                is BackupSecrets.Locked -> Group(stringResource(if (s.hosts == 0 && s.tailnets > 0) R.string.backup_group_identity else R.string.backup_group_keys)) {
                     SheetItem(
                         label = stringResource(R.string.backup_unlock),
                         icon = R.drawable.ic_lock,
                         supporting = when {
                             s.opening -> stringResource(R.string.backup_unlocking)
                             s.wrong -> stringResource(R.string.backup_wrong_passphrase)
+                            s.hosts > 0 && s.tailnets > 0 -> stringResource(R.string.backup_locked_both, s.hosts, s.tailnets)
+                            s.tailnets > 0 -> stringResource(R.string.backup_locked_identity, s.tailnets)
                             else -> stringResource(R.string.backup_locked, s.hosts)
                         },
                         color = if (s.wrong) Colors.danger else Colors.ink,
@@ -751,9 +846,9 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                     ) { backupper.ask() }
                     // Skipping is its own explicit choice, never what Import does by default.
                     SheetItem(
-                        label = stringResource(R.string.backup_skip_keys),
+                        label = stringResource(if (s.tailnets > 0 && s.hosts == 0) R.string.backup_skip_identity else R.string.backup_skip_keys),
                         icon = R.drawable.ic_close,
-                        supporting = stringResource(R.string.backup_skip_keys_body),
+                        supporting = stringResource(if (s.tailnets > 0 && s.hosts == 0) R.string.backup_skip_identity_body else R.string.backup_skip_keys_body),
                         detail = stringResource(if (step.skipSealed) R.string.alerts_on else R.string.alerts_off),
                         keepOpen = true,
                         enabled = !s.opening,
@@ -778,8 +873,30 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                             keepOpen = true,
                         ) { backupper.overwriteAllKeys(!all) }
                     }
-                    Group(stringResource(R.string.backup_group_keys)) {
+                    if (s.hosts.isNotEmpty() || s.tailnets.isEmpty()) Group(stringResource(R.string.backup_group_keys)) {
                         SheetItem(stringResource(R.string.backup_unlocked, signIns), icon = R.drawable.ic_check, color = Colors.ok, keepOpen = true, enabled = false) {}
+                    }
+                    if (s.tailnets.isNotEmpty()) Group(stringResource(R.string.backup_group_identity)) {
+                        step.identityPlan.forEach { p ->
+                            SheetItem(
+                                label = p.identity.label(),
+                                icon = R.drawable.ic_lock,
+                                supporting = identityStatusText(p),
+                                color = if (p.status == IdentityStatus.Ready) Colors.ink else Colors.muted,
+                                keepOpen = true,
+                                enabled = false,
+                            ) {}
+                        }
+                        if (step.identityPlan.any { it.status == IdentityStatus.Ready }) {
+                            // The explicit confirm: this identity is for this phone, after a reinstall, never a second device.
+                            SheetItem(
+                                label = stringResource(R.string.backup_identity_confirm),
+                                icon = R.drawable.ic_check,
+                                supporting = stringResource(R.string.backup_identity_warning),
+                                detail = stringResource(if (step.restoreIdentity) R.string.alerts_on else R.string.alerts_off),
+                                keepOpen = true,
+                            ) { backupper.confirmIdentity(!step.restoreIdentity) }
+                        }
                     }
                 }
             }
@@ -793,7 +910,8 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                     ) { on -> backupper.confirmKeyChange(host.imported.name, on) }
                 }
             }
-            val any = result.creates.isNotEmpty() || result.updates.isNotEmpty() || step.changes.isNotEmpty() || signIns > 0
+            val any = result.creates.isNotEmpty() || result.updates.isNotEmpty() || step.changes.isNotEmpty() || signIns > 0 ||
+                (step.restoreIdentity && step.identityPlan.any { it.status == IdentityStatus.Ready })
             Group {
                 // Nothing is imported until sealed keys are unlocked or left out by choice.
                 val ready = any && !step.needsChoice
@@ -818,7 +936,8 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
     asking?.let { to ->
         PassphraseDialog(
             title = stringResource(R.string.backup_passphrase_title),
-            body = stringResource(R.string.backup_passphrase_body, BackupCrypto.MIN_PASSPHRASE),
+            body = stringResource(R.string.backup_passphrase_body, BackupCrypto.MIN_PASSPHRASE) +
+                if ((step as? BackupStep.Menu)?.includeIdentity == true) "\n\n" + stringResource(R.string.backup_identity_warning) else "",
             confirm = true,
             onDismiss = { asking = null },
         ) { passphrase ->
@@ -903,7 +1022,26 @@ private fun partName(part: NotRestored): Int = when (part) {
     NotRestored.HostRoutes -> R.string.backup_part_host_routes
     NotRestored.HostAlerts -> R.string.backup_part_host_alerts
     NotRestored.HomeFolds -> R.string.backup_part_home_folds
-    NotRestored.TailnetIdentities -> R.string.backup_part_identities
+}
+
+/** Why a backend cannot hand over or take back its node's identity in this build, as the lines under Include tailnet identity say it. */
+@Composable
+private fun identityGapText(gap: IdentityGap): String = stringResource(
+    when (gap) {
+        IdentityGap.NotInBuild -> R.string.backup_identity_gap_build
+        IdentityGap.AddonMissing -> R.string.backup_identity_gap_missing
+        IdentityGap.AddonUntrusted -> R.string.backup_identity_gap_untrusted
+        IdentityGap.AddonOld -> R.string.backup_identity_gap_old
+    },
+)
+
+/** What this phone says of one sealed identity: ready to put back, in use, already held, or not supported here. */
+@Composable
+private fun identityStatusText(p: PlannedIdentity): String = when (p.status) {
+    IdentityStatus.Ready -> stringResource(R.string.backup_identity_ready)
+    IdentityStatus.Active -> stringResource(R.string.backup_identity_active)
+    IdentityStatus.Present -> stringResource(R.string.backup_identity_present)
+    IdentityStatus.Unsupported -> stringResource(R.string.backup_identity_unsupported_here, p.gap?.let { identityGapText(it) }.orEmpty())
 }
 
 /** One setting the import changes: its name, and old → new. */

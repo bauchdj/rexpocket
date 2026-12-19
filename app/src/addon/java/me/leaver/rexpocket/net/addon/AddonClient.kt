@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import me.leaver.rexpocket.core.AppVersion
+import me.leaver.rexpocket.core.IdentityGap
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.LOG_TAG
 import me.leaver.rexpocket.net.TailnetException
@@ -316,6 +317,20 @@ internal class AddonClient(
     fun keepsAccounts(): Boolean {
         val pkg = link.inspect()
         return pkg.installed && pkg.trusted && revision() >= NetbirdAddon.REVISION_ACCOUNTS
+    }
+
+    /**
+     * Why the add-on cannot hand a node's identity over or take it back now: not installed, not
+     * signed with this app's key, or of a revision without the calls. Null when it can. Binds nothing.
+     */
+    fun identityGap(): IdentityGap? {
+        val pkg = link.inspect()
+        return when {
+            !pkg.installed -> IdentityGap.AddonMissing
+            !pkg.trusted -> IdentityGap.AddonUntrusted
+            revision() < NetbirdAddon.REVISION_IDENTITY -> IdentityGap.AddonOld
+            else -> null
+        }
     }
 
     /** The bound node, binding it first and waiting for it. Throws [TailnetException] with the reason. */

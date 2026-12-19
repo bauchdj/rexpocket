@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.StreamDialer
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -110,6 +111,21 @@ internal class NetbirdAddonBox(
         if (addon == NetbirdAddon.FIRST_PROFILE) return
         Thread({ client.forget(addon) }, "netbird-addon-forget").start()
         Diagnostics.event(LOG_TAG, "$name: an account's login is being removed")
+    }
+
+    // The registration is in the add-on's private storage: it is read and put back through the add-on's
+    // own calls, which an add-on of revision 3 or later has.
+    override fun identitySupport(): IdentitySupport = client.identityGap()?.let { IdentitySupport.No(it) } ?: IdentitySupport.Yes
+
+    // The add-on is not bound to ask: it refuses to put an identity over a registration it already has.
+    override fun hasIdentity(profile: String): Boolean? = null
+
+    override fun readIdentity(profile: String): ByteArray? =
+        client.exportIdentity(addonProfile(profile))?.toByteArray(Charsets.UTF_8)
+
+    override fun restoreIdentity(profile: String, data: ByteArray) {
+        client.importIdentity(addonProfile(profile), String(data, Charsets.UTF_8))
+        Diagnostics.event(LOG_TAG, "$name: an account's identity was put back")
     }
 
     private class AddonRunning(private val client: AddonClient) : RunningNode {
