@@ -663,8 +663,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         updateWatchNotification()
     }
 
+    /** Set once a notification opened the app, so Help does not start its tour over what the person came for. */
+    private var openedFromAlert = false
+
     /** Opens the pane an alert names; a host removed since says so, and its notifications go. */
     fun openAlert(target: AlertTarget) {
+        openedFromAlert = true
         val saved = store.find(target.hostId) ?: return hostGone(target.hostId)
         if (!connections.wanted(saved.id)) return
         enterSession(saved, Opening.Existing(saved.id, target.sessionId, blockId = target.blockId)) {
@@ -706,6 +710,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** A host's group summary was tapped: the app at that host's home. A host no longer saved says so instead. */
     fun openHostAlerts(hostId: String) {
+        openedFromAlert = true
         if (store.find(hostId) == null) return hostGone(hostId)
         showHome()
     }
@@ -719,7 +724,10 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** An alert link this install cannot check: the home, which the activity's toast explains. */
-    fun alertExpired() = showHome()
+    fun alertExpired() {
+        openedFromAlert = true
+        showHome()
+    }
 
     private val _share = MutableStateFlow<ShareOffer?>(null)
 
@@ -728,6 +736,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Set once something shared came in, so the start-up resume does not jump past its sheet. */
     private var openedFromShare = false
+
+    /** True when a link, a notification or something shared started the app: not a start for Help's tour to begin on. */
+    internal val openedForSomething: Boolean get() = openedFromAlert || openedFromLink || openedFromShare
 
     /**
      * Holds what another app shared until it is sent with a tap: nothing goes to a pane on its own.

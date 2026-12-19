@@ -23,6 +23,8 @@ import me.leaver.rexpocket.core.DoubleTapAction
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.LongPressAction
 import me.leaver.rexpocket.core.TapAction
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.guideTarget
 import kotlin.math.roundToInt
 
 // Settings › Keyboard › Terminal controls: what a tap, a double tap and a long press on the pane do,
@@ -43,7 +45,7 @@ internal fun SheetScope.TerminalControls(gestures: GestureSettings, onGestures: 
         // Each row opens a picker of its choices (Pickers.kt); the sheet stays open under it, so the
         // detail shows the change. The icon is the action chosen, not the gesture, so it changes
         // with it (choice(), below).
-        ChoiceRow(stringResource(R.string.gesture_tap), TapAction.entries, gestures.tap, ::choice) {
+        ChoiceRow(stringResource(R.string.gesture_tap), TapAction.entries, gestures.tap, ::choice, modifier = Modifier.guideTarget(GuideSpot.GestureTap)) {
             onGestures(gestures.copy(tap = it))
         }
         ChoiceRow(stringResource(R.string.gesture_double_tap), DoubleTapAction.entries, gestures.doubleTap, ::choice) {

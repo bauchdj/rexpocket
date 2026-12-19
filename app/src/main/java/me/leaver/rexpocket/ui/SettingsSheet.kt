@@ -63,12 +63,19 @@ import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.update.UpdateState
+import me.leaver.rexpocket.ui.guide.ALL_GUIDE_PLACES
+import me.leaver.rexpocket.ui.guide.GuideOpens
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.LocalGuide
+import me.leaver.rexpocket.ui.guide.guideTarget
+import me.leaver.rexpocket.ui.guide.settingsPage
 import kotlin.math.roundToInt
 
 /** Where the credit for the interface goes; the README carries the long version. */
 private const val SOURCE_URL = "https://github.com/leizhiyuan/rexpocket"
 
-private enum class SettingsPage {
+/** The pages of Settings; Help's entries say which one their control is on ([GuidePlace.settingsPage]). */
+internal enum class SettingsPage {
     Root,
     General,
     RemoteHosts,
@@ -140,10 +147,19 @@ internal fun SettingsSheet(
     authenticate: Authenticate,
     /** Why the app lock cannot be turned on now, in words for the person; null when it can. Asked at each tap. */
     lockProblem: () -> String?,
+    /** The page to open on: the first, unless Help is taking the person to a control on another. */
+    initialPage: SettingsPage = SettingsPage.Root,
 ) {
     val context = LocalContext.current
-    var page by remember { mutableStateOf(SettingsPage.Root) }
+    var page by remember { mutableStateOf(initialPage) }
     var search by remember { mutableStateOf("") }
+    // Help took the person to a page of Settings while it was open.
+    GuideOpens(ALL_GUIDE_PLACES) { asked ->
+        asked.place.settingsPage()?.let {
+            page = it
+            search = ""
+        }
+    }
     // What the last tap on Lock RexPocket could not do, said under the row until the next one.
     var lockSaid by remember { mutableStateOf<String?>(null) }
     val firstLockProblem = remember { lockProblem() }
@@ -467,6 +483,7 @@ internal fun SettingsSheet(
                     Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_themes),
+                            modifier = Modifier.guideTarget(GuideSpot.SetThemes),
                             icon = R.drawable.ic_palette,
                             detail = themeDetail,
                             onClick = { page = SettingsPage.Themes },
@@ -487,10 +504,21 @@ internal fun SettingsSheet(
                     Group {
                         CategoryNavRow(
                             label = stringResource(R.string.settings_developer),
+                            modifier = Modifier.guideTarget(GuideSpot.SetDiagnostics),
                             icon = R.drawable.ic_build,
                             detail = stringResource(if (recording) R.string.diagnostics_state_on else R.string.diagnostics_state_off),
                             onClick = onDiagnostics,
                         )
+                    }
+                    LocalGuide.current?.let { guide ->
+                        Group {
+                            CategoryNavRow(
+                                label = stringResource(R.string.guide_menu),
+                                icon = R.drawable.ic_help,
+                                modifier = Modifier.guideTarget(GuideSpot.SetHelp),
+                                onClick = { close { guide.openHelp() } },
+                            )
+                        }
                     }
                     Group {
                         CategoryNavRow(
@@ -506,6 +534,7 @@ internal fun SettingsSheet(
                     Group(stringResource(R.string.settings_group_connection)) {
                         SheetItem(
                             label = tailnetTitle(tailscale.mode, tailscale.backend),
+                            modifier = Modifier.guideTarget(GuideSpot.SetTailnet),
                             icon = R.drawable.ic_tailnet,
                             detail = tailscaleDetail,
                             onClick = onTailscale,
@@ -565,6 +594,7 @@ internal fun SettingsSheet(
                     Group {
                         SheetItem(
                             label = stringResource(R.string.alerts_title),
+                            modifier = Modifier.guideTarget(GuideSpot.AlertsSwitch),
                             icon = R.drawable.ic_notifications,
                             detail = if (alerts) on else off,
                             keepOpen = true,
@@ -804,6 +834,7 @@ internal fun SettingsSheet(
                     Group {
                         SheetItem(
                             label = stringResource(R.string.terminal_font_title),
+                            modifier = Modifier.guideTarget(GuideSpot.SetFont),
                             icon = R.drawable.ic_settings,
                             onClick = onFontSettings,
                         )
@@ -870,6 +901,7 @@ internal fun SettingsSheet(
                         )
                         SheetItem(
                             label = stringResource(R.string.arrange_title),
+                            modifier = Modifier.guideTarget(GuideSpot.ArrangeKeys),
                             icon = R.drawable.ic_keyboard,
                             onClick = onArrangeKeys,
                         )
@@ -897,6 +929,7 @@ internal fun SettingsSheet(
                     Group {
                         SheetItem(
                             label = stringResource(R.string.security_lock),
+                            modifier = Modifier.guideTarget(GuideSpot.AppLock),
                             icon = R.drawable.ic_lock,
                             detail = stringResource(if (security.lock) R.string.filter_on else R.string.filter_off),
                             keepOpen = true,
@@ -929,6 +962,7 @@ internal fun SettingsSheet(
                     Group {
                         SheetItem(
                             label = stringResource(R.string.security_block_screenshots),
+                            modifier = Modifier.guideTarget(GuideSpot.BlockScreenshots),
                             icon = R.drawable.ic_block,
                             detail = stringResource(if (security.blockScreenshots) R.string.filter_on else R.string.filter_off),
                             keepOpen = true,
@@ -968,6 +1002,7 @@ internal fun SettingsSheet(
                             )
                             SheetItem(
                                 label = stringResource(R.string.update_title),
+                                modifier = Modifier.guideTarget(GuideSpot.SetUpdates),
                                 icon = R.drawable.ic_arrow_down,
                                 detail = updateDetail(update),
                                 keepOpen = true,
@@ -1088,10 +1123,11 @@ private fun CategoryNavRow(
     @DrawableRes icon: Int,
     detail: String? = null,
     count: Int? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onClick)

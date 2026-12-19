@@ -40,6 +40,7 @@ import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.terminal.TerminalLink
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.ui.guide.GuideLayer
 import kotlinx.coroutines.launch
 
 // Bottom sheets: the session switcher and the grouped action menus.
@@ -143,22 +144,25 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
     ) { AppTextScale {
         // A modal sheet owns a window with its own status and navigation bar icons.
         SystemBarAppearance(Colors.isDark)
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-                .padding(bottom = 12.dp),
-        ) {
-            if (title != null) {
-                Text(
-                    title,
-                    color = Colors.ink,
-                    fontSize = TextStyles.title,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                )
+        // A sheet is a window of its own: Help's spotlight for a control in it is drawn here.
+        GuideLayer {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                if (title != null) {
+                    Text(
+                        title,
+                        color = Colors.ink,
+                        fontSize = TextStyles.title,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    )
+                }
+                rows.content()
             }
-            rows.content()
         }
     } }
 }
@@ -237,10 +241,12 @@ internal fun SheetScope.SheetItem(
     /** A line under the label, for what the row leads to or why it is as it is. */
     supporting: String? = null,
     leading: (@Composable () -> Unit)? = null,
+    /** For a modifier that marks the row, such as Help's guideTarget. */
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        modifier.fillMaxWidth().heightIn(min = 56.dp)
             .alpha(if (enabled) 1f else 0.6f)
             .clickable(enabled = enabled) { if (keepOpen) onClick() else close(onClick) }
             .padding(horizontal = 16.dp),

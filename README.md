@@ -125,6 +125,9 @@ sends with the window, so a pane that spans two rows is drawn that way.
   Android asks once for permission to install it. The update channel says what counts as newer:
   **Stable** takes finished releases only, **Preview** takes the newest published, alphas and betas
   included. A build that has never chosen follows what it came from.
+- **Help that shows you.** Settings › Help and guide, the terminal's ⋮ menu and the command palette search every
+  feature by what you want to do. Show me opens the screen that has it and rings the control; a quick
+  tour of five stops on the home runs once on a new install and from Help any time.
 - **Light and dark.** Follow the phone by default, or choose Light or Dark in Settings → Design. The
   interface is available in English, Simplified Chinese and Traditional Chinese.
 
