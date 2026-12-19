@@ -68,4 +68,39 @@ class TailnetControlUrlTest {
         assertFalse(second.exists())
         assertTrue(login.exists())
     }
+
+    @Test
+    fun theFirstAccountKeepsTheOldDirectoryAndAnotherHasItsOwn() {
+        val filesDir = File("files")
+        assertEquals(File(filesDir, "tailscale"), tailnetStateDirectory(filesDir, "", "tailscale"))
+        assertEquals(File(filesDir, "tailscale"), tailnetStateDirectory(filesDir, "", ""))
+        val work = tailnetStateDirectory(filesDir, "", "tailscale-ab12cd34ef56")
+        assertEquals(File(filesDir, "tailscale-profiles/tailscale-ab12cd34ef56"), work)
+        // Beside the first account's, not under it: pruning one account's servers or deleting the first never reaches another.
+        assertFalse(work.toPath().startsWith(File(filesDir, "tailscale").toPath()))
+        val custom = tailnetStateDirectory(filesDir, "https://headscale.example.com", "tailscale-ab12cd34ef56")
+        assertTrue(custom.toPath().startsWith(work.toPath()))
+        assertNotEquals(tailnetStateDirectory(filesDir, "https://headscale.example.com"), custom)
+    }
+
+    @Test
+    fun pruningKeepsToOneAccountsServers() {
+        val filesDir = temp.newFolder()
+        val url = "https://a.example.com"
+        val mine = tailnetStateDirectory(filesDir, url, "tailscale-work").apply { mkdirs() }
+        val staleMine = tailnetStateDirectory(filesDir, "https://b.example.com", "tailscale-work").apply { mkdirs() }
+        val theirs = tailnetStateDirectory(filesDir, "https://b.example.com").apply { mkdirs() }
+
+        assertEquals(emptyList<File>(), pruneTailnetStates(filesDir, keep = mine, profile = "tailscale-work"))
+
+        assertTrue(mine.exists())
+        assertFalse(staleMine.exists())
+        assertTrue("the first account's servers are its own", theirs.exists())
+    }
+
+    @Test
+    fun anAccountsDirectoryIsNamedLikeAHostname() {
+        val filesDir = File("files")
+        assertEquals(File(filesDir, "tailscale-profiles/work"), tailnetProfileDirectory(filesDir, "../Work/"))
+    }
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +70,8 @@ import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetProfile
+import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.LinkState
 import me.leaver.rexpocket.core.TailnetStage
@@ -89,6 +92,7 @@ import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TailnetPolicyStore
+import me.leaver.rexpocket.data.TailnetProfileStore
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.NetbirdConfig
 import me.leaver.rexpocket.net.NetworkWatcher
@@ -98,6 +102,7 @@ import me.leaver.rexpocket.net.TailnetNodes
 import me.leaver.rexpocket.net.TailscaleConfig
 import me.leaver.rexpocket.net.TailscaleStatus
 import okhttp3.OkHttpClient
+import java.util.UUID
 
 /** What the screen gives up when a connection goes. */
 internal interface ConnectionScreen {
@@ -171,11 +176,19 @@ internal class Connections private constructor(private val app: Application) {
 
     val tailscale = MutableStateFlow(storedTailscale())
 
+    private val profileStore = TailnetProfileStore(app)
+
+    /** The tailnet accounts, and which one each backend runs. */
+    val profiles = MutableStateFlow(profileStore.read())
+
+    /** The account [backend]'s node runs. */
+    fun accountOf(backend: TailnetBackend): String = profiles.value.activeOf(backend).id
+
     private fun nodeFor(settings: TailscaleSettings): TailnetNode = nodes[settings.backend]
 
     private fun configFor(settings: TailscaleSettings, setupKey: String): TailnetConfig = when (settings.backend) {
         TailnetBackend.Tailscale ->
-            TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl)
+            TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl, profile = accountOf(settings.backend))
         TailnetBackend.Netbird, TailnetBackend.NetbirdAddon ->
             NetbirdConfig(setupKey = setupKey, hostname = settings.hostname, managementUrl = settings.managementUrl)
     }
@@ -202,6 +215,7 @@ internal class Connections private constructor(private val app: Application) {
                 joined = settings.mode == TailscaleMode.BuiltIn && settings.enabled && settings.backend == backend,
                 // The settings as they are at the start, which a join has just written.
                 config = { key -> configFor(tailscale.value.copy(backend = backend), key) },
+                policyId = accountOf(backend),
             )
         }
     }
@@ -214,7 +228,7 @@ internal class Connections private constructor(private val app: Application) {
         specs = ::specs,
         users = { mapOf(currentTailnet to registry.values.count { usesBuiltInTailscale(it) }) },
         away = { settledAway.value && Alerts.enabled.value },
-        changes = listOf(tailscale, registry.states.map { it.keys }.distinctUntilChanged(), settledAway, Alerts.enabled),
+        changes = listOf(tailscale, profiles, registry.states.map { it.keys }.distinctUntilChanged(), settledAway, Alerts.enabled),
         read = policyStore::read,
         write = policyStore::write,
         networkReady = { network.awaitValidated(NETWORK_READY_MS) },
@@ -244,6 +258,11 @@ internal class Connections private constructor(private val app: Application) {
             }
         }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
 
+    /** Whether the running account of the joined tailnet was disconnected by hand. */
+    private val tailnetOff = combine(tailscale, profiles, control.policies) { settings, _, policies ->
+        policies.isOff(accountOf(settings.backend))
+    }
+
     /**
      * Where the built-in node is on its way to the network, as the home screen tells it: starting,
      * signing in, connecting, connected as a device, not running by the person's choice or because
@@ -251,7 +270,7 @@ internal class Connections private constructor(private val app: Application) {
      * here. See [tailnetStage].
      */
     val tailnetStage: StateFlow<TailnetStage> =
-        combine(tailscale, tailscaleStatus, tailnetError, control.runs, control.policies) { settings, status, error, runs, policies ->
+        combine(tailscale, tailscaleStatus, tailnetError, control.runs, tailnetOff) { settings, status, error, runs, off ->
             val id = settings.backend.storageKey
             tailnetStage(
                 joined = settings.mode == TailscaleMode.BuiltIn && settings.enabled,
@@ -261,7 +280,7 @@ internal class Connections private constructor(private val app: Application) {
                 network = status.networkName,
                 error = error,
                 running = runs[id]?.running == true,
-                off = policies.isOff(id),
+                off = off,
             )
         }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, TailnetStage.Off)
 
@@ -323,8 +342,8 @@ internal class Connections private constructor(private val app: Application) {
         // A tailnet that needs a sign-in or stopped working while the app is away says so, once,
         // unless its notifications are off; the notification goes when that is over.
         scope.launch {
-            combine(foreground, Alerts.enabled, tailnetStage, control.policies) { visible, on, stage, policies ->
-                val tell = !visible && on && policies.of(currentTailnet).notify
+            combine(foreground, Alerts.enabled, tailnetStage, control.policies) { visible, on, stage, _ ->
+                val tell = !visible && on && control.policyOf(currentTailnet).notify
                 when {
                     tell && stage.linkState() == LinkState.NeedsSignIn -> true
                     tell && stage.linkState() == LinkState.Failed -> false
@@ -547,8 +566,18 @@ internal class Connections private constructor(private val app: Application) {
         for (id in ids) store.find(id)?.takeIf { !tailnetSwitchedOff(it) }?.let { ensureConnected(it, auto = true) }
     }
 
-    /** Whether [host]'s tailnet was disconnected by hand: nothing connects the host on its own then. */
-    fun tailnetSwitchedOff(host: SavedHost): Boolean = tailnetOf(host)?.let { control.isOff(it) } == true
+    /**
+     * Whether [host]'s tailnet was disconnected by hand, or the host is on an account its tailnet
+     * does not run now: nothing connects the host on its own then.
+     */
+    fun tailnetSwitchedOff(host: SavedHost): Boolean = onOtherAccount(host) || tailnetOffByHand(host)
+
+    /** Whether [host] names a tailnet account other than the one running. */
+    fun onOtherAccount(host: SavedHost): Boolean =
+        host.viaTailscale && host.tailnetProfile.isNotBlank() &&
+            profiles.value.profileOf(tailscale.value.backend, host.tailnetProfile).id != accountOf(tailscale.value.backend)
+
+    private fun tailnetOffByHand(host: SavedHost): Boolean = tailnetOf(host)?.let { control.isOff(it) } == true
 
     /** Whether [host]'s tailnet stays in the background: one let go takes its hosts with it. */
     private fun keptWithTailnet(host: SavedHost): Boolean =
@@ -595,6 +624,67 @@ internal class Connections private constructor(private val app: Application) {
         if (why == null) control.retry(currentTailnet) else control.restartNode(currentTailnet, why)
     }
 
+    private fun setProfiles(next: TailnetProfiles) {
+        profileStore.write(next)
+        profiles.value = next
+    }
+
+    /**
+     * Runs account [id] on its backend's node instead of the one it runs. The hosts connected
+     * through it go, and those that follow whichever account runs, or name this one, come back on it.
+     */
+    fun switchAccount(id: String) {
+        val p = profiles.value.find(id) ?: return
+        if (accountOf(p.backend) == id) return
+        Diagnostics.event(CONN_TAG, "tailnet ${p.backend.storageKey}: switching account")
+        val tid = p.backend.storageKey
+        val dropped = if (tid == currentTailnet) hostsOn(tid) else emptyList()
+        // Let go, not disconnected: they stay in the list of connected hosts.
+        dropped.forEach { stop(it.id) }
+        setProfiles(profiles.value.activate(id))
+        control.restart(tid)
+        dropped.filter { !onOtherAccount(it) }.forEach { ensureConnected(it) }
+    }
+
+    /** Adds an account to [backend] and runs it: its node starts empty and asks for a sign-in. */
+    fun addAccount(backend: TailnetBackend, name: String): String {
+        val id = TailnetProfiles.newId(backend, UUID.randomUUID().toString())
+        setProfiles(profiles.value.add(TailnetProfile(id, backend, name)))
+        switchAccount(id)
+        return id
+    }
+
+    fun renameAccount(id: String, name: String) = setProfiles(profiles.value.rename(id, name))
+
+    /** Switches made by connecting a host on another account, for the home's snackbar and its Undo. */
+    val accountSwitches = MutableSharedFlow<AccountSwitch>(extraBufferCapacity = 4)
+
+    /** A switch's Undo: the account it ran before, and the hosts that went with the switch. */
+    fun undoAccountSwitch(switch: AccountSwitch) {
+        switchAccount(switch.from)
+        switch.disconnected.forEach { ensureConnected(it) }
+    }
+
+    /** Deletes the sign-in of the account [backend] runs: Leave and forget sign-in, once it was left. */
+    fun forgetSignIn(backend: TailnetBackend) {
+        Diagnostics.event(CONN_TAG, "tailnet ${backend.storageKey}: forgetting the sign-in")
+        control.forget(backend.storageKey, accountOf(backend))
+    }
+
+    /** Removes account [id], not the one running, and its login on the phone with it. */
+    fun removeAccount(id: String) {
+        val p = profiles.value.find(id) ?: return
+        val next = profiles.value.remove(id)
+        if (next == profiles.value) return
+        control.forget(p.backend.storageKey, id)
+        setProfiles(next)
+        // Its hosts follow whichever account runs from now on.
+        for (h in store.list().filter { it.tailnetProfile == id }) store.upsert(h.copy(tailnetProfile = ""))
+    }
+
+    /** The saved hosts that name account [id]. */
+    fun hostsNaming(id: String): List<SavedHost> = store.list().filter { it.viaTailscale && it.tailnetProfile == id }
+
     /**
      * The tailnet route for the host dialog's Test connection: the built-in node, started as a
      * connection starts it, and its SOCKS port. It changes no setting; the node stays up, as it
@@ -630,7 +720,20 @@ internal class Connections private constructor(private val app: Application) {
      * coming back) leaves a tailnet disconnected by hand off.
      */
     fun ensureConnected(target: SavedHost, auto: Boolean = false): HostConnection {
-        if (!auto) tailnetOf(target)?.let(control::switchOn)
+        if (!auto) tailnetOf(target)?.let { id ->
+            // A host on another account switches its tailnet to that account first, and says so:
+            // the hosts on the account it ran go (the snackbar's Undo brings them back).
+            if (onOtherAccount(target)) {
+                val backend = tailscale.value.backend
+                val from = accountOf(backend)
+                val before = hostsOn(id)
+                val to = profiles.value.profileOf(backend, target.tailnetProfile)
+                switchAccount(to.id)
+                val gone = before.filter { registry[it.id] == null }
+                accountSwitches.tryEmit(AccountSwitch(backend.displayName, to.name, from, gone))
+            }
+            control.switchOn(id)
+        }
         registry[target.id]?.let { return it }
         val cached = store.cachedHome(target.id).sessions
         val c = registry.add(target, cached)
@@ -1172,6 +1275,12 @@ internal class Connections private constructor(private val app: Application) {
         }
     }
 }
+
+/**
+ * Connecting a host on another account switched [network] to account [account] (named); [from] is
+ * the account it ran before, and [disconnected] the hosts on it that went with the switch.
+ */
+data class AccountSwitch(val network: String, val account: String, val from: String, val disconnected: List<SavedHost>)
 
 private fun SavedHost.endpoint(): Endpoint = Endpoint(host, port, plaintext, sshUser = sshUser.takeIf { it.isNotBlank() })
 

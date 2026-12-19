@@ -26,11 +26,13 @@ class TailscaleBox(context: Context) : TailnetBox(context, TailnetBackend.Tailsc
      */
     @Volatile var bypassVpn: Boolean = true
 
+    override fun profileDirectory(profile: String): File = tailnetProfileDirectory(context.filesDir, profile)
+
     override fun open(config: TailnetConfig, hostname: String, events: NodeEvents): RunningNode {
         val tailscale = config as? TailscaleConfig ?: throw IllegalArgumentException("Tailscale needs a Tailscale config")
         dropSingBoxLeftovers()
-        val stateDirectory = tailnetStateDirectory(context.filesDir, tailscale.controlUrl)
-        if (pruneTailnetStates(context.filesDir, keep = stateDirectory).isNotEmpty()) {
+        val stateDirectory = tailnetStateDirectory(context.filesDir, tailscale.controlUrl, tailscale.profile)
+        if (pruneTailnetStates(context.filesDir, keep = stateDirectory, profile = tailscale.profile).isNotEmpty()) {
             Diagnostics.event(LOG_TAG, "could not delete the login state of a previous control server")
         }
         val node = Tailnet.start(
