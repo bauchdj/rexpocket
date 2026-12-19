@@ -580,6 +580,19 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         showHome()
     }
 
+    /** True from a Quick Settings tile's ask for Settings › Background and notifications until the sheet shows it. */
+    val notificationsRequest = MutableStateFlow(false)
+
+    /** A tile's long press, or its way to allow notifications: the home, with that settings page on it. */
+    fun openNotifications() {
+        showHome()
+        notificationsRequest.value = true
+    }
+
+    fun notificationsShown() {
+        notificationsRequest.value = false
+    }
+
     /** An alert of a host that was removed since: it says so and its notifications go. */
     private fun hostGone(hostId: String) {
         val app = getApplication<Application>()

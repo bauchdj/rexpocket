@@ -75,6 +75,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   counted as the Activity view counts them, with when they were read. Tap it to open Activity. With
   background alerts on the counts follow the programs; with them off they are the ones from when the
   app left the screen, and the widget says so.
+- **Quick Settings tiles.** One tile turns background alerts on and off. Three more, each bound to a
+  host you pick, connect it, try it again after a failure, or disconnect it with a tap, and show its
+  state. Add one from a host's menu or Settings › Background and notifications; a long press opens
+  that page.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is

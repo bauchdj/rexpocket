@@ -29,6 +29,7 @@ import me.leaver.rexpocket.alerts.AlertAction
 import me.leaver.rexpocket.alerts.AlertOutcome
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.BackgroundTile
 import me.leaver.rexpocket.alerts.alertText
 import me.leaver.rexpocket.alerts.noteText
 import me.leaver.rexpocket.alerts.replyOffered
@@ -205,6 +206,8 @@ internal class Connections private constructor(private val app: Application) {
                 Diagnostics.event(CONN_TAG, "alerts ${if (on) "on" else "off"}")
                 store.setAlerts(on)
                 registry.values.forEach { it.session?.setWatching(on) }
+                // Wherever the switch was turned, the Quick Settings tile shows it.
+                BackgroundTile.refresh(app)
                 if (!on) {
                     Alerts.clearAll(app)
                     Alerts.unwatch(app)

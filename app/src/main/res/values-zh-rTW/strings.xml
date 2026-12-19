@@ -397,6 +397,44 @@
     <string name="widget_never">開啟 RexPocket 即可在這裡看到你的主機</string>
     <string name="widget_no_hosts">沒有已連線的主機</string>
 
+    <string name="conn_state_off">已關閉</string>
+    <string name="conn_state_connecting">正在連線…</string>
+    <string name="conn_state_connected">已連線</string>
+    <string name="conn_state_failed">未連線</string>
+    <string name="conn_group_tile">快速設定</string>
+    <string name="tile_background_label">背景模式</string>
+    <string name="tile_background_allow">允許通知</string>
+    <plurals name="tile_background_hosts">
+        <item quantity="other">%d 台主機</item>
+    </plurals>
+    <string name="tile_label">RexPocket</string>
+    <string name="tile_pick">輕觸以選擇</string>
+    <string name="tile_gone">已移除 · 輕觸以選擇</string>
+    <string name="tile_add">新增圖塊</string>
+    <string name="tile_add_body">在快速設定中連線和中斷。長按圖塊可在設定中變更。</string>
+    <string name="tile_added">在圖塊 %1$d 上</string>
+    <string name="tile_bound">已綁定到圖塊 %1$d</string>
+    <string name="tile_not_added">還沒加到快速設定。編輯快速設定，把 RexPocket %1$d 圖塊拖進來。</string>
+    <string name="tile_add_manual">編輯快速設定，把 RexPocket %1$d 圖塊拖進來。</string>
+    <string name="tile_slots_full">三個圖塊都在使用中。在下面取代一個，或在設定 › 背景和通知中變更。</string>
+    <string name="tile_slot_label">RexPocket %1$d</string>
+    <string name="tile_change">變更…</string>
+    <string name="tile_remove">從圖塊移除</string>
+    <string name="tile_replace">取代圖塊 %1$d（%2$s）</string>
+    <string name="tile_item_gone">已刪除</string>
+    <string name="tile_free">空閒</string>
+    <string name="tile_slot_item">圖塊 %1$d · %2$s</string>
+    <string name="tile_clear">清空圖塊</string>
+    <string name="tile_clear_n">清空圖塊 %1$d</string>
+    <string name="tile_group_all">快速設定圖塊</string>
+    <string name="tile_picker_title_slot">圖塊 %1$d 要連線什麼？</string>
+    <string name="tile_picker_tiles">圖塊</string>
+    <string name="tile_picker_items">連線</string>
+    <string name="tile_picker_empty">先新增一台主機。</string>
+    <string name="tile_picker_open_app">開啟 RexPocket</string>
+    <string name="tile_on_this">在此圖塊上</string>
+    <string name="tile_moves_from">從圖塊 %1$d 移到這裡</string>
+
     <string name="update_title">更新</string>
     <string name="update_channel">更新通道</string>
     <string name="update_channel_stable">穩定</string>

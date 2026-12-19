@@ -199,6 +199,11 @@ object Alerts {
         return intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    /** Opens Settings › Background and notifications in the app: [MainActivity]'s action. */
+    fun notificationsPage(context: Context): Intent =
+        Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_NOTIFICATIONS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
     /** True when Android is not throttling background CPU and network for battery saving. */
     fun batteryUnrestricted(context: Context): Boolean {
         val power = context.getSystemService(PowerManager::class.java) ?: return true
@@ -662,6 +667,7 @@ object Alerts {
     internal const val EXTRA_WINDOW = "window"
     internal const val KEY_REPLY = "reply"
     internal const val ACTION_STOP = "me.leaver.rexpocket.alerts.STOP"
+    internal const val ACTION_OPEN_NOTIFICATIONS = "me.leaver.rexpocket.OPEN_NOTIFICATIONS"
     internal const val ACTION_RESTORE = "me.leaver.rexpocket.alerts.RESTORE"
     internal const val ACTION_REPLY = "me.leaver.rexpocket.alerts.REPLY"
     internal const val ACTION_INTERRUPT = "me.leaver.rexpocket.alerts.INTERRUPT"

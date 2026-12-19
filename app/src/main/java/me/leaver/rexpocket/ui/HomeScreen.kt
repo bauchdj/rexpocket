@@ -520,6 +520,7 @@ internal fun HomeScreen(
                     }
                 }
             }
+            TileGroup(host, hosts)
         }
     }
 }

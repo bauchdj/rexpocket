@@ -398,6 +398,44 @@
     <string name="widget_never">打开 RexPocket 即可在这里看到你的主机</string>
     <string name="widget_no_hosts">没有已连接的主机</string>
 
+    <string name="conn_state_off">已关闭</string>
+    <string name="conn_state_connecting">正在连接…</string>
+    <string name="conn_state_connected">已连接</string>
+    <string name="conn_state_failed">未连接</string>
+    <string name="conn_group_tile">快捷设置</string>
+    <string name="tile_background_label">后台模式</string>
+    <string name="tile_background_allow">允许通知</string>
+    <plurals name="tile_background_hosts">
+        <item quantity="other">%d 台主机</item>
+    </plurals>
+    <string name="tile_label">RexPocket</string>
+    <string name="tile_pick">点按选择</string>
+    <string name="tile_gone">已移除 · 点按选择</string>
+    <string name="tile_add">添加磁贴</string>
+    <string name="tile_add_body">在快捷设置中连接和断开。长按磁贴可在设置中更改。</string>
+    <string name="tile_added">在磁贴 %1$d 上</string>
+    <string name="tile_bound">已绑定到磁贴 %1$d</string>
+    <string name="tile_not_added">还没加到快捷设置。编辑快捷设置，把 RexPocket %1$d 磁贴拖进来。</string>
+    <string name="tile_add_manual">编辑快捷设置，把 RexPocket %1$d 磁贴拖进来。</string>
+    <string name="tile_slots_full">三个磁贴都在使用中。在下面替换一个，或在设置 › 后台和通知中更改。</string>
+    <string name="tile_slot_label">RexPocket %1$d</string>
+    <string name="tile_change">更改…</string>
+    <string name="tile_remove">从磁贴移除</string>
+    <string name="tile_replace">替换磁贴 %1$d（%2$s）</string>
+    <string name="tile_item_gone">已删除</string>
+    <string name="tile_free">空闲</string>
+    <string name="tile_slot_item">磁贴 %1$d · %2$s</string>
+    <string name="tile_clear">清空磁贴</string>
+    <string name="tile_clear_n">清空磁贴 %1$d</string>
+    <string name="tile_group_all">快捷设置磁贴</string>
+    <string name="tile_picker_title_slot">磁贴 %1$d 要连接什么？</string>
+    <string name="tile_picker_tiles">磁贴</string>
+    <string name="tile_picker_items">连接</string>
+    <string name="tile_picker_empty">先添加一台主机。</string>
+    <string name="tile_picker_open_app">打开 RexPocket</string>
+    <string name="tile_on_this">在此磁贴上</string>
+    <string name="tile_moves_from">从磁贴 %1$d 移到这里</string>
+
     <string name="update_title">更新</string>
     <string name="update_channel">更新通道</string>
     <string name="update_channel_stable">稳定</string>

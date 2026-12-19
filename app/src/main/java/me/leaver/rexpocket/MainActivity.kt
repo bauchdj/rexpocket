@@ -1,15 +1,19 @@
 package me.leaver.rexpocket
 
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.content.IntentCompat
 import me.leaver.rexpocket.alerts.AlertLink
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.alerts.HomeWidget
+import me.leaver.rexpocket.alerts.TileStore
 import me.leaver.rexpocket.alerts.WatchService
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.Connections
@@ -41,11 +45,16 @@ class MainActivity : ComponentActivity() {
     /**
      * A tapped notification: its pane, or its host's group. An alert link the app cannot check (one
      * from before a reinstall) opens the home and says it expired. The widget's tap opens the home
-     * on Activity, where its counts come from.
+     * on Activity, where its counts come from; a Quick Settings tile's long press, or its way to
+     * allow notifications, opens Settings › Background and notifications.
      */
     private fun acceptAlert(intent: Intent) {
         if (activityOwners.current !== this || isFinishing || isDestroyed) return
-        if (intent.action == HomeWidget.ACTION_OPEN_ACTIVITY) return model.openActivity()
+        when (intent.action) {
+            HomeWidget.ACTION_OPEN_ACTIVITY -> return model.openActivity()
+            Alerts.ACTION_OPEN_NOTIFICATIONS -> return model.openNotifications()
+            TileService.ACTION_QS_TILE_PREFERENCES -> return tilePreferences(intent)
+        }
         when (val link = Alerts.linkOf(this, intent)) {
             is AlertLink.Pane -> model.openAlert(link.target)
             is AlertLink.Host -> model.openHostAlerts(link.hostId)
@@ -55,6 +64,14 @@ class MainActivity : ComponentActivity() {
             }
             null -> Unit
         }
+    }
+
+    /** A long press on one of the app's tiles: a tile with no host opens its picker, any other the page that lists the tiles. */
+    private fun tilePreferences(intent: Intent) {
+        val component = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_COMPONENT_NAME, ComponentName::class.java)
+        val slot = TileStore.slotOf(component)
+        if (slot != null && TileStore(this).of(slot) == null) startActivity(TileStore.pickerIntent(this, slot))
+        else model.openNotifications()
     }
 
     override fun onNewIntent(intent: Intent) {

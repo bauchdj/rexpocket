@@ -99,9 +99,11 @@ fun RexPocketApp(model: RexViewModel) {
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
     val updateChannel by model.updateChannel.collectAsState()
+    val notificationsRequest by model.notificationsRequest.collectAsState()
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(notificationsRequest) { if (notificationsRequest) settingsOpen = true }
     var creatingHost by remember { mutableStateOf(false) }
     var editingHost by remember { mutableStateOf<SavedHost?>(null) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
@@ -416,6 +418,8 @@ fun RexPocketApp(model: RexViewModel) {
                 onUpdate = { updateTapped(update) },
                 channel = updateChannel,
                 onChannel = model::setUpdateChannel,
+                showNotifications = notificationsRequest,
+                onNotificationsShown = model::notificationsShown,
             )
         }
         if (diagnosticsOpen) {

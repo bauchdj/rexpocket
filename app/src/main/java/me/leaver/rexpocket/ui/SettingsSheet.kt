@@ -24,6 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,11 +129,22 @@ internal fun SettingsSheet(
     onUpdate: () -> Unit,
     channel: UpdateChannel,
     onChannel: (UpdateChannel) -> Unit,
+    /** True when a Quick Settings tile asked for the Background and notifications page. */
+    showNotifications: Boolean,
+    onNotificationsShown: () -> Unit,
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var search by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showNotifications) {
+        if (showNotifications) {
+            page = SettingsPage.Notifications
+            search = ""
+            onNotificationsShown()
+        }
+    }
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
@@ -620,6 +632,7 @@ internal fun SettingsSheet(
                             )
                         }
                     }
+                    TileSlotsGroup(hosts)
                     // The switches above as the app comes, after a confirm. Background mode, each host's
                     // choices and Android's own settings are not this page's to reset.
                     val reset = alertPrefs.reset()
