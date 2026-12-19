@@ -16,6 +16,9 @@ app/src/main/jniLibs/
 # Built by tools/build-tailnet.sh
 app/libs/
 
+# The Netbird add-on's library, built by tools/build-tailnet.sh with REXPOCKET_NETBIRD=addon
+netbirdaddon/libs/
+
 # Release signing key: never committed, see app/build.gradle.kts
 *.keystore
 *.jks
