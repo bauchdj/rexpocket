@@ -40,6 +40,29 @@ private fun terminalChunkEnd(text: String, start: Int, budget: Int): Int {
     return high
 }
 
+/** The largest message every Rex takes (its guide: never below 64 KiB). */
+internal const val MIN_MESSAGE_BYTES = 65_536
+
+/** Room in a request for everything around the text: ids, method, payload names. */
+private const val REQUEST_OVERHEAD = 4_096
+
+/**
+ * [text] cut into pieces whose JSON, in a request of at most [limitBytes], fits, never inside a
+ * surrogate pair. Text that fits is one piece, itself. Rex ends the whole connection on a larger
+ * message (1009), so a big paste goes in pieces, in order, on the same connection.
+ */
+internal fun requestPieces(text: String, limitBytes: Int): List<String> {
+    val budget = (limitBytes - REQUEST_OVERHEAD).coerceAtLeast(1_024)
+    val pieces = ArrayList<String>()
+    var start = 0
+    while (start < text.length) {
+        val end = terminalChunkEnd(text, start, budget)
+        pieces += text.substring(start, end)
+        start = end
+    }
+    return pieces
+}
+
 /**
  * What Rex records for this app, as `rex client ls` shows it: the app's name, and the build it
  * came from. The version is the app's own `BuildConfig.VERSION_NAME`, passed in because this
@@ -146,9 +169,11 @@ class RexClient(
             withTimeoutOrNull(timeoutMs) { opened.await() }
                 ?: throw RexTimeoutException("$method got no answer within ${timeoutMs / 1000}s")
         }
+        val text = msg.toString()
+        if (tooLarge(text)) throw RexCallException("too_large", 413, "$method is larger than Rex takes in one message")
         val waiter = CompletableDeferred<JSONObject>()
         pending[id] = waiter
-        if (closed.get() || !ws.send(msg.toString())) {
+        if (closed.get() || !ws.send(text)) {
             pending.remove(id)
             // A connection that went away under a call is a drop, which the app says in its own
             // words; a socket that never opened is the failure that kept it from opening.
@@ -181,7 +206,18 @@ class RexClient(
         // Ahead of the welcome this would be sent before the hello, which ends the connection.
         if (!opened.isCompleted || opened.isCancelled) return false
         val id = ids.incrementAndGet().toString()
-        return ws.send(request(id, method, payload).toString())
+        val text = request(id, method, payload).toString()
+        return !tooLarge(text) && ws.send(text)
+    }
+
+    /**
+     * Whether [text] is over the welcome's `max_message_bytes`. Rex ends the whole connection on
+     * such a request (1009, "read limited"), so only that request fails, as its guide asks.
+     */
+    private fun tooLarge(text: String): Boolean {
+        val limit = welcome?.maxMessageBytes?.takeIf { it > 0 } ?: MIN_MESSAGE_BYTES
+        // A UTF-8 character is at most 3 bytes per UTF-16 unit: most messages need no count.
+        return text.length.toLong() * 3 > limit && text.utf8Size() > limit
     }
 
     fun close() {
@@ -234,7 +270,7 @@ class RexClient(
                         reconnectToken = client?.optNullableString("reconnect_token"),
                         resumed = client?.optBoolean("resumed") ?: false,
                         apiRevision = obj.optInt("api_revision"),
-                        maxMessageBytes = obj.optJSONObject("limits")?.optInt("max_message_bytes", 65_536) ?: 65_536,
+                        maxMessageBytes = obj.optJSONObject("limits")?.optInt("max_message_bytes")?.takeIf { it > 0 } ?: MIN_MESSAGE_BYTES,
                     )
                     welcome = w
                     if (!opened.isCompleted) opened.complete(w)
