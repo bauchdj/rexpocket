@@ -277,6 +277,8 @@ fun RexPocketApp(model: RexViewModel) {
                     )
                 }
             }
+            // Held here, not by the terminal, so a tab opened again from the home is drawn at once too.
+            val panePictures = rememberPanePictures(selectedHostId)
             val term: @Composable (Boolean) -> Unit = { embedded ->
                 // Bind callbacks and Compose state to this terminal, not a mutable selected host.
                 val epoch = terminalEpoch
@@ -311,6 +313,7 @@ fun RexPocketApp(model: RexViewModel) {
                 }
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
+                    panePictures = panePictures,
                     hostLabel = hostLabel,
                     hostId = target?.hostId,
                     targetSessionId = target?.sessionId,

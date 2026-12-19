@@ -271,8 +271,12 @@ internal fun TermScreen(
     /** Whether the notifications of tab [windowId] are muted. */
     tabMuted: (windowId: String) -> Boolean = { false },
     onMuteTab: (windowId: String, muted: Boolean) -> Unit = { _, _ -> },
+    /** The host's last pane pictures, held by whoever outlives this screen (the app, across the home); see [PanePictures]. */
+    panePictures: PanePictures? = null,
 ) {
     val context = LocalContext.current
+    // The last pictures of this host's panes, so a tab shown again is drawn at once; see PanePictures.
+    val pictures = panePictures ?: rememberPanePictures(null)
     val ime = LocalSoftwareKeyboardController.current
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         // A pane that closed while the picker was up: the view behind its note is not where the file goes.
@@ -647,6 +651,7 @@ internal fun TermScreen(
                         onShortcut = { event -> onShortcutKey(event) },
                         canReadClipboard = canReadClipboard,
                         onError = { onAct { note(it.toProblem()) } },
+                        pictures = pictures,
                         modifier = Modifier.fillMaxSize()
                             .padding(horizontal = 3.dp, vertical = 2.dp),
                     )
