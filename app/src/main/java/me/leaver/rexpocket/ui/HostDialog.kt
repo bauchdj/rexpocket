@@ -88,6 +88,10 @@ internal fun HostDialog(
     var privateKey by remember { mutableStateOf(initial?.sshPrivateKey.orEmpty()) }
     var passphrase by remember { mutableStateOf(initial?.sshPassphrase.orEmpty()) }
     var useKey by remember { mutableStateOf(!initial?.sshPrivateKey.isNullOrEmpty()) }
+    var fallbacks by remember { mutableStateOf(initial?.fallbacks.orEmpty()) }
+    var tryOthers by remember { mutableStateOf(initial?.tryOthers ?: true) }
+    // Other addresses' field: typed and not added yet, Save adds it; not an address, Save waits.
+    var addingOther by remember { mutableStateOf("") }
     val parsed = remember(address) { HostAddressParser.parse(address) }
     val ssh = parsed?.viaSsh == true
     val duplicateHost = remember(parsed, existingHosts, initial) {
@@ -130,7 +134,9 @@ internal fun HostDialog(
     // The way to the host: through the app's own tailnet node, or the phone's own network.
     val viaTailnet = parsed != null && tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) != TailnetRoute.Direct
     val identityReady = !ssh || (user.isNotBlank() && (!useKey || privateKey.isNotBlank()))
-    val canSave = parsed != null && identityReady
+    val pendingMain = parsed?.let { asSavedHost(initial, label, it, it.viaTailscale, sshUser = user).mainRoute() }
+    val pending = pendingAddress(addingOther, fallbacks, pendingMain, user)
+    val canSave = parsed != null && identityReady && pending != PendingAddress.Unreadable
     val needsTailnetSignIn = parsed != null &&
         tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) == TailnetRoute.NeedsBuiltInJoin
 
@@ -146,6 +152,8 @@ internal fun HostDialog(
             sshPrivateKey = if (useKey) privateKey else "",
             sshPassphrase = if (useKey) passphrase else "",
             sshHostKey = pinned,
+            fallbacks = (pending as? PendingAddress.Ready)?.let { fallbacks + it.address } ?: fallbacks,
+            tryOthers = tryOthers,
         )
     }
 
@@ -325,6 +333,22 @@ internal fun HostDialog(
                         Text(stringResource(R.string.ssh_host_key_forgotten), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
                     }
                 }
+                // The host's other addresses, tried in turn when this one cannot be reached.
+                if (parsed != null) {
+                    OtherAddressesEditor(
+                        fallbacks = fallbacks,
+                        tryOthers = tryOthers,
+                        main = pendingMain,
+                        sshUser = user,
+                        onChange = { fallbacks = it },
+                        onTryOthers = { tryOthers = it },
+                        adding = addingOther,
+                        onAdding = { addingOther = it },
+                    )
+                    if (pending == PendingAddress.Unreadable) {
+                        Text(stringResource(R.string.other_address_pending_bad), color = Colors.amber, fontSize = TextStyles.label)
+                    }
+                }
                 if (needsTailnetSignIn) {
                     Text(
                         stringResource(R.string.tailscale_need_join_host),
@@ -342,7 +366,9 @@ internal fun HostDialog(
                 // A report is for what was typed when it ran: an edit since makes it stale.
                 val report by tester.report.collectAsState()
                 DisposableEffect(tester) { onDispose { tester.clear() } }
-                val target = parsed?.let { savedHost(viaTailscale = it.viaTailscale) }?.checkTarget(viaTailnet = viaTailnet)
+                val typed = parsed?.let { savedHost(viaTailscale = it.viaTailscale) }
+                val target = typed?.checkTarget(viaTailnet = viaTailnet)
+                val others = typed?.otherCheckTargets { tailnetRoute(it.viaTailnet, tailscale.mode, tailscale.enabled) != TailnetRoute.Direct }.orEmpty()
                 LaunchedEffect(target) { if (tester.tested != null && tester.tested != target) tester.clear() }
                 HostCheckPanel(
                     report = report,
@@ -350,13 +376,15 @@ internal fun HostDialog(
                     enabled = canSave && target != null,
                     pinned = (if (sameSshHost && !forgotten) initial.sshHostKey else null)?.ifBlank { null },
                     trusted = trusted,
-                    onRun = { target?.let(tester::start) },
+                    onRun = { target?.let { tester.start(it, others) } },
                     onCancel = tester::cancel,
                     onTrust = { key ->
                         trusted = key
-                        target?.let { tester.start(it.copy(hostKey = key)) }
+                        target?.let { tester.start(it.copy(hostKey = key), others.map { (k, t) -> k to t.copy(hostKey = key.takeIf { t.viaSsh }) }) }
                     },
                 )
+                val otherReports by tester.others.collectAsState()
+                OtherChecks(otherReports, mainKey = report?.seenHostKey ?: pinned.ifBlank { null })
                 // Scanning fills the address field the form above is for, so it follows the typed way, after an "or".
                 if (initial == null) {
                     OrDivider(stringResource(R.string.host_or))
@@ -427,6 +455,8 @@ internal fun asSavedHost(
     sshPrivateKey: String = "",
     sshPassphrase: String = "",
     sshHostKey: String = "",
+    fallbacks: List<String> = emptyList(),
+    tryOthers: Boolean = true,
 ) = SavedHost(
     id = initial?.id ?: HostStore.newId(),
     label = label.trim().ifBlank { parsed.host },
@@ -439,6 +469,8 @@ internal fun asSavedHost(
     sshPrivateKey = if (parsed.viaSsh) sshPrivateKey else "",
     sshPassphrase = if (parsed.viaSsh) sshPassphrase else "",
     sshHostKey = if (parsed.viaSsh) sshHostKey else "",
+    fallbacks = fallbacks,
+    tryOthers = tryOthers,
     // What the store read: a secret left as the dialog showed it is written back as it was saved.
     // Secrets the keystore could not open showed empty; a sign-in entered over them replaces them
     // all, so a password typed for a host whose key cannot be opened is not stopped by that key.

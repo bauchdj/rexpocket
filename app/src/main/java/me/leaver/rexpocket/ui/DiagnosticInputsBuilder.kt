@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.core.HostAddressParser
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ReportedFact
@@ -86,6 +87,15 @@ internal fun buildDiagnosticInputs(
                         if (!known.viaSsh) append(if (known.plaintext) " · plaintext" else " · tls")
                         append(if (known.viaTailscale) " · tailnet" else " · local")
                         append(" · ").append(hostStates[known.id]?.phase ?: Phase.Idle)
+                        if (known.fallbacks.isNotEmpty()) {
+                            append(" · ").append(known.fallbacks.size).append(" other addresses")
+                            if (!known.tryOthers) append(" (not tried)")
+                            // Which of them, by its place in the list: the address itself stays out of the report.
+                            hostStates[known.id]?.takeIf { it.phase == Phase.Live || it.phase == Phase.Reconnecting }?.let { st ->
+                                val n = known.copy(tryOthers = true).routes().indexOfFirst { it.endpoint.label() == st.endpointLabel }
+                                append(if (n == 0) " · on its own address" else " · on other address ${if (n > 0) n else "?"}")
+                            }
+                        }
                     },
                 ),
             )
@@ -118,6 +128,10 @@ internal fun buildDiagnosticInputs(
             add(known.label)
             add(known.host)
             if (known.sshUser.isNotBlank()) add(known.sshUser)
+            for (other in known.fallbacks) {
+                add(other)
+                HostAddressParser.parse(other)?.let { add(it.host); it.sshUser?.let(::add) }
+            }
         }
         open?.let {
             add(it.label)

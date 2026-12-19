@@ -80,6 +80,16 @@ App 不会自动接受未知主机密钥，也不会静默接受变化后的密�
 - 打不开的密文原样保留：`HostStore` 写回主机列表时，没有改动的密码、私钥、passphrase 一律写回读到的那段密文，不重新加密，所以 Keystore 一时失败、之后保存任何主机（改名、信任主机密钥）都不会用空值覆盖已保存的凭据。只有用户真的改了（或清空了已解开的）凭据才重新加密；在主机对话框里填入新的密码或私钥会替换全部已保存的凭据，只改名则保持原样；
 - 主机列表（`HostStore.list()`、`find()`、每次保存）不碰 Keystore：凭据保持密文（`SavedHost.stored`），只在需要时打开一台主机的（`HostStore.withSecrets`）——连接时在 IO 线程上、主机对话框打开时。主页和每次保存因此没有主线程上的 Keystore 调用。
 
+### 2.5 其他地址
+
+一台主机可以列出其他地址（`SavedHost.fallbacks`，主机 JSON 的 `fallbacks`；`tryOthers` 关闭时只连主机本身的地址）。`HostRoutes.plan` 给出尝试顺序：主机本身的地址在前，其他地址按列表顺序；上次连上的地址（偏好项 `route:<主机 id>`，`HostStore.lastRoute`）在 30 分钟内排第一。
+
+- 只有“这个地址连不上”才换下一个（`HostRoutes.fallsThrough`：`Unreachable`、`TimedOut`、`TailnetNotJoined`、`Tailnet`）。密码或密钥被拒、主机密钥未知或变化、`rex` 不能运行（`SshCommand`）、Rex 拒绝以及已建立后断开的连接，都是那台机器自己的答案，换同一台机器的另一个地址只会得到同样的答案，所以停在原地；
+- SSH 主机的每个地址都按这台主机唯一信任的主机密钥校验，没有按地址分别信任；另一个地址出示不同的密钥时停止并显示 `SshHostKeyChanged`，不会采用它。没写账号的 `ssh://` 地址用主机自己的账号，同一份密码或私钥用于所有地址；
+- 经 Rex 端口的主机只拨 Rex 端口，SSH 主机只拨 SSH；TLS 主机不会降级到明文 `ws://`。这些地址在列表里标出“不会尝试”，保存时不删除；
+- 第一轮里每个地址最多等 8 秒回应（`ROUTE_CONNECT_MS`），最后一个地址和没有地址回应后的各轮仍用通常的 12 秒；
+- 每个地址的传输由 `HostDialer` 提供：Rex 端口的地址一个 OkHttp 客户端，SSH 地址各一条 `SshTunnel`，连接结束时一并关闭。拨某个地址前才为它准备 tailnet 节点（`prepare`），所以主地址在局域网、其他地址在 tailnet 的主机不会无谓地启动节点。
+
 ## 3. 连接模型
 
 ### 3.1 总览
