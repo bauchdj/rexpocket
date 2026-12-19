@@ -20,10 +20,25 @@ class TailnetBackendTest {
     }
 
     @Test
+    fun aBackendThatSignsInShowsTheSignInStep() {
+        assertEquals(true, TailnetBackend.Tailscale.signsIn)
+        // Netbird joins with a setup key from its dashboard, not through a login link.
+        assertEquals(false, TailnetBackend.Netbird.signsIn)
+    }
+
+    @Test
     fun everyBackendHasItsOwnNameAndStorageKey() {
         assertEquals(TailnetBackend.entries.size, TailnetBackend.entries.map { it.displayName }.toSet().size)
         assertEquals(TailnetBackend.entries.size, TailnetBackend.entries.map { it.storageKey }.toSet().size)
         assertEquals("Tailscale", TailnetBackend.Tailscale.displayName)
-        assertEquals(true, TailnetBackend.Tailscale.signsIn)
+        assertEquals("Netbird", TailnetBackend.Netbird.displayName)
+    }
+
+    /** An installed app finds its join again only while these stay as they were stored. */
+    @Test
+    fun theStoredNamesAreThoseOfTheBuildsThatShippedThem() {
+        assertEquals("tailscale", TailnetBackend.Tailscale.storageKey)
+        assertEquals("netbird", TailnetBackend.Netbird.storageKey)
+        assertEquals(TailnetBackend.Netbird, TailnetBackend.fromStorage("netbird"))
     }
 }

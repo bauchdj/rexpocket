@@ -186,7 +186,7 @@ internal fun HostDialog(
                             when {
                                 !parsed.viaTailscale -> null
                                 tailscale.mode == TailscaleMode.External -> stringResource(R.string.tailscale_host_external)
-                                else -> stringResource(R.string.tailscale_title)
+                                else -> tailnetTitle(tailscale.mode, tailscale.backend)
                             },
                         ).joinToString(" · "),
                         color = Colors.muted,
