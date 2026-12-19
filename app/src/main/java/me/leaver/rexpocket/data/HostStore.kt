@@ -100,7 +100,8 @@ class HostStore(context: Context) {
             .remove(sessionsKey(id))
             .remove(resizePanesKey(id))
             .apply()
-        setMonitoringEnabled(id, true)
+        decodeConnectedHosts(prefs.getString(KEY_CONNECTED_HOSTS, null))?.let { setConnectedHosts(it - id) }
+        if (id in monitoringDisabled()) setMonitoringDisabled(monitoringDisabled() - id)
     }
 
     private val homes = mutableMapOf<String, CachedHome>()
@@ -138,13 +139,22 @@ class HostStore(context: Context) {
 
     fun find(id: String): SavedHost? = list().firstOrNull { it.id == id }
 
-    /** All saved hosts are monitored by default. A manual disconnect survives restarts. */
-    fun monitoringEnabled(id: String): Boolean = id !in prefs.getStringSet("monitoring_disabled", emptySet()).orEmpty()
+    /**
+     * The hosts the person connected and did not disconnect, in the order they were connected: the
+     * app connects them all again when it starts. Until a list is written (an app from before it)
+     * every host in [saved] counts as connected, except those a Disconnect opted out of.
+     */
+    fun connectedHosts(saved: Collection<String>): List<String> =
+        connectedHostsFrom(prefs.getString(KEY_CONNECTED_HOSTS, null), monitoringDisabled(), saved)
 
-    fun setMonitoringEnabled(id: String, enabled: Boolean) {
-        val disabled = prefs.getStringSet("monitoring_disabled", emptySet()).orEmpty().toMutableSet()
-        if (enabled) disabled.remove(id) else disabled.add(id)
-        prefs.edit().putStringSet("monitoring_disabled", disabled).apply()
+    fun setConnectedHosts(ids: List<String>) {
+        prefs.edit().putString(KEY_CONNECTED_HOSTS, encodeConnectedHosts(ids)).apply()
+    }
+
+    private fun monitoringDisabled(): Set<String> = prefs.getStringSet(KEY_MONITORING_DISABLED, emptySet()).orEmpty()
+
+    private fun setMonitoringDisabled(ids: Set<String>) {
+        prefs.edit().putStringSet(KEY_MONITORING_DISABLED, ids).apply()
     }
 
     /** The pane the phone last showed in [sessionId], so reopening the session goes back to it. */
@@ -326,6 +336,8 @@ class HostStore(context: Context) {
     companion object {
         private const val KEY_HOSTS = "hosts"
         private const val KEY_LAST_HOST = "last_host"
+        internal const val KEY_CONNECTED_HOSTS = "connected_hosts"
+        private const val KEY_MONITORING_DISABLED = "monitoring_disabled"
         private const val KEY_TERMINAL_OPEN = "terminal_open"
         private const val KEY_FONT = "font_scale"
         private const val KEY_ALERTS = "background_alerts"
@@ -352,6 +364,21 @@ class HostStore(context: Context) {
         private fun resizePanesKey(id: String) = "resize_panes:$id"
     }
 }
+
+/**
+ * The hosts to connect from a stored list ([raw]), in order. Where none is stored, every host in
+ * [saved] but those in [disabled], which a Disconnect used to opt out one by one.
+ */
+internal fun connectedHostsFrom(raw: String?, disabled: Set<String>, saved: Collection<String>): List<String> =
+    decodeConnectedHosts(raw) ?: saved.filter { it !in disabled }
+
+/** The ids of a stored list of connected hosts, or null where none is stored (or it cannot be read). */
+internal fun decodeConnectedHosts(raw: String?): List<String>? {
+    val arr = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return null
+    return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
+}
+
+internal fun encodeConnectedHosts(ids: List<String>): String = JSONArray(ids.distinct()).toString()
 
 internal fun decodeResizePanes(raw: String?): Map<String, Set<String>> {
     if (raw.isNullOrBlank()) return emptyMap()

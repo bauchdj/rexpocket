@@ -12,10 +12,12 @@ import kotlinx.coroutines.async
  * Stream disposal, navigation and foreground changes all use the same retirement barrier.
  * Stop the stream AND its actions before releasing claims. An exceptional retirement blocks
  * subsequent interaction rather than allowing a new terminal to bypass the failed cleanup.
+ * [onRetire] gets every retirement as it is queued, for whoever has to outlast this coordinator's screen.
  */
 internal class TerminalCoordinator(
     private val scope: CoroutineScope,
     private val cleanupScope: CoroutineScope = scope,
+    private val onRetire: (Deferred<Unit>) -> Unit = {},
 ) {
     private data class Stream(val job: Deferred<Unit>, val release: (suspend () -> Unit)?)
     private var stream: Stream? = null
@@ -47,6 +49,7 @@ internal class TerminalCoordinator(
         }
         retirement = barrier
         barrier.start()
+        onRetire(barrier)
         return barrier
     }
 
