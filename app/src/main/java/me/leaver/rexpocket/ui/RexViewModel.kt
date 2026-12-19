@@ -25,6 +25,7 @@ import me.leaver.rexpocket.core.PromptReply
 import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
+import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.TailscaleMode
@@ -46,7 +47,8 @@ import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.NetworkWatcher
-import me.leaver.rexpocket.net.TailscaleBox
+import me.leaver.rexpocket.net.TailnetNode
+import me.leaver.rexpocket.net.TailnetNodes
 import me.leaver.rexpocket.net.TailscaleConfig
 import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.terminal.ClipboardReadDecision
@@ -135,7 +137,7 @@ data class TerminalUi(
 
 class RexViewModel(app: Application) : AndroidViewModel(app) {
     private val store = HostStore(app)
-    private val tailscaleBox = TailscaleBox(app)
+    private val tailnetNode: TailnetNode = TailnetNodes.of(app)[TailnetBackend.Tailscale]
     private val updater = Updater(app)
 
     /** The newer build the app found, from the check through to the downloaded APK. */
@@ -151,7 +153,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The node's status while it runs for the current settings, so a replaced node's login link never shows. */
     val tailscaleStatus: StateFlow<TailscaleStatus> =
-        combine(tailscaleBox.status, tailscale, tailnetStarted) { status, settings, started ->
+        combine(tailnetNode.status, tailscale, tailnetStarted) { status, settings, started ->
             if (settings.mode == TailscaleMode.BuiltIn && settings.enabled && started == settings) status
             else TailscaleStatus()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, TailscaleStatus())
@@ -186,7 +188,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         c.pathJob?.cancel()
         c.pathJob = viewModelScope.launch {
             val path = try {
-                withContext(Dispatchers.IO) { tailscaleBox.probePath(c.target.host) }
+                withContext(Dispatchers.IO) { tailnetNode.probePath(c.target.host) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -453,7 +455,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         activityTeardown = teardown.launch {
             predecessor?.join()
             closing.forEach { it.join() }
-            tailnetMutex.withLock { tailscaleBox.stop() }
+            tailnetMutex.withLock { tailnetNode.stop() }
         }
         super.onCleared()
     }
@@ -516,7 +518,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (tailnetStarted.value != settings) tailnetStarted.value = null
         val port = withContext(Dispatchers.IO) {
-            tailscaleBox.start(TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl))
+            tailnetNode.start(TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl))
         }
         if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
         tailnetStarted.value = settings
@@ -530,7 +532,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         tailnetJob = viewModelScope.launch {
             closing.forEach { it.join() }
             tailnetMutex.withLock {
-                if (tailscale.value == settings) withContext(Dispatchers.IO) { tailscaleBox.stop() }
+                if (tailscale.value == settings) withContext(Dispatchers.IO) { tailnetNode.stop() }
             }
         }
     }
@@ -633,14 +635,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 // The node reports Running only once its WireGuard session is up; dialing before
                 // that just gets a SOCKS failure, which looks like a broken tunnel.
                 val settled = withTimeoutOrNull(NODE_READY_MS) {
-                    tailscaleBox.status.first {
+                    tailnetNode.status.first {
                         it.backendState in setOf("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped")
                     }
                 }
                 // Running comes before the first netmap, and a MagicDNS name dialed before the
                 // netmap lists that peer fails in the node's DNS: that was the SOCKS error the first
                 // open showed for a moment. Waiting for the peer costs nothing once it is known.
-                if (settled?.backendState == "Running" && !tailscaleBox.awaitPeer(target.host, PEER_READY_MS)) {
+                if (settled?.backendState == "Running" && !tailnetNode.awaitPeer(target.host, PEER_READY_MS)) {
                     Diagnostics.event(CONN_TAG, "${target.host} is not in the netmap yet; dialing anyway")
                 }
                 port
@@ -1059,7 +1061,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val leaving = !visible && foreground
         foreground = visible
         val builtInTailnet = connections.values.any { usesBuiltInTailscale(it.target) }
-        if (leaving && builtInTailnet) tailscaleBox.leave()
+        if (leaving && builtInTailnet) tailnetNode.leave()
         if (returning) {
             backgroundReleaseJob?.cancel()
             backgroundReleaseJob = null
@@ -1076,7 +1078,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
                 else -> "direct"
             }
             Diagnostics.event(CONN_TAG, "returned: phase ${pocket.value.phase}, $pathKind")
-            if (builtInTailnet) viewModelScope.launch(Dispatchers.IO) { tailscaleBox.returned() }
+            if (builtInTailnet) viewModelScope.launch(Dispatchers.IO) { tailnetNode.returned() }
         }
         if (leaving) {
             val opening = openingJob
