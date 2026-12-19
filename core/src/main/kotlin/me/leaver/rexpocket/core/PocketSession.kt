@@ -857,6 +857,21 @@ class PocketSession(
         ).await()
     }
 
+    /**
+     * A folder of the host, as the shown pane's program would resolve [path]
+     * (`com.superlogical.terminal.list_dir`): empty is the program's working directory, `~` its
+     * home. Files are listed too, marked.
+     */
+    suspend fun listDir(path: String, files: Boolean = true, limit: Int = LIST_DIR_LIMIT): DirListing {
+        val (sid, block) = requireBlock()
+        val args = JSONObject().put("path", path).put("files", files).put("limit", limit)
+        val reply = rpc(
+            "block.method",
+            JSONObject().put("session_id", sid).put("block_id", block).put("method", "list_dir").put("args", args),
+        )
+        return DirListing.parse(reply)
+    }
+
     suspend fun sendKey(
         code: String,
         mods: String = "",
