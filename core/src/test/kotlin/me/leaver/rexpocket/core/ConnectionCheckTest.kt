@@ -20,6 +20,7 @@ import org.junit.Test
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
@@ -170,6 +171,22 @@ class ConnectionCheckTest {
     }
 
     @Test
+    fun aNodeWithNoProxyIsDialedByName() {
+        val server = rex()
+        val dialed = CopyOnWriteArrayList<Pair<String, Int>>()
+        val dialer = StreamDialer { host, port, _ ->
+            dialed += host to port
+            LoopbackStream(Socket(server.hostName, server.port))
+        }
+        val target = CheckTarget("mac.netbird.cloud", 7297, plaintext = true, viaTailnet = true)
+        val report = run(target) { CheckRoute(dialer = dialer) }
+        assertEquals(listOf(CheckStep.Tailnet, CheckStep.Connect, CheckStep.Rex, CheckStep.Api), steps(report))
+        assertTrue(report.toString(), report.passed)
+        // The port step, then the Rex connection: both are dials for the unresolved name.
+        assertTrue(dialed.toString(), dialed.size >= 2 && dialed.all { it == "mac.netbird.cloud" to 7297 })
+    }
+
+    @Test
     fun aTailnetNodeThatFailsOrIsTooSlowIsDown() {
         val target = CheckTarget("host.tail1234.ts.net", 7297, plaintext = true, viaTailnet = true)
         val broken = run(target) { throw IllegalStateException("node would not start") }
@@ -282,5 +299,17 @@ class ConnectionCheckTest {
             server.close()
             synchronized(held) { held.forEach { runCatching { it.close() } } }
         }
+    }
+
+    /** A [DialedStream] on an ordinary socket. */
+    private class LoopbackStream(private val socket: Socket) : DialedStream {
+        override val input = socket.getInputStream()
+        override val output = socket.getOutputStream()
+        override fun setReadTimeout(millis: Int) {
+            socket.soTimeout = millis
+        }
+        override fun shutdownInput() = socket.shutdownInput()
+        override fun shutdownOutput() = socket.shutdownOutput()
+        override fun close() = socket.close()
     }
 }
