@@ -438,6 +438,7 @@ internal fun TermScreen(
                                 if (next != index) onAct { focusBlock(panes[next].id) }
                             }
                         },
+                        onPalette = { sheet = Sheet.CommandPalette },
                         canReadClipboard = canReadClipboard,
                         onError = { onAct { note(it.toProblem()) } },
                         modifier = Modifier.fillMaxSize()

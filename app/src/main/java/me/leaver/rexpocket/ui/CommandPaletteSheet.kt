@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,15 +42,24 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.PaletteEntry
+import me.leaver.rexpocket.core.rankPalette
 
 internal data class PaletteCommand(
     val group: String,
@@ -57,13 +70,41 @@ internal data class PaletteCommand(
     val danger: Boolean = false,
     val keywords: String = "",
     val onRun: () -> Unit,
-)
+) {
+    /** What the selection follows while the list is rebuilt; the lambda is new on every rebuild. */
+    val key: Pair<String, String> get() = group to label
+}
+
+/**
+ * The index of the selected row. The selection follows the command it was made on, since the
+ * commands come from live sessions and tabs and a row can move or go away while the palette is
+ * open; with nothing selected, or the selected command gone, it falls back to the first row.
+ */
+internal fun <K> selectedIndex(keys: List<K>, selected: K?): Int = keys.indexOf(selected).coerceAtLeast(0)
+
+/** The key of the row [by] rows from the selected one, kept within the list; null for an empty list. */
+internal fun <K> moveSelection(keys: List<K>, selected: K?, by: Int): K? =
+    keys.getOrNull((selectedIndex(keys, selected) + by).coerceIn(0, maxOf(keys.lastIndex, 0)))
+
+/**
+ * [keys] made unique: each with how many equal keys come before it. Two tabs can have the same
+ * title, and the selection must be able to stop on either of them.
+ */
+internal fun <K> distinctKeys(keys: List<K>): List<Pair<K, Int>> {
+    val seen = HashMap<K, Int>()
+    return keys.map { key ->
+        val n = seen[key] ?: 0
+        seen[key] = n + 1
+        key to n
+    }
+}
 
 /**
  * Material 3 command palette inspired by Rex iOS: instant search across terminal actions,
- * tabs, panes, and sessions without leaving the active pane.
+ * tabs, panes, and sessions without leaving the active pane. A query ranks the commands, best
+ * first; with a keyboard, Up and Down move the selection, Return runs it and Escape closes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun CommandPaletteSheet(
     commands: List<PaletteCommand>,
@@ -74,6 +115,7 @@ internal fun CommandPaletteSheet(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf("") }
+    var selectedKey by remember(query) { mutableStateOf<Pair<Pair<String, String>, Int>?>(null) }
 
     fun dismissAndRun(action: () -> Unit) {
         keyboard?.hide()
@@ -88,21 +130,20 @@ internal fun CommandPaletteSheet(
         keyboard?.show()
     }
 
-    val needle = query.trim().lowercase()
-    val filtered = remember(commands, needle) {
-        if (needle.isEmpty()) {
-            commands
-        } else {
-            commands.filter { cmd ->
-                cmd.label.lowercase().contains(needle) ||
-                    cmd.group.lowercase().contains(needle) ||
-                    cmd.subtitle?.lowercase()?.contains(needle) == true ||
-                    cmd.detail?.lowercase()?.contains(needle) == true ||
-                    cmd.keywords.lowercase().contains(needle)
-            }
+    val searching = query.isNotBlank()
+    val entries = remember(commands) {
+        commands.map { cmd ->
+            PaletteEntry(cmd.label, cmd.group, cmd.detail, cmd, listOfNotNull(cmd.subtitle, cmd.keywords).joinToString(" "))
         }
     }
-    val grouped = remember(filtered) { filtered.groupBy { it.group } }
+    // The rows in the order they are shown: the groups in the order they appear, or, for a query,
+    // best match first.
+    val shown = remember(commands, entries, query) {
+        if (searching) rankPalette(entries, query).map { it.value } else commands.groupBy { it.group }.values.flatten()
+    }
+    val sections = remember(shown, searching) { if (searching) listOf(shown) else shown.groupBy { it.group }.values.toList() }
+    val keys = distinctKeys(shown.map { it.key })
+    val selected = selectedIndex(keys, selectedKey)
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -161,7 +202,28 @@ internal fun CommandPaletteSheet(
                         singleLine = true,
                         textStyle = TextStyle(color = Colors.ink, fontSize = TextStyles.body),
                         cursorBrush = SolidColor(Colors.accent),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionDown -> {
+                                    selectedKey = moveSelection(keys, selectedKey, 1)
+                                    true
+                                }
+                                Key.DirectionUp -> {
+                                    selectedKey = moveSelection(keys, selectedKey, -1)
+                                    true
+                                }
+                                Key.Enter, Key.NumPadEnter -> {
+                                    shown.getOrNull(selected)?.let { dismissAndRun(it.onRun) }
+                                    true
+                                }
+                                Key.Escape -> {
+                                    dismissAndRun {}
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
                     )
                 }
                 if (query.isNotEmpty()) {
@@ -184,7 +246,7 @@ internal fun CommandPaletteSheet(
                     .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                if (grouped.isEmpty()) {
+                if (shown.isEmpty()) {
                     Box(
                         Modifier.fillMaxWidth().padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center,
@@ -196,14 +258,16 @@ internal fun CommandPaletteSheet(
                         )
                     }
                 } else {
-                    grouped.forEach { (groupName, items) ->
-                        Text(
-                            groupName,
-                            color = Colors.muted,
-                            fontSize = TextStyles.label,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
-                        )
+                    sections.forEach { items ->
+                        if (!searching) {
+                            Text(
+                                items.first().group,
+                                color = Colors.muted,
+                                fontSize = TextStyles.label,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
+                            )
+                        }
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -220,7 +284,7 @@ internal fun CommandPaletteSheet(
                                             .background(Colors.line),
                                     )
                                 }
-                                PaletteRow(cmd) { dismissAndRun(cmd.onRun) }
+                                PaletteRow(cmd, selected = cmd === shown.getOrNull(selected), showGroup = searching) { dismissAndRun(cmd.onRun) }
                             }
                         }
                     }
@@ -230,14 +294,22 @@ internal fun CommandPaletteSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PaletteRow(cmd: PaletteCommand, onClick: () -> Unit) {
+private fun PaletteRow(cmd: PaletteCommand, selected: Boolean, showGroup: Boolean, onClick: () -> Unit) {
     val ink = if (cmd.danger) Colors.danger else Colors.ink
     val iconTint = if (cmd.danger) Colors.danger else Colors.muted
+    val into = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) { if (selected) into.bringIntoView() }
+    // A ranked list mixes the groups, so each row says its own.
+    val trailing = listOfNotNull(cmd.group.takeIf { showGroup }, cmd.detail?.takeIf { it.isNotBlank() }).joinToString(" · ")
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .bringIntoViewRequester(into)
+            .background(if (selected) Colors.keyOn else Color.Transparent)
+            .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -262,14 +334,15 @@ private fun PaletteRow(cmd: PaletteCommand, onClick: () -> Unit) {
                 )
             }
         }
-        if (!cmd.detail.isNullOrBlank()) {
+        if (trailing.isNotEmpty()) {
             Spacer(Modifier.width(12.dp))
             Text(
-                cmd.detail,
+                trailing,
                 color = Colors.muted,
                 fontSize = TextStyles.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 168.dp),
             )
         }
     }
