@@ -385,4 +385,12 @@
     <string name="security_locked_body">連線保持原樣。用指紋、臉部或螢幕鎖定解鎖。</string>
     <string name="security_unlock">解鎖</string>
     <string name="security_unlock_description">解鎖 RexPocket</string>
+    <string name="key_more">更多按鍵</string>
+    <string name="key_more_short">Fn</string>
+    <string name="key_home">Home</string>
+    <string name="key_end">End</string>
+    <string name="key_page_up">PgUp</string>
+    <string name="key_page_down">PgDn</string>
+    <string name="key_insert">Ins</string>
+    <string name="key_delete">Del</string>
 </resources>
