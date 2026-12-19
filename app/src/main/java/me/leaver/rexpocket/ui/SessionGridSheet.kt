@@ -114,7 +114,7 @@ internal fun SessionGridSheet(
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val themeColors = Colors.terminalPreset.colors(Colors.isDark)
+    val themeColors = Colors.paneColors()
 
     var trackedSessionId by remember { mutableStateOf(pages.getOrNull(initialIndex)?.id ?: view.sessionId) }
     var lastPageIds by remember { mutableStateOf(pageIds) }
