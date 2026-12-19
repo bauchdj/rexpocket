@@ -109,7 +109,9 @@ import me.leaver.rexpocket.core.ServerAction
 import me.leaver.rexpocket.core.ServerActionKind
 import me.leaver.rexpocket.core.SessionView
 import me.leaver.rexpocket.core.tabProgress
+import me.leaver.rexpocket.core.TabTextSizes
 import me.leaver.rexpocket.core.TerminalFeed
+import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.core.UploadPhase
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.toProblem
@@ -195,9 +197,10 @@ internal sealed interface Sheet {
 @Composable
 internal fun TermScreen(
     state: PocketState,
+    /** The terminal's default text size, which a tab follows until it has a size of its own. */
     fontScale: Float,
+    textSizes: TabTextSizeState,
     terminalTypeface: android.graphics.Typeface,
-    onFont: (Float) -> Unit,
     onBack: () -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenTab: (sessionId: String, windowId: String) -> Unit = { sessionId, _ -> onOpenSession(sessionId) },
@@ -225,11 +228,16 @@ internal fun TermScreen(
     embedded: Boolean = false,
     /** Display label of the host this terminal belongs to, shown in the session grid switcher. */
     hostLabel: String? = null,
+    /** The host this terminal belongs to, which tells its tabs from another host's with the same ids. */
+    hostId: String? = null,
     /** Fallback session/pane IDs so a brief reconnect with a null view never disposes TerminalPane. */
     targetSessionId: String? = null,
     targetBlockId: String? = null,
     /** True just after the shown pane changed: draw where the pane sits in its tab for a moment. */
     paneHint: Boolean = false,
+    /** True until the one-time pinch hint has been dismissed, or a size changed. */
+    pinchHint: Boolean = false,
+    onPinchHintSeen: () -> Unit = {},
     /** Opens the app settings sheet directly from the terminal overflow menu or command palette. */
     onOpenSettings: (() -> Unit)? = null,
     /** Evaluates whether a program-initiated clipboard read is currently allowed for this pane. */
@@ -296,6 +304,21 @@ internal fun TermScreen(
         // The keys of a desk keyboard go back to the pane.
         keyboard?.pane?.takeIf { it.hardwareKeys }?.requestFocus()
     }
+    // The tab's own text size, or the default; see TextSize.kt. A change is made to this tab only.
+    val sizeKey = if (view != null && tab != null) TabTextSizes.key(hostId, view.sessionId, tab.id) else null
+    val tabScale = sizeKey?.let { textSizes.sizes.of(it, fontScale) } ?: fontScale
+    fun setTabScale(next: Float) {
+        val key = sizeKey ?: return
+        textSizes.sizes = textSizes.sizes.with(key, next, fontScale)
+        // Whoever changes the size has found it: the hint has done its job.
+        if (pinchHint) onPinchHintSeen()
+    }
+    fun resetTabScale() {
+        val key = sizeKey ?: return
+        textSizes.sizes = textSizes.sizes.reset(key)
+    }
+    // The grid the pane fits at that size, for the Text size row.
+    var grid by remember(focused?.id) { mutableStateOf<Pair<Int, Int>?>(null) }
 
     /** Puts what the clipboard holds into the program, where a key on the bar or the menu asks for it. */
     fun pasteClipboard() {
@@ -467,9 +490,9 @@ internal fun TermScreen(
                     TerminalPane(
                         blockId = shown.orEmpty(),
                         feeds = watchPane,
-                        fontScale = fontScale,
+                        fontScale = tabScale,
                         terminalTypeface = terminalTypeface,
-                        onFont = onFont,
+                        onFont = ::setTabScale,
                         onInput = { bytes ->
                             if (activeSessionId != null && shown != null) onAct { writeBytesTo(activeSessionId, shown, bytes) }
                         },
@@ -479,6 +502,7 @@ internal fun TermScreen(
                         onShare = { shareText(context, it) },
                         onCopyOutput = ::copyOutput,
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
+                        onGrid = { columns, rows -> grid = columns to rows },
                         onSession = { termSession = it },
                         onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
@@ -527,6 +551,10 @@ internal fun TermScreen(
                     key(findAgain) {
                         FindBar(find, onClose = ::closeFind, modifier = Modifier.align(Alignment.TopCenter))
                     }
+                }
+                // Once, over the foot of the pane: the gesture nothing on screen names.
+                if (pinchHint && focused != null && sheet == null) {
+                    PinchHint(onDismiss = onPinchHintSeen, modifier = Modifier.align(Alignment.BottomCenter))
                 }
             }
         }
@@ -692,6 +720,10 @@ internal fun TermScreen(
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Tab, tab.id, tab.label)
                     }
+                    // The tab's text size, which only a pinch reached before: − / +, Reset, the grid.
+                    if (focused != null) {
+                        TextSizeRow(tabScale, fontScale, grid, onScale = ::setTabScale, onReset = ::resetTabScale)
+                    }
                     SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
                         confirm = Confirm(Level.Tab, tab.id, activeTabTitle)
                     }
@@ -788,6 +820,11 @@ internal fun TermScreen(
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { termSession?.scrollToBottom() })
                 if (focused != null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.find_title), icon = R.drawable.ic_search, keywords = "find search scrollback") { openFind() })
+                }
+                if (sizeKey != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_bigger), icon = R.drawable.ic_add, keywords = "bigger larger increase text font size zoom") { setTabScale(TextScale.bigger(tabScale)) })
+                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_smaller), icon = R.drawable.ic_remove, keywords = "smaller decrease text font size zoom") { setTabScale(TextScale.smaller(tabScale)) })
+                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_reset), icon = R.drawable.ic_text_fields, keywords = "reset default text font size zoom") { resetTabScale() })
                 }
                 if (state.phase == Phase.Live) {
                     add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {

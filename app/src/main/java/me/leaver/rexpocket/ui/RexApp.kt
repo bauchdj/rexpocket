@@ -66,6 +66,7 @@ fun RexPocketApp(model: RexViewModel) {
     val hosts by model.hosts.collectAsState()
     val hostStates by model.hostStates.collectAsState()
     val font by model.fontScale.collectAsState()
+    val pinchHint by model.pinchHint.collectAsState()
     val terminalTypeface by model.terminalTypeface.collectAsState()
     val terminalFont by model.terminalFont.collectAsState()
     var fontSettingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -222,6 +223,7 @@ fun RexPocketApp(model: RexViewModel) {
                 key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
                     embedded = embedded,
                     hostLabel = hostLabel,
+                    hostId = target?.hostId,
                     targetSessionId = target?.sessionId,
                     targetBlockId = target?.blockId,
                     paneHint = paneHint,
@@ -241,8 +243,10 @@ fun RexPocketApp(model: RexViewModel) {
                     keyBarCtrlC = keyBarCtrlC,
                     state = pocket,
                     fontScale = font,
+                    textSizes = model.textSizes,
+                    pinchHint = pinchHint,
+                    onPinchHintSeen = model::pinchHintSeen,
                     terminalTypeface = terminalTypeface,
-                    onFont = model::setFont,
                     onBack = { model.showHome(epoch) },
                     onOpenSession = { model.openSession(epoch, it) },
                     onOpenTab = { sessionId, windowId -> model.openTab(epoch, sessionId, windowId) },
@@ -310,6 +314,8 @@ fun RexPocketApp(model: RexViewModel) {
         if (fontSettingsOpen) {
             FontSettingsDialog(
                 terminalFont, terminalTypeface, model::selectTerminalFont,
+                fontScale = font,
+                onFontScale = model::setFont,
                 onImport = { fontPicker.launch(arrayOf("*/*")) },
                 onRemove = model::removeTerminalFont,
             ) {

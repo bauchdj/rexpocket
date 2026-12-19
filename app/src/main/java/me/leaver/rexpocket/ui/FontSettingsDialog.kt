@@ -41,6 +41,9 @@ internal fun FontSettingsDialog(
     state: TerminalFontState,
     typeface: Typeface,
     onSelect: (String) -> Unit,
+    /** The text size new tabs start at, with − / + and Reset: the font's size beside its face. */
+    fontScale: Float,
+    onFontScale: (Float) -> Unit,
     onImport: () -> Unit,
     onRemove: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -49,6 +52,7 @@ internal fun FontSettingsDialog(
     ActionSheet(onDismiss = onDismiss, title = stringResource(R.string.terminal_font_title)) {
         Spacer(Modifier.height(Space.s))
         FontPreviewCard(typeface)
+        DefaultTextSize(fontScale, onFontScale, Modifier.padding(start = Space.l, end = 4.dp))
 
         val error = when (state.error) {
             TerminalFontError.TooLarge -> R.string.terminal_font_import_size
