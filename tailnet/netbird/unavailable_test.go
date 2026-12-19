@@ -11,4 +11,7 @@ func TestAStockBuildHasNoNetbird(t *testing.T) {
 	if _, err := Start(t.TempDir(), "phone", "key", "", nopPlatform{}); err == nil {
 		t.Fatal("Start must fail in a build without the netbird tag")
 	}
+	if _, err := StartPrivate(t.TempDir(), "phone", "key", "", nopPlatform{}); err == nil {
+		t.Fatal("StartPrivate must fail in a build without the netbird tag")
+	}
 }

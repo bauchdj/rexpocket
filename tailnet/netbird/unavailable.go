@@ -15,6 +15,11 @@ func Start(dir, hostname, setupKey, managementURL string, platform Platform) (*N
 	return nil, errUnavailable
 }
 
+// StartPrivate always fails in a build without the netbird tag.
+func StartPrivate(dir, hostname, setupKey, managementURL string, platform Platform) (*Node, error) {
+	return nil, errUnavailable
+}
+
 // Node is the Netbird node of a build with it; in this build there is never one to talk to.
 type Node struct{}
 
@@ -26,6 +31,11 @@ func (n *Node) State() (string, error) { return "", errUnavailable }
 
 // Ping fails: there is no node.
 func (n *Node) Ping(ip string, timeoutMillis int32) (string, error) { return "", errUnavailable }
+
+// DialFd fails: there is no node.
+func (n *Node) DialFd(host string, port int32, timeoutMillis int32) (int32, error) {
+	return -1, errUnavailable
+}
 
 // DialError is empty: there is no node, so nothing was dialed.
 func (n *Node) DialError(host string) string { return "" }
