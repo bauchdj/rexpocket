@@ -1,0 +1,286 @@
+package me.leaver.rexpocket.data
+
+import android.content.SharedPreferences
+import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.ui.asSavedHost
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+/**
+ * The host list and its SSH secrets as the store keeps them: a keystore that fails for a moment
+ * loses no saved secret and says it could not open one, and listing and saving hosts open none (a
+ * connection does, when it asks). The keystore here is a plain AES key.
+ */
+class HostStoreTest {
+    private val prefs = MemoryPrefs()
+
+    /** This phone's key, as the keystore keeps it between processes. */
+    private val key: SecretKey = newKey()
+
+    private val agents = SavedHost(
+        id = "agents-id", label = "agents", host = "agents.example.com", port = 22, plaintext = true,
+        sshUser = "me", sshPassword = "pw",
+    )
+    private val desk = SavedHost(
+        id = "desk-id", label = "desk", host = "desk.example.com", port = 22, plaintext = true,
+        sshUser = "me", sshPrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", sshPassphrase = "words",
+    )
+
+    private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    /** A store as a new process opens it, on a keystore that works. */
+    private fun working() = HostStore(prefs, SecretBox { key })
+
+    /** A keystore that cannot give its key the first [times] times it is asked, and then can. */
+    private fun failing(times: Int, asked: AtomicInteger = AtomicInteger()) =
+        SecretBox { if (asked.incrementAndGet() <= times) null else key }
+
+    private fun HostStore.opened(id: String): SavedHost = withSecrets(find(id)!!)
+
+    @Test
+    fun aKeystoreThatFailsAtStartLosesNoSavedSecret() {
+        working().apply { upsert(agents); upsert(desk) }
+
+        // The next process starts on a keystore that is busy, and a host is saved (a rename).
+        val busy = HostStore(prefs, failing(times = 1))
+        busy.list()
+        busy.upsert(busy.find("agents-id")!!.copy(label = "agents 2"))
+        busy.upsert(SavedHost(id = "new-id", label = "new", host = "new.example.com", port = 7297, plaintext = true))
+
+        val later = working()
+        assertEquals("agents 2", later.find("agents-id")!!.label)
+        assertEquals("pw", later.opened("agents-id").sshPassword)
+        assertEquals(desk.sshPrivateKey, later.opened("desk-id").sshPrivateKey)
+        assertEquals("words", later.opened("desk-id").sshPassphrase)
+    }
+
+    @Test
+    fun aSecretThatCannotBeOpenedIsSaidSoAndTheNextTryOpensIt() {
+        working().upsert(agents)
+        val store = HostStore(prefs, failing(times = 1))
+
+        val first = store.withSecrets(store.find("agents-id")!!)
+        assertTrue(first.secretsUnreadable)
+        assertEquals("", first.sshPassword)
+
+        // The keystore is not given up on for the rest of the process: the next connection opens it.
+        val second = store.withSecrets(store.find("agents-id")!!)
+        assertFalse(second.secretsUnreadable)
+        assertEquals("pw", second.sshPassword)
+    }
+
+    @Test
+    fun theHostDialogSavingAHostWhoseSecretCouldNotBeOpenedKeepsIt() {
+        working().upsert(agents)
+        val store = HostStore(prefs, failing(times = 1))
+        val shown = store.withSecrets(store.find("agents-id")!!)
+        assertTrue(shown.secretsUnreadable)
+
+        // The dialog shows an empty password and the person renames the host.
+        val edited = asSavedHost(
+            initial = shown,
+            label = "renamed",
+            parsed = HostAddressParser.parse("ssh://agents.example.com:22")!!,
+            viaTailscale = false,
+            sshUser = "me",
+            sshPassword = shown.sshPassword,
+        )
+        store.upsert(edited)
+
+        assertEquals("renamed", working().find("agents-id")!!.label)
+        assertEquals("pw", working().opened("agents-id").sshPassword)
+    }
+
+    @Test
+    fun theHostDialogEnteringANewSignInForAHostWhoseSecretsCannotBeOpenedReplacesThem() {
+        // A key and its passphrase saved on another phone: this phone's keystore never opens them.
+        working().upsert(desk)
+        val otherKey = newKey()
+        val phone = HostStore(prefs, SecretBox { otherKey })
+        val shown = phone.withSecrets(phone.find("desk-id")!!)
+        assertTrue(shown.secretsUnreadable)
+
+        // As the connection's problem says: the person enters a sign-in again in Edit host, a
+        // password this time, and the dialog saves what it shows.
+        phone.upsert(
+            asSavedHost(
+                initial = shown,
+                label = "desk",
+                parsed = HostAddressParser.parse("ssh://desk.example.com:22")!!,
+                viaTailscale = false,
+                sshUser = "me",
+                sshPassword = "pw-new",
+            ),
+        )
+
+        val now = phone.withSecrets(phone.find("desk-id")!!)
+        assertFalse("the old key still stops the connection", now.secretsUnreadable)
+        assertEquals("pw-new", now.sshPassword)
+        assertEquals("", now.sshPrivateKey)
+        assertEquals("", now.sshPassphrase)
+    }
+
+    @Test
+    fun listingFindingAndSavingHostsOpenNoSecret() {
+        working().apply { upsert(agents); upsert(desk) }
+        val asked = AtomicInteger()
+        val store = HostStore(prefs, failing(times = Int.MAX_VALUE, asked))
+
+        store.list()
+        store.find("agents-id")
+        store.upsert(store.find("desk-id")!!.copy(sshHostKey = "SHA256:abc"))
+        store.delete("nothing-id")
+        assertEquals(0, asked.get())
+
+        // A connection asks for them.
+        store.withSecrets(store.find("agents-id")!!)
+        assertTrue(asked.get() > 0)
+
+        val later = working()
+        assertEquals("SHA256:abc", later.find("desk-id")!!.sshHostKey)
+        assertEquals(desk.sshPrivateKey, later.opened("desk-id").sshPrivateKey)
+        assertEquals("pw", later.opened("agents-id").sshPassword)
+    }
+
+    @Test
+    fun aSecretChangedOrClearedIsWrittenAsIt() {
+        working().apply { upsert(agents); upsert(desk) }
+        val store = working()
+
+        store.upsert(store.opened("agents-id").copy(sshPassword = "new"))
+        // From a key to a password: the key and its passphrase go.
+        store.upsert(store.opened("desk-id").copy(sshPrivateKey = "", sshPassphrase = "", sshPassword = "pw2"))
+
+        val later = working()
+        assertEquals("new", later.opened("agents-id").sshPassword)
+        val deskNow = later.opened("desk-id")
+        assertEquals("pw2", deskNow.sshPassword)
+        assertEquals("", deskNow.sshPrivateKey)
+        assertEquals("", deskNow.sshPassphrase)
+    }
+
+    @Test
+    fun hostsSavedBeforeSecretsWereKeptSealedStillLoad() {
+        // The stored form is unchanged: a v1: sealed text per secret, in the same JSON keys.
+        val sealed = SecretBox { key }.seal("old-pw")
+        assertTrue(sealed.startsWith("v1:"))
+        prefs.edit().putString(
+            "hosts",
+            """[{"id":"a","label":"a","host":"a.example.com","port":22,"plaintext":true,"viaTailscale":false,
+                "sshUser":"me","sshPassword":"$sealed","sshPrivateKey":"","sshPassphrase":"","sshHostKey":"SHA256:x"}]""",
+        ).apply()
+
+        val host = working().opened("a")
+        assertEquals("old-pw", host.sshPassword)
+        assertEquals("SHA256:x", host.sshHostKey)
+        assertFalse(host.secretsUnreadable)
+    }
+
+    @Test
+    fun aHostWithoutSecretsHasNothingStored() {
+        working().upsert(SavedHost(id = "p", label = "p", host = "p.example.com", port = 7297, plaintext = true))
+        val host = working().find("p")!!
+        assertNull(host.stored)
+        assertFalse(host.secretsUnreadable)
+    }
+}
+
+class SecretBoxTest {
+    private val key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test
+    fun aSecretOpensToWhatWasSealed() {
+        val box = SecretBox { key }
+        val sealed = box.seal("hunter2")
+        assertTrue(sealed.startsWith("v1:"))
+        assertEquals("hunter2", box.open(sealed))
+        assertEquals("", box.seal(""))
+        assertEquals("", box.open(""))
+    }
+
+    @Test
+    fun aSecretThatCannotBeOpenedIsNullNotEmpty() {
+        val sealed = SecretBox { key }.seal("hunter2")
+        val other = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        // Another phone's key, text that was never sealed, and a keystore that is not there.
+        assertNull(SecretBox { other }.open(sealed))
+        assertNull(SecretBox { key }.open("plain text"))
+        assertNull(SecretBox { null }.open(sealed))
+    }
+
+    @Test
+    fun aKeystoreThatFailedIsAskedAgain() {
+        val asked = AtomicInteger()
+        val sealed = SecretBox { key }.seal("hunter2")
+        val box = SecretBox { if (asked.incrementAndGet() == 1) null else key }
+        assertNull(box.open(sealed))
+        assertEquals("hunter2", box.open(sealed))
+    }
+}
+
+/** SharedPreferences in memory, so the store runs on the JVM. */
+private class MemoryPrefs : SharedPreferences {
+    private val values = HashMap<String, Any?>()
+
+    override fun getAll(): MutableMap<String, *> = HashMap(values)
+    override fun getString(key: String?, defValue: String?): String? = values[key!!] as String? ?: defValue
+
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+        values[key!!] as MutableSet<String>? ?: defValues
+
+    override fun getInt(key: String?, defValue: Int): Int = values[key!!] as Int? ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = values[key!!] as Long? ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = values[key!!] as Float? ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = values[key!!] as Boolean? ?: defValue
+    override fun contains(key: String?): Boolean = values.containsKey(key!!)
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+        private val changes = HashMap<String, Any?>()
+        private val removed = HashSet<String>()
+        private var cleared = false
+
+        private fun put(key: String?, value: Any?): SharedPreferences.Editor {
+            changes[key!!] = value
+            removed.remove(key)
+            return this
+        }
+
+        override fun putString(key: String?, value: String?) = put(key, value)
+        override fun putStringSet(key: String?, set: MutableSet<String>?) = put(key, set)
+        override fun putInt(key: String?, value: Int) = put(key, value)
+        override fun putLong(key: String?, value: Long) = put(key, value)
+        override fun putFloat(key: String?, value: Float) = put(key, value)
+        override fun putBoolean(key: String?, value: Boolean) = put(key, value)
+
+        override fun remove(key: String?): SharedPreferences.Editor {
+            changes.remove(key!!)
+            removed.add(key)
+            return this
+        }
+
+        override fun clear(): SharedPreferences.Editor {
+            cleared = true
+            return this
+        }
+
+        override fun commit(): Boolean {
+            if (cleared) values.clear()
+            for (key in removed) values.remove(key)
+            values.putAll(changes)
+            return true
+        }
+
+        override fun apply() {
+            commit()
+        }
+    }
+}

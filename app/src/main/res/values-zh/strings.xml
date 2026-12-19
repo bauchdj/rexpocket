@@ -32,6 +32,18 @@
     <string name="ssh_host_key_title">信任 %1$s？</string>
     <string name="ssh_host_key_unknown_body">这是第一次连接，还没有确认这台机器。它的 SSH 密钥指纹是：\n\n%1$s\n\n信任之前，请和电脑上的密钥核对，例如 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`。</string>
     <string name="ssh_host_key_changed_body">这台机器返回的密钥和保存的不一样：\n\n%1$s\n\n可能是重装或换了密钥，也可能有人在冒充它。只有确认密钥确实变了才信任。</string>
+    <string name="ssh_key_generate">生成密钥</string>
+    <string name="ssh_key_show_public">显示公钥</string>
+    <string name="ssh_key_public_unreadable">无法从此密钥读取公钥。加密的密钥需要其密码。</string>
+    <string name="ssh_key_replace_title">替换此主机的密钥？</string>
+    <string name="ssh_key_replace_body">新密钥的公钥加入主机的 authorized_keys 后才能登录。保存后旧密钥将被删除。</string>
+    <string name="ssh_key_replace">替换</string>
+    <string name="ssh_key_public_title">%1$s 的公钥</string>
+    <string name="ssh_key_public_hint">将其添加到主机的 ~/.ssh/authorized_keys。这只是公钥部分，私钥留在此手机上。</string>
+    <string name="ssh_host_key_forget">忘记主机密钥</string>
+    <string name="ssh_host_key_forget_title">忘记这个主机密钥？</string>
+    <string name="ssh_host_key_forget_body">保存后将不再信任 %1$s。下次连接会显示这台机器的密钥，并像第一次那样询问是否信任。</string>
+    <string name="ssh_host_key_forgotten">主机密钥已忘记。保存后，下次连接会询问是否信任显示的密钥。</string>
     <string name="action_trust">信任并连接</string>
     <string name="action_add_host">添加主机</string>
     <string name="action_pair_qr">扫描二维码配对</string>
@@ -49,6 +61,9 @@
     <string name="action_save">保存</string>
     <string name="action_delete">删除</string>
     <string name="action_cancel">取消</string>
+    <string name="action_copy">复制</string>
+    <string name="action_share">分享</string>
+    <string name="action_done">完成</string>
     <string name="field_name">名称</string>
     <string name="field_name_optional">可留空，默认用地址</string>
     <string name="field_address">地址</string>
@@ -197,6 +212,7 @@
     <string name="problem_ssh_host_key_changed">SSH 主机密钥变了。核对之前不要继续连接。</string>
     <string name="problem_ssh_auth">SSH 拒绝登录：%1$s</string>
     <string name="problem_ssh_command">无法通过 SSH 启动 Rex：%1$s</string>
+    <string name="problem_ssh_secret_unreadable">这台手机的密钥库无法打开已保存的密码或密钥。请重试；如果一直失败，请在“编辑主机”中重新输入。</string>
     <string name="action_retry_now">立即重试</string>
     <string name="action_dismiss">关闭</string>
     <string name="terminal_resize_keyboard_on">键盘弹出时调整终端大小：已开启</string>
@@ -410,6 +426,7 @@
     <string name="find_close">关闭查找</string>
     <string name="rename_restore_default_hint">留空以恢复默认名称。</string>
     <string name="host_already_saved">“%1$s”已在主机列表中。</string>
+    <string name="host_name_taken">已有一台主机名为 %1$s。同名的两台主机难以区分。</string>
     <string name="level_tab">标签页</string>
     <string name="action_run">运行</string>
     <string name="prompt_filter_placeholder">筛选…</string>

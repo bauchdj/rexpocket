@@ -534,13 +534,18 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         updateWatchNotification()
     }
 
+    /** [host] with its SSH secrets opened from the keystore: for its dialog, one host at a time. */
+    fun hostWithSecrets(host: SavedHost): SavedHost = store.withSecrets(host)
+
     fun saveHost(host: SavedHost) {
         val previous = store.find(host.id)
         store.upsert(host)
         hosts.value = store.list()
-        if (previous != host) {
-            if (previous == null || connections.wanted(host.id)) restartConnection(host)
-            else connections.stop(host.id)
+        // As the list has it, its secrets sealed: what the dialog opened is the same host again.
+        val saved = store.find(host.id) ?: return
+        if (previous != saved) {
+            if (previous == null || connections.wanted(saved.id)) restartConnection(saved)
+            else connections.stop(saved.id)
         }
         updateWatchNotification()
     }

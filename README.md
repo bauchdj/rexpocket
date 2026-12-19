@@ -96,7 +96,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
-  until you confirm it. A tailnet address is still dialed through the built-in node.
+  until you confirm it. A tailnet address is still dialed through the built-in node. The host
+  dialog can generate a key on the phone and show its public half for `authorized_keys`.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:

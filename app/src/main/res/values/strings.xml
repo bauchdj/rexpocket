@@ -32,6 +32,18 @@
     <string name="ssh_host_key_title">Trust %1$s?</string>
     <string name="ssh_host_key_unknown_body">This is the first connection, so the machine has not been confirmed. Its SSH key has this fingerprint:\n\n%1$s\n\nCompare it with the key on the computer, as in `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, before trusting it.</string>
     <string name="ssh_host_key_changed_body">The machine answered with a different key than the one saved for it:\n\n%1$s\n\nThat can be a reinstall or a new key, but it can also be someone impersonating the machine. Trust it only if you know the key changed.</string>
+    <string name="ssh_key_generate">Generate key</string>
+    <string name="ssh_key_show_public">Show public key</string>
+    <string name="ssh_key_public_unreadable">The public key could not be read from this key. An encrypted key needs its passphrase.</string>
+    <string name="ssh_key_replace_title">Replace this host\'s key?</string>
+    <string name="ssh_key_replace_body">The new key signs in only once its public key is in the host\'s authorized_keys. The old key is gone after Save.</string>
+    <string name="ssh_key_replace">Replace</string>
+    <string name="ssh_key_public_title">Public key for %1$s</string>
+    <string name="ssh_key_public_hint">Add this to ~/.ssh/authorized_keys on the host. It is the public half only; the private key stays on this phone.</string>
+    <string name="ssh_host_key_forget">Forget host key</string>
+    <string name="ssh_host_key_forget_title">Forget this host key?</string>
+    <string name="ssh_host_key_forget_body">%1$s stops being trusted once you save. The next connection shows the key the machine has and asks you to trust it, as the first one did.</string>
+    <string name="ssh_host_key_forgotten">Host key forgotten. Save, and the next connection asks you to trust the key it is shown.</string>
     <string name="action_trust">Trust and connect</string>
     <string name="action_add_host">Add host</string>
     <string name="action_pair_qr">Pair via QR Code</string>
@@ -49,6 +61,9 @@
     <string name="action_save">Save</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_done">Done</string>
     <string name="field_name">Name</string>
     <string name="field_name_optional">Optional; the address is used</string>
     <string name="field_address">Address</string>
@@ -198,6 +213,7 @@
     <string name="problem_ssh_host_key_changed">The SSH host key changed. Reconnecting is not safe until you check it.</string>
     <string name="problem_ssh_auth">SSH refused the sign-in: %1$s</string>
     <string name="problem_ssh_command">Rex could not be started over SSH: %1$s</string>
+    <string name="problem_ssh_secret_unreadable">This phone\'s keystore could not open the saved password or key. Try again; if it keeps failing, enter it again in Edit host.</string>
     <string name="action_retry_now">Retry now</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="terminal_resize_keyboard_on">Resize terminal with keyboard: on</string>
@@ -413,6 +429,7 @@
     <string name="find_close">Close find</string>
     <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
     <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
+    <string name="host_name_taken">Another host is called %1$s. Two hosts of one name are hard to tell apart.</string>
     <string name="level_tab">Tab</string>
     <string name="action_run">Run</string>
     <string name="prompt_filter_placeholder">Filter…</string>
