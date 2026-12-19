@@ -43,6 +43,7 @@ import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.LongPressAction
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.TextScale
+import me.leaver.rexpocket.core.coalesced
 import me.leaver.rexpocket.core.keyboardAfterDoubleTap
 import me.leaver.rexpocket.core.keyboardAfterTap
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -146,36 +147,48 @@ internal fun TerminalPane(
     val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
     val input = remember { InputBatcher { bytes -> currentInput.value(bytes) } }
 
+    // The one thread at a time the pane's output is read and fed on.
+    val feedThread = remember { Dispatchers.Default.limitedParallelism(1) }
+
     LaunchedEffect(blockId, attempt) {
         if (blockId.isBlank()) return@LaunchedEffect
         val stream = StreamMeter(blockId)
         suspend fun attach(terminal: TerminalSession) {
-            bind(
-                terminal,
-                input,
-                currentTyped,
-                currentResize,
-                currentInput,
-                currentCanReadClipboard,
-                clipboardManager,
-                mainHandler,
-                context,
-            )
             // The old emulator goes only after the new one is ready, so nothing flashes.
-            val previous = session
-            session = terminal
-            onSession(terminal)
+            val previous = withContext(Dispatchers.Main.immediate) {
+                bind(
+                    terminal,
+                    input,
+                    currentTyped,
+                    currentResize,
+                    currentInput,
+                    currentCanReadClipboard,
+                    clipboardManager,
+                    mainHandler,
+                    context,
+                )
+                val replaced = session
+                session = terminal
+                onSession(terminal)
+                replaced
+            }
             withContext(Dispatchers.Default) { previous?.close() }
         }
         try {
-            collectTerminalFeeds(
-                blockId = blockId,
-                feeds = feeds(blockId),
-                currentSession = { session },
-                attach = { attach(it) },
-                onEvent = { Diagnostics.event(CONN_TAG, it) },
-                onOutputBytes = { stream.add(it) },
-            )
+            // Read off the main thread, by one reader so the bytes stay in order, with what waited
+            // while the emulator was busy joined into one write: the main thread only swaps in a
+            // new picture, and a fast program no longer queues a hop through it per network message.
+            withContext(feedThread) {
+                collectTerminalFeeds(
+                    blockId = blockId,
+                    feeds = feeds(blockId).coalesced(),
+                    currentSession = { session },
+                    attach = { attach(it) },
+                    onEvent = { Diagnostics.event(CONN_TAG, it) },
+                    onOutputBytes = { stream.add(it) },
+                    ioDispatcher = feedThread,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
