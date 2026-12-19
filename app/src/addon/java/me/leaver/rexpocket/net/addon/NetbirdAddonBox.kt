@@ -62,6 +62,7 @@ internal class NetbirdAddonBox(
         override val proxyPassword: String get() = ""
         override fun state(): String = client.state()
         override fun ping(ip: String, timeoutMillis: Int): String = client.ping(ip, timeoutMillis)
+        override fun dialError(host: String): String = client.dialError(host)
 
         // Netbird's engine follows the network on its own, as in the embedded node.
         override fun networkChanged() = Unit
