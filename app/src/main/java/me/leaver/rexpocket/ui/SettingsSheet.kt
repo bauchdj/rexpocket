@@ -47,6 +47,7 @@ import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TerminalThemePreset
+import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.update.UpdateState
 import kotlin.math.roundToInt
@@ -85,6 +86,8 @@ internal fun SettingsSheet(
     onDesignMode: (DesignMode) -> Unit,
     terminalThemePreset: TerminalThemePreset,
     onTerminalThemePreset: (TerminalThemePreset) -> Unit,
+    textSize: TextSize,
+    onTextSize: (TextSize) -> Unit,
     fontScale: Float,
     onFontScale: (Float) -> Unit,
     voiceTyping: Boolean,
@@ -235,6 +238,17 @@ internal fun SettingsSheet(
                             label = themesLabel,
                             icon = R.drawable.ic_palette,
                             detail = themeDetail,
+                            onClick = { page = SettingsPage.Themes; search = "" },
+                        )
+                    }
+                }
+                val textSizeLabel = stringResource(R.string.settings_text_size)
+                if (textSizeLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = textSizeLabel,
+                            icon = R.drawable.ic_palette,
+                            detail = textSize.label(),
                             onClick = { page = SettingsPage.Themes; search = "" },
                         )
                     }
@@ -476,6 +490,22 @@ internal fun SettingsSheet(
                             )
                         }
                     }
+                    Group(stringResource(R.string.settings_text_size), icons = false) {
+                        for (option in TextSize.entries) {
+                            SheetItem(
+                                label = option.label(),
+                                marked = option == textSize,
+                                keepOpen = true,
+                                onClick = { onTextSize(option) },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.settings_text_size_hint),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                    )
                 }
 
                 SettingsPage.Terminal -> {
@@ -739,6 +769,10 @@ private fun FontStepChip(label: String, onClick: () -> Unit) {
         Text(label, color = Colors.ink, fontSize = TextStyles.label, fontWeight = FontWeight.Medium)
     }
 }
+
+@Composable
+private fun TextSize.label(): String =
+    if (this == TextSize.System) stringResource(R.string.design_system) else "${(scale * 100).roundToInt()}%"
 
 private val DesignMode.label: Int
     get() = when (this) {

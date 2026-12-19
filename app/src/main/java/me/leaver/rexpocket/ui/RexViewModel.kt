@@ -44,6 +44,7 @@ import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
+import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.NetworkWatcher
 import me.leaver.rexpocket.net.TailscaleBox
@@ -272,6 +273,13 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setDesignMode(mode: DesignMode) {
         store.setDesignMode(mode)
         designMode.value = mode
+    }
+
+    val textSize = MutableStateFlow(store.textSize())
+
+    fun setTextSize(size: TextSize) {
+        store.setTextSize(size)
+        textSize.value = size
     }
 
     val terminalThemePreset = MutableStateFlow(store.terminalThemePreset())
