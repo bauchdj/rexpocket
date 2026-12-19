@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.diagnostics.Diagnostics
+import me.leaver.rexpocket.ui.Connections
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
 
@@ -43,6 +44,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         activityOwners.current?.acceptAlert(intent)
+    }
+
+    // What `rex open` sends is opened only while this screen is in front.
+    override fun onResume() {
+        super.onResume()
+        if (activityOwners.current === this) Connections.of(application).clientOpener.resumed(this)
+    }
+
+    override fun onPause() {
+        Connections.of(application).clientOpener.paused(this)
+        super.onPause()
     }
 
     // Leaving the app is the usual trigger for a tunnel that has to find its way back, so the

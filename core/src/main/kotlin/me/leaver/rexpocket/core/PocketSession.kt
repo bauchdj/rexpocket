@@ -112,7 +112,7 @@ class PocketSession(
     private val trace: (String) -> Unit = {},
     /** Every Rex connection of this host: direct, through the tailnet, or through SSH. */
     private val httpFactory: () -> OkHttpClient = { RexClient.defaultHttp(socksPort) },
-    /** Uploads speak API revision 11 on their own connection, so the live one keeps its contract. */
+    /** Uploads speak API revision 11 on their own connection, independently of the live one's revision. */
     private val uploadClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION) },
     /** Optional shared cap on simultaneous control handshakes across monitored hosts. */
     private val dialLimiter: Semaphore? = null,
@@ -124,7 +124,11 @@ class PocketSession(
     private val waitToRetry: suspend (Long, ReceiveChannel<Unit>) -> Boolean = { ms, wake ->
         withTimeoutOrNull(ms) { wake.receive() } != null
     },
-    private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
+    /** What `rex open` on the desk asks of this phone: a URL or a downloaded file, opened here. */
+    private val clientOpen: ClientOpen? = null,
+    private val clientFactory: () -> RexClient = {
+        RexClient(httpFactory(), apiRevision = if (clientOpen == null) SERVER_ACTIONS_API_REVISION else ClientOpen.API_REVISION)
+    },
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
     val state: StateFlow<PocketState> = _state
@@ -992,8 +996,36 @@ class PocketSession(
             coroutineScope {
                 val connScope = this
                 val bootstrapped = CompletableDeferred<Long?>()
+                // A file transfer or an Android launch must not hold up Rex's other events, so
+                // the desk's requests wait in line for a worker of their own.
+                val opens = clientOpen?.let { opener ->
+                    Channel<JSONObject>(Channel.UNLIMITED).also { requests ->
+                        launch {
+                            for (request in requests) {
+                                try {
+                                    opener.handle(client, request)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: RexCallException) {
+                                    // client.perform may expire while a terminal file is arriving.
+                                    // A late reply no longer has a call to answer, not a failed open.
+                                    if (e.code == "not_found") trace("client open reply expired")
+                                    else note(e.toProblem())
+                                } catch (e: Exception) {
+                                    note(e.toProblem())
+                                }
+                            }
+                        }
+                    }
+                }
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     client.events.collect { event ->
+                        // A request to perform is not a change of the sessions: no bootstrap
+                        // snapshot covers it, and it does not wait for one.
+                        if (opens != null && event.payload.optString("type") == "client_perform_requested") {
+                            opens.trySend(event.payload).getOrThrow()
+                            return@collect
+                        }
                         val snapshotSequence = bootstrapped.await()
                         val eventSequence = event.sequence
                         // The server may deliver events before the bootstrap response. Its snapshot
@@ -1249,7 +1281,13 @@ class PocketSession(
         keymapMutex.withLock {
             if (clientRef.get() !== client || !attached.value) return
             val response = try {
-                client.call("client.keymap", JSONObject().put("server_actions", "all"))
+                val request = JSONObject().put("server_actions", "all")
+                // Rex keeps the last `actions` it was given, so the phone's own ones go with every
+                // call, on each new connection too. Only a revision that performs them is offered.
+                if (clientOpen != null && (client.welcome?.apiRevision ?: 0) >= ClientOpen.API_REVISION) {
+                    request.put("actions", clientOpen.actions())
+                }
+                client.call("client.keymap", request)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
