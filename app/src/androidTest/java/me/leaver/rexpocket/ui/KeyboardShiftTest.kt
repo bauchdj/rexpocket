@@ -1,0 +1,172 @@
+package me.leaver.rexpocket.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import me.leaver.rexpocket.terminal.TerminalSession
+import me.leaver.rexpocket.terminal.TerminalTheme
+import me.leaver.rexpocket.terminal.TerminalView
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * How far the screen keyboard moves a real pane, from what the pane reports as it draws - the
+ * lowest row with content and the height of a row - through [imeShift], as TermScreen does. A real
+ * libghostty-vt pane, so on a device only; KeyboardTest has the arithmetic alone.
+ *
+ * The pane's grid is the phone's either way: when the desk holds the pane's size Rex keeps the
+ * program at the desk's size, but the phone's terminal is still the pane's own, so a short screen
+ * - the owner's seven prompts with the desk holding it - is the same short screen here.
+ */
+@RunWith(AndroidJUnit4::class)
+class KeyboardShiftTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var session: TerminalSession
+    private lateinit var view: TerminalView
+
+    /** What the pane last reported as it drew: the lowest row with content, and a row's height. */
+    private var contentBottom: Int? = null
+    private var reportedRow: Float? = null
+    private var rows = 0
+    private var row = 0f
+
+    @Before
+    fun open() = onMain {
+        view = TerminalView(context)
+        view.theme = TerminalTheme(
+            foreground = 0xFF101010.toInt(),
+            background = 0xFFFAFAF5.toInt(),
+            cursor = 0xFF0050FF.toInt(),
+            selection = 0xFFFFCC00.toInt(),
+        )
+        view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
+            contentBottom = bottomRow
+            reportedRow = cellHeightPx
+        }
+        view.measure(exactly(WIDTH), exactly(HEIGHT))
+        view.layout(0, 0, WIDTH, HEIGHT)
+        session = requireNotNull(TerminalSession.create(80, 24)) { "libghostty-vt could not make a terminal" }
+        // The view fits the grid to itself as the session is set.
+        view.session = session
+        row = view.rowHeight
+        rows = requireNotNull(session.frame()).rows
+    }
+
+    @After
+    fun close() = onMain {
+        view.session = null
+        session.close()
+    }
+
+    /** What the keyboard covers: some 40 % of the pane, as on a phone held upright. */
+    private val ime get() = (HEIGHT * 0.4).toInt()
+
+    /** The shift for what [text] leaves on the screen, with [bottomInsetPx] of the keyboard below the pane's own bottom edge. */
+    private fun shiftAfter(text: String, bottomInsetPx: Int = 0): Float {
+        session.feedOutput(text.toByteArray())
+        onMain {
+            val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            bitmap.recycle()
+        }
+        assertNotNull("the pane reported what it drew", contentBottom)
+        assertEquals("the height of a row the pane reported", row, requireNotNull(reportedRow), 0.01f)
+        return imeShift(ime, HEIGHT, contentBottom, reportedRow ?: 0f, bottomInsetPx)
+    }
+
+    private fun prompts(n: Int) = (1..n).joinToString("\r\n") { "user@desk %" } + " "
+
+    /** How far the bottom of the grid is under the part of the keyboard that covers the pane. */
+    private fun gridBelowKeyboard(coveredPx: Int) = rows * row - (HEIGHT - coveredPx)
+
+    @Test
+    fun aFewPromptsStayWhereTheyAre() {
+        // The owner's screen: seven prompts, the cursor on the last, all above the keyboard.
+        val shift = shiftAfter(prompts(7))
+        assertEquals("the cursor's row is the lowest with content", 6, contentBottom)
+        assertTrue("the prompts end well above the keyboard", 7 * row < HEIGHT - ime)
+        assertEquals("nothing to move for", 0f, shift, 0.01f)
+    }
+
+    @Test
+    fun aCursorJustUnderTheKeyboardMovesThePaneOnlyAsFarAsItsRow() {
+        // The cursor on the row the keyboard's edge cuts: the pane moves by what of it is covered, not to the cursor.
+        val cursorRow = ((HEIGHT - ime) / row).toInt()
+        val shift = shiftAfter(prompts(cursorRow + 1))
+        assertEquals(cursorRow, contentBottom)
+        assertEquals((cursorRow + 1) * row - (HEIGHT - ime), shift, 2f)
+        assertTrue("well short of the cursor's row", shift < cursorRow * row)
+        assertTrue("the first prompt is still in view", shift <= row + 1f)
+    }
+
+    @Test
+    fun longOutputMovesThePaneByWhatTheKeyboardCoversLessTheGridsSparePixels() {
+        // The cursor on the last row after a long listing: the bottom of the grid stays in view, so
+        // the pane moves up by all of the keyboard but the pixels under the grid's last row.
+        val shift = shiftAfter((1..rows * 3).joinToString("\r\n") { "line $it" })
+        assertEquals("the cursor is on the last row", rows - 1, contentBottom)
+        assertEquals(gridBelowKeyboard(ime), shift, 1f)
+        assertTrue("within a row of the whole keyboard", ime - shift < row + 1f)
+    }
+
+    @Test
+    fun drawingUnderTheCursorKeepsTheBottomOfTheGridInView() {
+        // A status line on the last row with the cursor higher up, as an editor draws: what is
+        // drawn counts as content as the cursor does, so the pane moves as it does for long output.
+        val shift = shiftAfter(prompts(3) + "\u001b7\u001b[$rows;1Hstatus\u001b8")
+        assertEquals("the status line is the lowest row with content", rows - 1, contentBottom)
+        assertEquals(gridBelowKeyboard(ime), shift, 1f)
+    }
+
+    @Test
+    fun aFullScreenProgramWithItsCursorHiddenMovesThePaneAsFar() {
+        // The alternate screen with a status line at the bottom and no cursor in view, as a
+        // full-screen program leaves it.
+        val shift = shiftAfter("\u001b[?1049h\u001b[?25l\u001b[$rows;1Hstatus")
+        assertEquals(rows - 1, contentBottom)
+        assertEquals(gridBelowKeyboard(ime), shift, 1f)
+    }
+
+    @Test
+    fun aFullScreenProgramDrawingOnlyNearTheTopIsNotMoved() {
+        // The alternate screen is the program's own; what it drew is above the keyboard.
+        val shift = shiftAfter("\u001b[?1049h\u001b[H" + prompts(3))
+        assertEquals("the cursor's row is the lowest with content", 2, contentBottom)
+        assertEquals(0f, shift, 0.01f)
+    }
+
+    @Test
+    fun anEmptyScreenWithNoCursorHasNothingToLift() {
+        val shift = shiftAfter("\u001b[?1049h\u001b[?25l")
+        assertEquals(-1, contentBottom)
+        assertEquals(0f, shift, 0.01f)
+    }
+
+    @Test
+    fun theNavigationBarUnderTheDockIsNotCoveredTwice() {
+        // The dock sits on the last 144 px of the window, so that much of the keyboard never
+        // reaches the pane.
+        val nav = 144
+        val shift = shiftAfter((1..rows * 3).joinToString("\r\n") { "line $it" }, bottomInsetPx = nav)
+        assertEquals(gridBelowKeyboard(ime - nav), shift, 1f)
+        assertTrue("less than the whole keyboard", shift <= ime - nav)
+    }
+
+    private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+
+    private companion object {
+        const val WIDTH = 1000
+        const val HEIGHT = 1800
+    }
+}
