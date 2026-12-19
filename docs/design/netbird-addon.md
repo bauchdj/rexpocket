@@ -96,5 +96,6 @@ ends, the add-on stops its node.
   never touches `app/libs/tailnet.aar`.
 
 The add-on's accounts, identity export and import, and removal calls are part of the interface and
-of `AddonClient`, ready for the settings that use them; this app's Tailnet dialog still joins the
-first account.
+of `AddonClient`. The app runs an account on the add-on's registration for it (the first account on
+the add-on's first one, so a phone that joined keeps its node), removes an account's registration
+when the account is removed, and shows accounts only while the installed add-on has them.

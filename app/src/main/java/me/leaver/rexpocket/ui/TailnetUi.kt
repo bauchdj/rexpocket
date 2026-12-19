@@ -64,6 +64,7 @@ import me.leaver.rexpocket.core.step
 import me.leaver.rexpocket.core.tailnetSteps
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.net.TailscaleStatus
+import me.leaver.rexpocket.net.addon.TailnetBackendRow
 
 // The tailnet as the home screen shows it: one line at the top of the list that stays quiet while
 // the phone is on the network and gets loud only when the person has something to do, a sheet with
@@ -444,7 +445,9 @@ internal fun TailnetSheet(
             }
             SheetItem(stringResource(R.string.action_tailnet_settings), onClick = onSettings)
         }
-        if (backend.accounts) AccountsGroup(usage) { accountEdit = it }
+        // What this build says of the backend, such as an add-on that is missing or needs updating.
+        TailnetBackendRow(this, backend)
+        if (backend.accounts && usage.accounts.isNotEmpty()) AccountsGroup(usage) { accountEdit = it }
         val account = usage.accounts.firstOrNull { it.id == usage.account }?.name ?: network
         TileGroup(Connectable.tailnet(backend.storageKey), tailnetLabel(network, account, usage.accounts.size))
         val peers = status.peers.sortedWith(

@@ -5,12 +5,15 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import me.leaver.rexpocket.core.DialedSocketFactory
+import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.net.NetbirdConfig
 import me.leaver.rexpocket.net.TailnetException
+import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.netbird.api.NetbirdAddon
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -27,8 +30,7 @@ import java.net.InetAddress
  *
  * Each test expects one add-on build, which the workflow installs before it: the current add-on,
  * one built as revision 1 (`-Prexpocket.addonRevision=1`), or one of another base version
- * (`-Prexpocket.addonVersion=2`). The app runs the add-on's first account only: this build of
- * the app has no accounts of its own.
+ * (`-Prexpocket.addonVersion=2`).
  */
 @RunWith(AndroidJUnit4::class)
 class NetbirdAddonE2ETest {
@@ -41,6 +43,8 @@ class NetbirdAddonE2ETest {
 
     private val client = AddonClient(ServiceAddonLink(context), AddonTexts.of(context))
     private val box by lazy { NetbirdAddonBox(context, client) }
+
+    private val second = "${TailnetBackend.NetbirdAddon.storageKey}-e2esecond"
 
     @Before
     fun theControlPlaneIsGiven() {
@@ -56,18 +60,27 @@ class NetbirdAddonE2ETest {
         if (management.isNotEmpty()) runCatching { box.stop() }
     }
 
-    private fun config(key: String = "") =
-        NetbirdConfig(setupKey = key, hostname = "ci-addon", managementUrl = management)
+    private fun config(profile: String, key: String = "") =
+        NetbirdConfig(setupKey = key, hostname = "ci-addon", managementUrl = management, profile = profile)
 
-    /** Waits for the node to run and list the peer. */
-    private fun awaitPeer(timeoutMs: Long = 120_000) {
+    /** Waits for the node to run and list the peer, and gives its own state. */
+    private fun awaitPeer(timeoutMs: Long = 120_000): TailscaleStatus {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (box.status.value.backendState == "Running" && box.knows(peer)) return
+            val s = box.status.value
+            if (s.peersKnown && box.knows(peer)) return s
             Thread.sleep(250)
         }
         fail("the peer $peer never showed; the state was ${box.status.value}")
+        throw AssertionError()
     }
+
+    /**
+     * The node's registration, by its overlay IPv4 address. An IPv6 address joins it a moment
+     * later, when the management server gets to it, so a list read twice could differ by that
+     * alone; the v4 address is what names the peer the account registered.
+     */
+    private fun registration(): List<String> = awaitPeer().self!!.ips.filter { ':' !in it }
 
     /** Reads the SSH peer's banner through the add-on's dial, by name and by address. */
     private fun readsTheBanner() {
@@ -93,21 +106,47 @@ class NetbirdAddonE2ETest {
     }
 
     @Test
-    fun aPeerIsReachedThroughTheAddonsDialAndTheRegistrationIsKept() {
+    fun accountsEachKeepTheirRegistration() {
         assertEquals(NetbirdAddon.REVISION, client.revision())
-        assertEquals(0, box.start(config(setupKey)))
-        awaitPeer()
+        assertTrue(box.keepsAccounts.value)
+
+        // The first account joins with the key, then runs again without it.
+        assertEquals(0, box.start(config(TailnetBackend.NetbirdAddon.storageKey, setupKey)))
+        val first = registration()
+        assertTrue("the node has an IPv4 address", first.isNotEmpty())
         readsTheBanner()
-        // The node joined once with the key, then runs again without it.
         box.stop()
-        box.start(config())
-        awaitPeer()
+        box.start(config(TailnetBackend.NetbirdAddon.storageKey))
+        assertEquals("the first account's registration was kept", first, registration())
+
+        // A second account has no registration until it joins, then one of its own.
+        try {
+            box.start(config(second))
+            fail("a new account ran without its setup key")
+        } catch (e: TailnetException) {
+            assertTrue("message was: ${e.message}", e.message.orEmpty().contains("setup key"))
+        }
+        box.start(config(second, setupKey))
+        val other = registration()
+        assertNotEquals("the second account is a peer of its own", first, other)
         readsTheBanner()
+
+        // Back on the first, without a key; then the second removed: its registration is gone.
+        box.start(config(TailnetBackend.NetbirdAddon.storageKey))
+        assertEquals(first, registration())
+        client.forget(second)
+        box.stop()
+        try {
+            box.start(config(second))
+            fail("a removed account still had its registration")
+        } catch (e: TailnetException) {
+            assertTrue("message was: ${e.message}", e.message.orEmpty().contains("setup key"))
+        }
     }
 
     @Test
     fun theAddonKilledComesBackWithItsNode() {
-        box.start(config(setupKey))
+        box.start(config(TailnetBackend.NetbirdAddon.storageKey, setupKey))
         awaitPeer()
         readsTheBanner()
         val crashed = shell("am crash ${NetbirdAddon.PACKAGE}")
@@ -120,19 +159,25 @@ class NetbirdAddonE2ETest {
     }
 
     @Test
-    fun anAddonOfRevisionOneRunsTheFirstAccount() {
+    fun anAddonOfRevisionOneRunsTheFirstAccountOnly() {
         assertEquals(1, client.revision())
-        assertFalse(client.keepsAccounts())
-        box.start(config(setupKey))
+        assertFalse(box.keepsAccounts.value)
+        box.start(config(TailnetBackend.NetbirdAddon.storageKey, setupKey))
         awaitPeer()
         readsTheBanner()
+        try {
+            box.start(config(second, setupKey))
+            fail("ran a second account on an add-on without accounts")
+        } catch (e: TailnetException) {
+            assertEquals(context.getString(me.leaver.rexpocket.R.string.netbird_addon_accounts_update), e.message)
+        }
         assertTrue(inspectAddon(context).olderThan(me.leaver.rexpocket.BuildConfig.VERSION_NAME))
     }
 
     @Test
     fun anAddonOfAnotherVersionIsRefusedWithAnUpdate() {
         try {
-            box.start(config(setupKey))
+            box.start(config(TailnetBackend.NetbirdAddon.storageKey, setupKey))
             fail("used an add-on of another version")
         } catch (e: TailnetException) {
             assertEquals(

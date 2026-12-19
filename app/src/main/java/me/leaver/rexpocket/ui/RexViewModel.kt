@@ -47,6 +47,8 @@ import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.core.Trouble
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TerminalFeed
@@ -467,11 +469,17 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     private var foreground = true
     val tailnetError: StateFlow<String?> = connections.tailnetError
 
+    /** The joined tailnet's settings, and whether its node can keep accounts now. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val tailnetAccounts: Flow<Pair<TailscaleSettings, Boolean>> =
+        connections.tailscale.flatMapLatest { settings -> connections.keepsAccounts(settings.backend).map { settings to it } }
+
     /** What the joined tailnet's sheet and settings say about its use. */
     val tailnetUsage: StateFlow<TailnetUsage> = combine(
-        combine(connections.tailscale, connections.profiles, ::Pair),
+        combine(tailnetAccounts, connections.profiles, ::Pair),
         connections.control.policies, connections.control.runs, connections.states, hosts,
-    ) { (tailscale, profiles), policies, runs, states, saved ->
+    ) { (joined, profiles), policies, runs, states, saved ->
+        val (tailscale, keepsAccounts) = joined
         val id = tailscale.backend.storageKey
         val account = profiles.activeOf(tailscale.backend).id
         TailnetUsage(
@@ -480,7 +488,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             running = runs[id]?.running == true,
             lingerUntil = runs[id]?.lingerUntil,
             hosts = saved.filter { it.id in states && connections.tailnetOf(it) == id },
-            accounts = if (tailscale.backend.accounts) profiles.of(tailscale.backend) else emptyList(),
+            accounts = if (tailscale.backend.accounts && keepsAccounts) profiles.of(tailscale.backend) else emptyList(),
             account = account,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TailnetUsage())
