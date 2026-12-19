@@ -196,6 +196,41 @@ abstract class PaneLifecycleScenarios {
 class ScriptedRexLifecycleTest : PaneLifecycleScenarios() {
     override fun rex(): RexUnderTest = FakeRexUnderTest()
 
+    /** The phone's reconnect ends no client: Rex keeps it, and with it the pane, for the hello that resumes it. */
+    @Test
+    fun aReconnectResumesTheClientThatHoldsThePane() = Scenario.run(FakeRexUnderTest()) {
+        val (sid, tabs) = desk.newSession(tabs = 2)
+        openSession(sid, windowId = tabs[1].first)
+        showsAndHolds(sid, tabs[1].second)
+        val before = phoneId
+
+        rex.drop(phone)
+        until("resumed") { it.phase == Phase.Live && it.resumed }
+        assertEquals(before, phoneId)
+        showsAndHolds(sid, tabs[1].second, timeoutMs = 15_000)
+        assertFalse(phone.state.value.released)
+    }
+
+    /** The same when the network goes away under the phone, and it is Rex that finds out. */
+    @Test
+    fun aNetworkThatGoesAwayKeepsThePaneWithoutAnError() {
+        val world = FakeRexUnderTest()
+        Scenario.run(world) {
+            val (sid, tabs) = desk.newSession(tabs = 2)
+            openSession(sid, windowId = tabs[1].first)
+            showsAndHolds(sid, tabs[1].second)
+            val before = phoneId
+
+            world.rex.drop(before)
+            until("resumed") { it.phase == Phase.Live && it.resumed }
+            assertEquals(before, phoneId)
+            showsAndHolds(sid, tabs[1].second, timeoutMs = 15_000)
+            assertFalse(phone.state.value.released)
+            delay(1_500)
+            assertEquals("the banner showed errors", emptyList<String>(), screen.errors())
+        }
+    }
+
     /** The errors that are real stay on screen: Rex refusing a pane that is still there. */
     @Test
     fun aPaneRexWillNotHandOverIsStillAnErrorUntilItIsHeld() {

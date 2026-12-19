@@ -584,10 +584,11 @@ class PocketSession(
 
     /**
      * Drops the connection and makes a new one at once: the network it ran on went away, and a
-     * socket on a vanished network can take a minute of pings to notice. Rex resumes it.
+     * socket on a vanished network can take a minute of pings to notice. Rex resumes it: the drop
+     * sends no close frame, which would end the client and close its streams with 1001.
      */
     fun reconnectNow() {
-        clientRef.get()?.close()
+        clientRef.get()?.drop()
         // The pane streams ran on the same network, so they are as dead as the control connection.
         streams.forEach { it.reconnectNow() }
         retry.trySend(Unit)
@@ -1514,7 +1515,17 @@ class PocketSession(
             }
             withContext(NonCancellable) {
                 try {
-                    ownership.withLock { releaseAllClaims(client, keepSession = null) }
+                    ownership.withLock {
+                        // Nothing can be sent on a connection that is over, so no release is left
+                        // unconfirmed: Rex keeps the client for a resume and hands its panes back
+                        // with it. A script's claims are the exception, as they are anywhere.
+                        if (client.ended && !possibleScriptClaims) {
+                            possibleImplicitClaims.clear()
+                            clearTrackedClaim()
+                        } else {
+                            releaseAllClaims(client, keepSession = null)
+                        }
+                    }
                 } catch (_: Exception) {
                     abandonControl(client)
                 }

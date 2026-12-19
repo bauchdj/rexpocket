@@ -2,6 +2,7 @@ package me.leaver.rexpocket.core
 
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.internal.ws.RealWebSocket
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -302,8 +303,19 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
      * Rex keeps the client for a resume with its reconnect token.
      */
     fun drop(clientId: String) {
-        clients.filterValues { it.id == clientId }.keys.forEach { runCatching { it.cancel() } }
-        streams.filter { it.client == clientId }.forEach { s -> s.socket?.let { runCatching { it.cancel() } } }
+        clients.filterValues { it.id == clientId }.keys.forEach(::sever)
+        streams.filter { it.client == clientId }.forEach { s -> s.socket?.let(::sever) }
+    }
+
+    /**
+     * Ends [socket]'s connection without a close frame: the peer's reads just end. A server-side
+     * socket of MockWebServer cannot be cancelled (`cancel()` needs the client's call and throws
+     * without one), so the transport under it is closed, and the socket then fails as it does when
+     * the network under it is gone.
+     */
+    private fun sever(socket: WebSocket) {
+        val field = socket.javaClass.getDeclaredField("streams").apply { isAccessible = true }
+        (field.get(socket) as RealWebSocket.Streams).source.close()
     }
 
     /**
