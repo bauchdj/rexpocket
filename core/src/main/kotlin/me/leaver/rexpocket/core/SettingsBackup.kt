@@ -9,8 +9,9 @@ import org.json.JSONTokener
  * Settings › Backup: the phone's settings as one `rexpocket-settings/1` file, and that file read
  * back onto a phone. The hosts in it are a `rexpocket-hosts/1` list and go through Import hosts'
  * own plan and trust rules ([ImportPlan]); everything else is a preference, each shown as old → new
- * before anything changes. SSH passwords and keys go in only when the person asks, sealed with their
- * passphrase ([BackupCrypto]).
+ * before anything changes. SSH passwords and keys, and each tailnet account's node identity (so it
+ * comes back as the same node), go in only when the person asks, sealed with their passphrase
+ * ([BackupCrypto]).
  *
  * The format is shared with other builds of RexPocket, which may have settings this one has not
  * (quick replies, launch templates, tailnet accounts, tiles). Those parts are read past without
@@ -217,7 +218,6 @@ object SettingsFormat {
             if (hostsHoldRoutes(hostsRoot)) add(NotRestored.HostRoutes)
             if (hostAlerts) add(NotRestored.HostAlerts)
             if (homeFolds) add(NotRestored.HomeFolds)
-            if ((secrets?.tailnets ?: 0) > 0) add(NotRestored.TailnetIdentities)
         }
         return SettingsBackup(
             appearance = appearance,
@@ -368,8 +368,7 @@ object SettingsFormat {
     /**
      * The credentials in [sealed], opened with [passphrase] and checked against [backup]'s hosts:
      * each names one SSH host of the file, once. Throws [WrongPassphraseException] for a wrong
-     * passphrase; a box that opens but does not hold what it should is a [SettingsProblem]. Anything
-     * else the box holds (another build's tailnet identities) is left unread.
+     * passphrase; a box that opens but does not hold what it should is a [SettingsProblem].
      */
     fun open(backup: SettingsBackup, sealed: SealedSecrets, passphrase: String): OpenedSecrets {
         val plain = BackupCrypto.open(sealed.box, passphrase, SECRETS_AAD)
@@ -402,10 +401,36 @@ object SettingsFormat {
                 if (password == null && key == null) return bad("privateKey")
                 out[host.name] = HostSecret(host.name, password, key, passphraseOfKey)
             }
-            return OpenedSecrets.Opened(out)
+            val identities = readIdentities(root) ?: return OpenedSecrets.Failed(SettingsProblem(SettingsProblem.Kind.BadSecrets, "secrets.tailnets"))
+            return OpenedSecrets.Opened(out, identities)
         } finally {
             plain.fill(0)
         }
+    }
+
+    /**
+     * The tailnet identities of a box's plaintext, or null for a part that is not what it should
+     * be: each names an account once, in a backend whose identity file it is. An identity of a
+     * backend this version does not know is a newer app's and is left out.
+     */
+    private fun readIdentities(root: JSONObject): List<TailnetIdentity>? {
+        val v = root.opt("tailnets")
+        if (v == null || v == JSONObject.NULL) return emptyList()
+        val arr = v as? JSONArray ?: return null
+        if (arr.length() > TailnetIdentityRules.MAX_ACCOUNTS) return null
+        val out = ArrayList<TailnetIdentity>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: return null
+            val backend = o.opt("backend") as? String ?: return null
+            val name = (o.opt("name") as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return null
+            val first = o.opt("first") as? Boolean ?: false
+            val data = (o.opt("data") as? String)?.let(BackupCrypto::unb64) ?: return null
+            if (TailnetBackend.entries.none { it.storageKey == backend }) continue
+            if (!TailnetIdentityRules.valid(backend, data)) return null
+            if (out.any { it.sameAccount(backend, name, first) }) return null
+            out += TailnetIdentity(backend, name, first, data)
+        }
+        return out
     }
 
     /**
@@ -463,11 +488,23 @@ object SettingsFormat {
         }
         root.put("hosts", hostList)
         var sealedCount = 0
+        var sealedTailnets = 0
         if (passphrase != null) {
             // Only an SSH host signs in: a Rex port has nothing to carry.
             val sshNames = snapshot.hosts.filter { it.address.ssh && it.name in written }.map { it.name }.toSet()
             val secrets = snapshot.secrets.filter { it.name in sshNames && it.usable }
-            val plain = JSONObject().put("tailnets", JSONArray()).put(
+            // A node's identity file that is not one (half written, too large) is not exported.
+            val identities = snapshot.identities.filter { TailnetIdentityRules.valid(it.backend, it.data) }
+                .distinctBy { it.backend to if (it.first) "" else it.account.trim().lowercase() }
+                .take(TailnetIdentityRules.MAX_ACCOUNTS)
+            val plain = JSONObject().put(
+                "tailnets",
+                JSONArray().apply {
+                    identities.forEach { i ->
+                        put(JSONObject().put("backend", i.backend).put("name", i.account).put("first", i.first).put("data", BackupCrypto.b64(i.data)))
+                    }
+                },
+            ).put(
                 "hosts",
                 JSONArray().apply {
                     secrets.forEach { s ->
@@ -486,6 +523,7 @@ object SettingsFormat {
                 plain.fill(0)
             }
             sealedCount = secrets.size
+            sealedTailnets = identities.size
             root.put(
                 "secrets",
                 JSONObject()
@@ -495,11 +533,11 @@ object SettingsFormat {
                     .put("cipher", BackupCrypto.CIPHER)
                     .put("nonce", BackupCrypto.b64(box.nonce))
                     .put("hosts", sealedCount)
-                    .put("tailnets", 0)
+                    .put("tailnets", sealedTailnets)
                     .put("data", BackupCrypto.b64(box.data)),
             )
         }
-        return SettingsExport(root.toString(2), hostExport.written, hostExport.left, sealedCount, hostExport.reasons)
+        return SettingsExport(root.toString(2), hostExport.written, hostExport.left, sealedCount, hostExport.reasons, sealedTailnets)
     }
 
     private fun section(root: JSONObject, key: String): JSONObject? {
@@ -548,7 +586,7 @@ data class KeyBarPrefs(
  * The file is imported without it; the preview names it so the person knows what stays behind.
  */
 enum class NotRestored {
-    QuickReplies, Templates, Tailnets, Tiles, HostRoutes, HostAlerts, HomeFolds, TailnetIdentities,
+    QuickReplies, Templates, Tailnets, Tiles, HostRoutes, HostAlerts, HomeFolds,
 }
 
 /** A settings file, read and checked. Every part is optional: a missing one leaves the phone's as it is. */
@@ -581,9 +619,6 @@ data class SettingsBackup(
  * they are (shown before it is opened).
  */
 class SealedSecrets(val box: SealedBox, val hosts: Int, val tailnets: Int = 0) {
-    /** Sealed identities only: nothing in it for this build, so there is nothing to ask a passphrase for. */
-    val identitiesOnly: Boolean get() = hosts == 0 && tailnets > 0
-
     override fun toString(): String = "SealedSecrets($hosts hosts, $tailnets tailnets)"
 }
 
@@ -600,8 +635,8 @@ class HostSecret(val name: String, val password: String?, val privateKey: String
 }
 
 sealed interface OpenedSecrets {
-    /** By host name, as [SettingsBackup.hosts] spells it. */
-    data class Opened(val hosts: Map<String, HostSecret>) : OpenedSecrets
+    /** By host name, as [SettingsBackup.hosts] spells it; [tailnets] are the node identities the box holds. */
+    data class Opened(val hosts: Map<String, HostSecret>, val tailnets: List<TailnetIdentity> = emptyList()) : OpenedSecrets
     data class Failed(val problem: SettingsProblem) : OpenedSecrets
 }
 
@@ -620,17 +655,20 @@ data class SettingsSnapshot(
     val security: SecurityPrefs? = null,
     /** Written only when a passphrase is given. */
     val secrets: List<HostSecret> = emptyList(),
+    /** Written only when a passphrase is given, sealed with [secrets]. */
+    val identities: List<TailnetIdentity> = emptyList(),
 )
 
-/** A written settings file: its text, the hosts in it and those left out (each with why), and how many hosts' credentials went in sealed. */
+/** A written settings file: its text, the hosts in it and those left out (each with why), and how many hosts' credentials and tailnet identities went in sealed. */
 data class SettingsExport(
     val text: String,
     val hosts: List<String>,
     val left: List<String>,
     val sealedHosts: Int,
     val reasons: Map<String, HostListExport.Reason> = emptyMap(),
+    val sealedTailnets: Int = 0,
 ) {
-    override fun toString(): String = "SettingsExport(${hosts.size} hosts, ${left.size} left out, $sealedHosts sealed)"
+    override fun toString(): String = "SettingsExport(${hosts.size} hosts, ${left.size} left out, $sealedHosts sealed, $sealedTailnets identities)"
 }
 
 data class SettingsProblem(

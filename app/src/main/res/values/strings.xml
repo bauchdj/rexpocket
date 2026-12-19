@@ -1153,7 +1153,7 @@
     <string name="rename_empty_hint">Empty, or Automatic name, gives it back the name Rex chose.</string>
     <string name="settings_group_backup">Backup</string>
     <string name="backup_title">Export and import settings</string>
-    <string name="backup_body">One file with your appearance, terminal controls and font, notifications, background, Home and security choices and your hosts, for another phone or after a reset. SSH keys and passwords go in only if you ask, sealed with a passphrase.</string>
+    <string name="backup_body">One file with your appearance, terminal controls and font, notifications, background, Home and security choices and your hosts, for another phone or after a reset. SSH keys, passwords and a tailnet node\'s identity go in only if you ask, sealed with a passphrase.</string>
     <string name="backup_working">Working…</string>
     <string name="backup_refused">Nothing was imported.</string>
     <string name="backup_export_failed">The file could not be written.</string>
@@ -1171,7 +1171,7 @@
     <string name="backup_group_settings">Settings</string>
     <string name="backup_group_keys">SSH keys</string>
     <string name="backup_unlock">Unlock sealed items</string>
-    <string name="backup_unlock_body">The file\'s SSH keys and passwords are sealed. Enter the passphrase they were exported with, or import without them: new hosts then get a fresh key of their own.</string>
+    <string name="backup_unlock_body">The file\'s SSH keys, passwords and tailnet identities are sealed. Enter the passphrase they were exported with, or import without them: new hosts then get a fresh key of their own.</string>
     <string name="backup_unlock_action">Unlock</string>
     <string name="backup_unlocking">Unlocking…</string>
     <string name="backup_locked">This file has SSH keys and passwords for %1$d hosts, sealed. They are NOT restored until you unlock them: those hosts get new keys.</string>
@@ -1181,7 +1181,7 @@
     <string name="backup_apply">Import</string>
     <string name="backup_imported">Settings imported</string>
     <string name="backup_background_not_on">Background alerts stay off: allow notifications, then turn them on in Background and notifications.</string>
-    <string name="backup_passphrase_title">Seal SSH keys</string>
+    <string name="backup_passphrase_title">Seal keys and identities</string>
     <string name="backup_passphrase_body">At least %1$d characters. It is not stored anywhere: without it the keys in the file cannot be opened.</string>
     <string name="backup_passphrase">Passphrase</string>
     <string name="backup_passphrase_again">Passphrase again</string>
@@ -1212,6 +1212,31 @@
     <string name="import_is_backup">That file is a settings backup, not a host list. It opens in Settings › Backup, where its SSH keys can be unlocked.</string>
     <string name="backup_skip_keys">Import without SSH keys</string>
     <string name="backup_skip_keys_body">Hosts with no key here get a new one, and the file can still be unlocked later with Retry unlocking SSH keys.</string>
+    <string name="backup_skip_identity">Import without tailnet identity</string>
+    <string name="backup_skip_identity_body">The tailnet nodes are not restored: each one starts as a new node.</string>
+    <string name="backup_written_identity">Sealed %1$d tailnet identities with your passphrase.</string>
+    <string name="backup_include_identity">Include tailnet identity</string>
+    <string name="backup_include_identity_body">Each tailnet node\'s identity (its keys), encrypted with the same passphrase, so a reinstalled app is the same node with no new setup key or sign-in.</string>
+    <string name="backup_identity_warning">Restore this only on this same phone after a reinstall. Restoring it on a second device while this one runs makes both fight over one node.</string>
+    <string name="backup_identity_unsupported">%1$s: no identity can go in (%2$s).</string>
+    <string name="backup_identity_left">No identity for %1$s (%2$s).</string>
+    <string name="backup_identity_gap_build">not in this build</string>
+    <string name="backup_identity_gap_missing">install the Netbird add-on</string>
+    <string name="backup_identity_gap_untrusted">the installed add-on is not signed with this app\'s key</string>
+    <string name="backup_identity_gap_old">update the Netbird add-on</string>
+    <string name="backup_group_identity">Tailnet identity</string>
+    <string name="backup_locked_both">This file has SSH keys and passwords for %1$d hosts and %2$d tailnet identities, sealed. The SSH keys are NOT restored until you unlock them: those hosts get new keys.</string>
+    <string name="backup_locked_identity">Sealed: %1$d tailnet identities</string>
+    <string name="backup_identity_ready">Can be restored on this phone</string>
+    <string name="backup_identity_active">In use in this app now: it will not be restored</string>
+    <string name="backup_identity_present">This phone already holds a login for it: it will not be restored</string>
+    <string name="backup_identity_unsupported_here">Cannot be restored here (%1$s)</string>
+    <string name="backup_identity_confirm">Restore tailnet identity</string>
+    <string name="backup_identity_restored">Tailnet identity restored: %1$s</string>
+    <string name="backup_identity_refused_active">%1$s is in use here: its identity was not restored</string>
+    <string name="backup_identity_refused_present">%1$s already has a login on this phone: its identity was not restored</string>
+    <string name="backup_identity_refused_unsupported">%1$s cannot restore an identity here: its identity was not restored</string>
+    <string name="backup_identity_failed">The identity of %1$s could not be restored</string>
     <string name="backup_choose_first">Unlock the SSH keys, or choose to import without them</string>
     <string name="backup_group_overwrite">Replace saved hosts\' keys</string>
     <string name="backup_overwrite_row">Signs in differently here. Tick to replace its key or password with the backup\'s.</string>
@@ -1229,7 +1254,6 @@
     <string name="backup_part_host_routes">the other addresses and tailnet accounts of hosts</string>
     <string name="backup_part_host_alerts">the alert choices of each host</string>
     <string name="backup_part_home_folds">folded hosts and Reopen last tab</string>
-    <string name="backup_part_identities">the sealed tailnet identities</string>
     <string name="backup_problem_bad_name">a host name must be 1 to 64 characters, with no space at either end and no control characters.</string>
     <string name="backup_setting_muted_tabs">%1$d muted tabs</string>
 </resources>

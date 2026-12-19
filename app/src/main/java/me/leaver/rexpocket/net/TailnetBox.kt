@@ -13,7 +13,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.core.AwayCheck
+import me.leaver.rexpocket.core.IdentityGap
+import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetIdentityRules
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.parseTailnetPath
 import me.leaver.rexpocket.core.parseTailnetState
@@ -279,6 +282,53 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
         // The account's login and node key go with it; nothing of it is read or logged.
         if (dir.exists()) dir.deleteRecursively()
         Diagnostics.event(LOG_TAG, "$name: an account's login was removed")
+    }
+
+    /**
+     * The file of an account's directory that holds its node's identity (what the settings backup
+     * seals), or null for a backend that keeps it somewhere this app cannot read.
+     */
+    protected open val identityFile: String? get() = null
+
+    override fun identitySupport(): IdentitySupport =
+        if (identityFile != null && profileDirectory("") != null) IdentitySupport.Yes else IdentitySupport.No(IdentityGap.NotInBuild)
+
+    override fun hasIdentity(profile: String): Boolean? {
+        val f = identityPath(profile) ?: return null
+        return f.isFile && f.length() > 0
+    }
+
+    override fun readIdentity(profile: String): ByteArray? {
+        val f = identityPath(profile) ?: return null
+        if (!f.isFile || f.length() == 0L || f.length() > TailnetIdentityRules.MAX_BYTES) return null
+        return runCatching { f.readBytes() }.getOrNull()
+    }
+
+    /** Under the box's lock, as [start] is: a node cannot start on the directory while it is written. */
+    @Synchronized
+    override fun restoreIdentity(profile: String, data: ByteArray) {
+        val file = identityFile ?: throw TailnetException("$name cannot restore a node's identity here")
+        val dir = profileDirectory(profile) ?: throw TailnetException("$name cannot restore a node's identity here")
+        if (node != null && running?.let { profileDirectory(it.profile) } == dir) throw TailnetException("$name is running this account")
+        val target = File(dir, file)
+        if (target.isFile && target.length() > 0) throw TailnetException("$name already holds an identity for this account")
+        if (!dir.isDirectory && !dir.mkdirs()) throw TailnetException("$name could not make the account's directory")
+        // Whole or not at all: a half-written identity would be a broken login.
+        val temp = File(dir, "$file.restore")
+        try {
+            temp.writeBytes(data)
+            if (!temp.renameTo(target)) throw TailnetException("$name could not write the identity")
+        } catch (e: java.io.IOException) {
+            throw TailnetException("$name could not write the identity", e)
+        } finally {
+            temp.delete()
+        }
+        Diagnostics.event(LOG_TAG, "$name: an account's identity was put back")
+    }
+
+    private fun identityPath(profile: String): File? {
+        val file = identityFile ?: return null
+        return File(profileDirectory(profile) ?: return null, file)
     }
 
     /**

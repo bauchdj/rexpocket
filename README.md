@@ -168,8 +168,11 @@ sends with the window, so a pane that spans two rows is drawn that way.
   with the appearance, terminal font and key bar, gestures, Security, notification and background
   choices, the Home view and the hosts, and reads one back (pick it, paste it, or open it with "Open
   with"). SSH passwords and keys go in only when you set a passphrase, sealed with AES-256-GCM under
-  a key from PBKDF2; without it the file holds no secret. The review shows each change before
-  anything is written, and names the parts of a file from another build that this one does not restore.
+  a key from PBKDF2; without it the file holds no secret. Include tailnet identity seals each Tailscale
+  and Netbird node's identity the same way, so a reinstalled app is the same node with no new sign-in;
+  it is restored only on a phone that holds no login for that account and does not run it. The review
+  shows each change before anything is written, and names the parts of a file from another build that
+  this one does not restore.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:

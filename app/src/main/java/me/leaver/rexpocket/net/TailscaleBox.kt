@@ -28,6 +28,10 @@ class TailscaleBox(context: Context) : TailnetBox(context, TailnetBackend.Tailsc
 
     override fun profileDirectory(profile: String): File = tailnetProfileDirectory(context.filesDir, profile)
 
+    // The node and machine keys: tsnet's state file, in the account's directory (the one for
+    // Tailscale's own control server: a custom one keeps its state beneath it, and is not carried).
+    override val identityFile: String get() = "tailscaled.state"
+
     override fun open(config: TailnetConfig, hostname: String, events: NodeEvents): RunningNode {
         val tailscale = config as? TailscaleConfig ?: throw IllegalArgumentException("Tailscale needs a Tailscale config")
         dropSingBoxLeftovers()

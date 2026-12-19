@@ -3,6 +3,7 @@ package me.leaver.rexpocket.net.addon
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import me.leaver.rexpocket.core.IdentityGap
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetProfile
 import me.leaver.rexpocket.core.TailnetProfiles
@@ -280,6 +281,22 @@ class AddonClientTest {
         }
         assertTrue("no identity call reached it", node.calls.none { it.contains("Identity") })
         assertEquals(link.binds, link.unbinds)
+    }
+
+    /** The settings backup asks before it counts on the add-on: installed, ours, and of a revision with the calls. */
+    @Test
+    fun identityNeedsAnAddonThatIsThereAndOurs() {
+        assertEquals(IdentityGap.AddonMissing, client(FakeLink(FakeNode(), installed = false)).identityGap())
+        assertEquals(IdentityGap.AddonUntrusted, client(FakeLink(FakeNode(), trusted = false)).identityGap())
+        assertEquals(IdentityGap.AddonOld, client(FakeLink(FakeNode(revision = NetbirdAddon.REVISION_ACCOUNTS))).identityGap())
+        assertNull(client(FakeLink(FakeNode(revision = NetbirdAddon.REVISION_IDENTITY))).identityGap())
+    }
+
+    @Test
+    fun theGapIsFoundWithoutBindingTheAddon() {
+        val link = FakeLink(FakeNode())
+        assertNull(client(link).identityGap())
+        assertEquals(0, link.binds)
     }
 
     @Test

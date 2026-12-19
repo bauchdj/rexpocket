@@ -3,6 +3,8 @@ package me.leaver.rexpocket.net
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import me.leaver.rexpocket.core.IdentityGap
+import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.StreamDialer
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
@@ -129,6 +131,29 @@ interface TailnetNode {
      * its sign-in forgotten. A node that keeps no accounts has nothing to delete.
      */
     fun forgetProfile(profile: String) = Unit
+
+    /**
+     * Whether this node can hand its identity over and take it back on this phone: what the
+     * settings backup's "Include tailnet identity" needs. A node that cannot says why.
+     */
+    fun identitySupport(): IdentitySupport = IdentitySupport.No(IdentityGap.NotInBuild)
+
+    /** Whether account [profile] holds a node identity here; null when this node cannot say. Blocking. */
+    fun hasIdentity(profile: String): Boolean? = null
+
+    /**
+     * Account [profile]'s node identity as the backend keeps it, or null when it has none or it is
+     * not one a backup may carry. A secret: it is sealed at once and never logged. Blocking.
+     */
+    fun readIdentity(profile: String): ByteArray? = null
+
+    /**
+     * Puts [data], an identity [readIdentity] gave, back as account [profile]'s, so it comes back as
+     * the same node. Throws [TailnetException] for an account whose node runs and for one that
+     * already holds an identity: never overwritten. Blocking.
+     */
+    fun restoreIdentity(profile: String, data: ByteArray): Unit =
+        throw TailnetException("This backend cannot restore a node's identity here")
 
     /**
      * Whether the node can keep several accounts right now, beside [TailnetBackend.accounts]: a

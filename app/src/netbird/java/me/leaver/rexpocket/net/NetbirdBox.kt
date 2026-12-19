@@ -27,6 +27,9 @@ class NetbirdBox(context: Context) : TailnetBox(context, TailnetBackend.Netbird)
 
     override fun profileDirectory(profile: String): File = netbirdProfileDirectory(context.filesDir, profile)
 
+    // The registration: the WireGuard private key and the peer's config. state.json is only DNS state.
+    override val identityFile: String get() = "config.json"
+
     override fun open(config: TailnetConfig, hostname: String, events: NodeEvents): RunningNode {
         val netbird = config as? NetbirdConfig ?: throw IllegalArgumentException("Netbird needs a Netbird config")
         val node = Netbird.start(

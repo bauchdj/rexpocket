@@ -11,12 +11,14 @@ import java.util.Base64
  * A backup written by the fork build that first made `rexpocket-settings/1` holds more than this
  * build has settings for. It still imports: what this build has a setting for is restored as the
  * fork meant it, and what it lacks (tailnet accounts, tiles, launch templates, quick replies,
- * other addresses, per-host alert kinds, folded hosts, tailnet identities) is read, ignored, and
- * named in [SettingsBackup.notRestored].
+ * other addresses, per-host alert kinds, folded hosts) is read, ignored, and named in
+ * [SettingsBackup.notRestored]. Its sealed tailnet identities are restored.
  */
 class ForkBackupImportTest {
     private val fp = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
     private val key = SshKeys.generate("rexpocket:agents")
+
+    private val forkIdentity = """{"_machinekey":"abc"}""".toByteArray()
 
     private fun forkFile(sealed: Boolean = false): String {
         val root = JSONObject()
@@ -72,7 +74,7 @@ class ForkBackupImportTest {
             .put("templates", JSONArray().put(JSONObject().put("host", "agents").put("name", "api").put("directory", "~/src/api").put("command", "claude")))
         if (sealed) {
             val plain = JSONObject()
-                .put("tailnets", JSONArray().put(JSONObject().put("backend", "tailscale").put("name", "Work").put("first", true).put("data", BackupCrypto.b64(ByteArray(8) { 7 }))))
+                .put("tailnets", JSONArray().put(JSONObject().put("backend", "tailscale").put("name", "Work").put("first", true).put("data", BackupCrypto.b64(forkIdentity))))
                 .put("hosts", JSONArray().put(JSONObject().put("name", "agents").put("password", JSONObject.NULL).put("privateKey", key.privateKey).put("passphrase", JSONObject.NULL)))
                 .toString().toByteArray(Charsets.UTF_8)
             val box = BackupCrypto.seal(plain, "correct horse battery", SettingsFormat.SECRETS_AAD, BackupCrypto.MIN_ITERATIONS)
@@ -153,20 +155,15 @@ class ForkBackupImportTest {
     }
 
     @Test
-    fun aSealedForkBoxOpensForItsSshCredentialsAndLeavesTheIdentitiesAlone() {
+    fun aSealedForkBoxOpensForItsSshCredentialsAndItsIdentities() {
         val b = parsed(forkFile(sealed = true))
         assertEquals(1, b.secrets!!.hosts)
         assertEquals(1, b.secrets!!.tailnets)
-        assertEquals(NotRestored.TailnetIdentities, b.notRestored.last())
+        // The identity is restored, so the file does not name it as left behind.
+        assertEquals(listOf(NotRestored.QuickReplies, NotRestored.Templates, NotRestored.Tailnets, NotRestored.Tiles, NotRestored.HostRoutes, NotRestored.HostAlerts, NotRestored.HomeFolds), b.notRestored)
         val opened = SettingsFormat.open(b, b.secrets!!, "correct horse battery") as OpenedSecrets.Opened
         assertEquals(key.privateKey, opened.hosts.getValue("agents").privateKey)
-    }
-
-    @Test
-    fun aBoxOfIdentitiesAloneNeedsNoPassphraseHere() {
-        val root = JSONObject(forkFile(sealed = true))
-        root.getJSONObject("secrets").put("hosts", 0)
-        assertTrue(parsed(root.toString()).secrets!!.identitiesOnly)
+        assertEquals(listOf(TailnetIdentity("tailscale", "Work", true, forkIdentity)), opened.tailnets)
     }
 
     @Test
