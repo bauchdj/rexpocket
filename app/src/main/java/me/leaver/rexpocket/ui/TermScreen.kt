@@ -726,72 +726,28 @@ internal fun TermScreen(
         // keyboard can lift this stack without the terminal ever changing shape.
         // Aligned with Rex iOS: the key bar hides when the soft keyboard is closed to maximize
         // reading space, unless Compose Input is open or "Always shown" is enabled in Settings.
-        val composeTarget = if (view != null && tab != null) tabTitle(view, tab, state).text else stringResource(R.string.app_name)
         Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
             Column(Modifier.onSizeChanged { bottomPx = it.height }.testTag(DOCK_TAG)) {
-                if (composeOpen) {
-                    ReachableWidth {
-                        ComposeInputBar(
-                            targetName = composeTarget,
-                            text = composeDraft,
-                            onTextChange = { composeDraft = it },
-                            attachReady = upload?.running != true,
-                            onAttach = { filePicker.launch("*/*") },
-                            onSend = { sendComposed(composeDraft) },
-                        )
-                    }
-                } else if (panes.size > 1) {
-                    // The pane row goes the same way as the header while the keyboard resizes the pane:
-                    // the keys stay, the row of switches above them does not.
-                    if (!chromeHidden) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PaneBar(
-                                tab = tab,
-                                focused = focused,
-                                status = state.blockStatus,
-                                programs = state.programs,
-                                progress = state.progress,
-                                canSplit = state.phase == Phase.Live,
-                                showKeyboardButton = dock && !showKeyBar,
-                                onSelect = { block -> onAct { focusBlock(block.id) } },
-                                onActions = { block -> sheet = Sheet.PaneActions(block.id) },
-                                onSplit = { onAct { split(vertical = false) } },
-                                onKeyboard = { toggleKeyboard() },
-                            )
-                        }
-                    }
-                } else if (!showKeyBar && !chromeHidden && closed == null) {
-                    // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (state.phase == Phase.Live) {
-                            RoundButton(
-                                R.drawable.ic_add,
-                                stringResource(R.string.menu_split_right),
-                                { onAct { split(vertical = false) } },
-                                modifier = Modifier.floating(),
-                                size = 44.dp,
-                                iconSize = 20.dp,
-                            )
-                        }
-                        if (dock) {
-                            RoundButton(
-                                R.drawable.ic_keyboard,
-                                stringResource(R.string.key_keyboard),
-                                { toggleKeyboard() },
-                                modifier = Modifier.floating(),
-                                size = 44.dp,
-                                iconSize = 20.dp,
-                            )
-                        }
-                    }
-                }
+                DockControls(
+                    state = state,
+                    view = view,
+                    tab = tab,
+                    focused = focused,
+                    composeOpen = composeOpen,
+                    composeDraft = composeDraft,
+                    onComposeDraft = { composeDraft = it },
+                    attachReady = upload?.running != true,
+                    onAttach = { filePicker.launch("*/*") },
+                    onSendCompose = { sendComposed(composeDraft) },
+                    multiPane = panes.size > 1,
+                    chromeHidden = chromeHidden,
+                    showKeyBar = showKeyBar,
+                    dock = dock,
+                    paneClosed = closed != null,
+                    onAct = onAct,
+                    onPaneActions = { block -> sheet = Sheet.PaneActions(block.id) },
+                    onKeyboard = { toggleKeyboard() },
+                )
                 upload?.let {
                     ReachableWidth {
                         UploadPill(
@@ -853,262 +809,89 @@ internal fun TermScreen(
             onOpen = { id -> if (id != state.activeSessionId) onOpenSession(id) },
             onCreate = { onAct { createShell(null) } },
         )
-        Sheet.Actions -> ActionSheet(onDismiss = { sheet = null }) {
-            // Pane and tab actions only; session-level rename/end live in SessionGridSheet's menu
-            // and the command palette. One row per action a phone cannot reach elsewhere; what the
-            // key bar already carries is not repeated while it is on screen.
-            Group {
-                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, modifier = Modifier.guideTarget(GuideSpot.TermSplit)) { onAct { split(vertical = false) } }
-                SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
-                if (focused != null) {
-                    SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search, modifier = Modifier.guideTarget(GuideSpot.TermFind)) { openFind() }
-                    SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
-                        rename = Rename(Level.Pane, focused.id, focused.label)
-                    }
-                    SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder, modifier = Modifier.guideTarget(GuideSpot.TermInsertPath)) { sheet = Sheet.InsertPath }
-                }
-                if (focused != null && panes.size > 1) {
-                    SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
-                        confirm = Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id]))
-                    }
-                }
-            }
-            if (focused != null) {
-                Group {
-                    SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, modifier = Modifier.guideTarget(GuideSpot.TermCopyOutput)) { copyOutput() }
-                    SheetItem(stringResource(R.string.menu_share_output), icon = R.drawable.ic_share) { shareOutput() }
-                }
-            }
-            if (view != null && tab != null) {
-                val activeTabTitle = tabTitle(view, tab, state).text
-                Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, modifier = Modifier.guideTarget(GuideSpot.TermNewTab)) { sheet = Sheet.NewTab }
-                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
-                        rename = Rename(Level.Tab, tab.id, tab.label)
-                    }
-                    // The tab's text size, which only a pinch reached before: − / +, Reset, the grid.
-                    if (focused != null) {
-                        TextSizeRow(tabScale, fontScale, grid, onScale = ::setTabScale, onReset = ::resetTabScale, modifier = Modifier.guideTarget(GuideSpot.TermTextSize))
-                    }
-                    // Its panes' notifications off, or on again.
-                    val muted = tabMuted(tab.id)
-                    SheetItem(
-                        stringResource(if (muted) R.string.menu_unmute_tab else R.string.menu_mute_tab),
-                        icon = if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off,
-                        modifier = Modifier.guideTarget(GuideSpot.TermMuteTab),
-                    ) { onMuteTab(tab.id, !muted) }
-                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
-                        confirm = Confirm(Level.Tab, tab.id, activeTabTitle)
-                    }
-                }
-            }
-            Group {
-                SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, modifier = Modifier.guideTarget(GuideSpot.TermFullScreen)) { toggleFullScreen() }
-                SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { sheet = Sheet.Shortcuts }
-            }
-            // The bar's keys are the only way to these while it is there; a hardware keyboard takes
-            // the bar away for good, and then this card is that way.
-            if (!dock) {
-                Group {
-                    SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { sheet = Sheet.CommandPalette }
-                    SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
-                    if (upload?.running != true && closed == null) {
-                        SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
-                    }
-                }
-            }
-            if (onOpenSettings != null) {
-                Group {
-                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
-                }
-            }
-            LocalGuide.current?.let { guide ->
-                Group {
-                    SheetItem(stringResource(R.string.guide_menu), icon = R.drawable.ic_help, modifier = Modifier.guideTarget(GuideSpot.TermHelp)) { guide.openHelp() }
-                }
-            }
-        }
-        Sheet.CommandPalette -> {
-            val navGroup = stringResource(R.string.command_group_navigation)
-            val tabsGroup = stringResource(R.string.command_group_tabs)
-            val panesGroup = stringResource(R.string.command_group_panes)
-            val termGroup = stringResource(R.string.command_group_terminal)
-            val sessionGroup = stringResource(R.string.level_session)
-            val tabTitles = view?.windows?.associate { it.id to tabTitle(view, it, state).text }.orEmpty()
-            val helpCommands = guidePaletteCommands(LocalGuide.current)
-            val commands = buildList {
-                if (view != null) {
-                    add(PaletteCommand(navGroup, stringResource(R.string.command_tabs_overview), icon = R.drawable.ic_sessions, keywords = "tabs grid switcher") { sheet = Sheet.Navigator })
-                }
-                add(PaletteCommand(navGroup, stringResource(R.string.command_switch_session), icon = R.drawable.ic_swap, keywords = "sessions go to") { sheet = Sheet.Sessions })
-                add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
-                state.sessions.filter { it.id != state.activeSessionId && state.phase == Phase.Live }.forEach { s ->
-                    add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
-                }
-                if (view != null) {
-                    add(PaletteCommand(tabsGroup, stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, keywords = "new tab window") { onAct { newWindow() } })
-                    // Each launch template of the host, as New tab's sheet offers them.
-                    templates.forEach { t ->
-                        add(PaletteCommand(tabsGroup, stringResource(R.string.palette_new_tab_template, t.name), icon = R.drawable.ic_command, keywords = "template launch ${t.directory} ${t.command}") { onAct { newWindow(t) } })
-                    }
-                    if (view.windows.size > 1 && tab != null) {
-                        val idx = view.windows.indexOfFirst { it.id == tab.id }
-                        if (idx > 0) {
-                            add(PaletteCommand(tabsGroup, stringResource(R.string.command_prev_tab), icon = R.drawable.ic_arrow_left, keywords = "previous tab left") { onAct { focusWindow(view.windows[idx - 1].id) } })
-                        }
-                        if (idx in 0 until view.windows.lastIndex) {
-                            add(PaletteCommand(tabsGroup, stringResource(R.string.command_next_tab), icon = R.drawable.ic_arrow_right, keywords = "next tab right") { onAct { focusWindow(view.windows[idx + 1].id) } })
-                        }
-                        view.windows.filter { it.id != tab.id }.forEach { w ->
-                            val title = tabTitles[w.id].orEmpty()
-                            add(PaletteCommand(tabsGroup, title, detail = stringResource(R.string.level_tab), icon = R.drawable.ic_chevron_right, keywords = "tab $title") { onAct { focusWindow(w.id) } })
-                        }
-                    }
-                    if (tab != null) {
-                        val activeTabTitle = tabTitles[tab.id].orEmpty()
-                        add(PaletteCommand(tabsGroup, stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit, keywords = "rename tab") { rename = Rename(Level.Tab, tab.id, tab.label) })
-                        add(PaletteCommand(tabsGroup, stringResource(R.string.menu_close_tab), icon = R.drawable.ic_close, danger = true, keywords = "close tab") { confirm = Confirm(Level.Tab, tab.id, activeTabTitle) })
-                    }
-                }
-                add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, keywords = "split pane right horizontal") { onAct { split(vertical = false) } })
-                add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below, keywords = "split pane below vertical") { onAct { split(vertical = true) } })
-                if (focused != null) {
-                    add(PaletteCommand(panesGroup, stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit, keywords = "rename pane") { rename = Rename(Level.Pane, focused.id, focused.label) })
-                }
-                if (focused != null && panes.size > 1) {
-                    add(PaletteCommand(panesGroup, stringResource(R.string.menu_close_pane), icon = R.drawable.ic_close, danger = true, keywords = "close pane") {
-                        confirm = Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id]))
-                    })
-                }
-                add(PaletteCommand(termGroup, stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose, keywords = "compose message input") { toggleCompose() })
-                add(PaletteCommand(termGroup, stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, keywords = "full screen fullscreen immersive") { toggleFullScreen() })
-                add(
-                    PaletteCommand(
-                        termGroup,
-                        stringResource(
-                            if (resizeTerminalOnKeyboard) R.string.terminal_resize_keyboard_on
-                            else R.string.terminal_resize_keyboard_off,
-                        ),
-                        icon = R.drawable.ic_keyboard_resize,
-                        keywords = "resize keyboard tui vim lazygit viewport",
-                    ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
-                )
-                add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { pasteClipboard() })
-                if (focused != null && closed == null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, keywords = "copy output terminal text scrollback clipboard") { copyOutput() })
-                    add(PaletteCommand(termGroup, stringResource(R.string.menu_share_output), icon = R.drawable.ic_share, keywords = "share output terminal text scrollback send") { shareOutput() })
-                }
-                if (upload?.running != true && closed == null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
-                }
-                if (focused != null && closed == null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.insert_path), icon = R.drawable.ic_folder, keywords = "insert path folder directory browse cd file list_dir") { sheet = Sheet.InsertPath })
-                }
-                add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { termSession?.scroll(-100_000) })
-                add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { termSession?.scrollToBottom() })
-                if (focused != null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.find_title), icon = R.drawable.ic_search, keywords = "find search scrollback") { openFind() })
-                }
-                add(PaletteCommand(termGroup, stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard, keywords = "keyboard shortcuts keys help hardware desk ctrl+shift+/") { sheet = Sheet.Shortcuts })
-                if (sizeKey != null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_bigger), icon = R.drawable.ic_add, keywords = "bigger larger increase text font size zoom") { setTabScale(TextScale.bigger(tabScale)) })
-                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_smaller), icon = R.drawable.ic_remove, keywords = "smaller decrease text font size zoom") { setTabScale(TextScale.smaller(tabScale)) })
-                    add(PaletteCommand(termGroup, stringResource(R.string.palette_font_reset), icon = R.drawable.ic_text_fields, keywords = "reset default text font size zoom") { resetTabScale() })
-                }
-                if (state.phase == Phase.Live && closed == null) {
-                    add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
-                        if (state.owning) onAct { releasePane() } else onAct { takeOver() }
-                    })
-                }
-                if (view != null) {
-                    add(PaletteCommand(sessionGroup, stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit, keywords = "rename session") { rename = Rename(Level.Session, view.sessionId, view.label) })
-                    add(PaletteCommand(sessionGroup, stringResource(R.string.menu_kill_session), icon = R.drawable.ic_delete, danger = true, keywords = "close end kill session") { confirm = Confirm(Level.Session, view.sessionId, view.label) })
-                }
-                if (onOpenSettings != null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.settings), icon = R.drawable.ic_settings, keywords = "settings preferences theme font keyboard") { onOpenSettings() })
-                }
-                if (onEditQuickReplies != null) {
-                    add(PaletteCommand(termGroup, stringResource(R.string.quick_replies_edit_all), icon = R.drawable.ic_return, keywords = "quick replies settings edit") { onEditQuickReplies() })
-                }
-                val replyGroup = stringResource(R.string.palette_group_quick_reply)
-                for (reply in quickReplies) {
-                    add(PaletteCommand(replyGroup, QuickReplies.short(reply), icon = R.drawable.ic_return, keywords = "send reply snippet $reply") { sendQuickReply(reply) })
-                }
-                state.serverActions.forEach { action ->
-                    add(
-                        PaletteCommand(
-                            group = action.category,
-                            label = action.title,
-                            subtitle = action.description,
-                            icon = if (action.kind == ServerActionKind.Block) R.drawable.ic_command else R.drawable.ic_bolt,
-                            keywords = "${action.name} ${action.keywords}",
-                        ) {
-                            if (action.requiredArgs.isEmpty()) {
-                                onAct { runServerAction(action) }
-                            } else {
-                                pendingServerAction = action
-                            }
-                        },
-                    )
-                }
-                addAll(helpCommands)
-            }
-            CommandPaletteSheet(
-                commands = commands,
-                onDismiss = { sheet = null },
-            )
-        }
+        Sheet.Actions -> TermActionSheet(
+            state = state,
+            view = view,
+            tab = tab,
+            focused = focused,
+            panes = panes,
+            status = status,
+            closed = closed,
+            dock = dock,
+            upload = upload,
+            tabScale = tabScale,
+            fontScale = fontScale,
+            grid = grid,
+            tabMuted = tabMuted,
+            onOpenSettings = onOpenSettings,
+            onDismiss = { sheet = null },
+            onSheet = { sheet = it },
+            onAct = onAct,
+            onRename = { rename = it },
+            onConfirm = { confirm = it },
+            onFind = { openFind() },
+            onCopyOutput = { copyOutput() },
+            onShareOutput = { shareOutput() },
+            onTabScale = ::setTabScale,
+            onResetTabScale = ::resetTabScale,
+            onMuteTab = onMuteTab,
+            onFullScreen = toggleFullScreen,
+            onPaste = { pasteClipboard() },
+            onAttach = { filePicker.launch("*/*") },
+        )
+        Sheet.CommandPalette -> TermCommandPalette(
+            state = state,
+            view = view,
+            tab = tab,
+            focused = focused,
+            panes = panes,
+            status = status,
+            closed = closed,
+            templates = templates,
+            upload = upload,
+            canSizeTab = sizeKey != null,
+            tabScale = tabScale,
+            resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
+            quickReplies = quickReplies,
+            onOpenSettings = onOpenSettings,
+            onEditQuickReplies = onEditQuickReplies,
+            onDismiss = { sheet = null },
+            onSheet = { sheet = it },
+            onAct = onAct,
+            onOpenSession = onOpenSession,
+            onRename = { rename = it },
+            onConfirm = { confirm = it },
+            onServerActionArgs = { pendingServerAction = it },
+            onToggleCompose = { toggleCompose() },
+            onFullScreen = toggleFullScreen,
+            onResizeTerminalOnKeyboard = onResizeTerminalOnKeyboard,
+            onPaste = { pasteClipboard() },
+            onCopyOutput = { copyOutput() },
+            onShareOutput = { shareOutput() },
+            onAttach = { filePicker.launch("*/*") },
+            onScrollTop = { termSession?.scroll(-100_000) },
+            onScrollBottom = { termSession?.scrollToBottom() },
+            onFind = { openFind() },
+            onTabScale = ::setTabScale,
+            onResetTabScale = ::resetTabScale,
+            onQuickReply = ::sendQuickReply,
+        )
         Sheet.Navigator -> if (view != null) {
-            SessionGridSheet(
+            TermNavigatorSheet(
                 state = state,
                 view = view,
                 hostLabel = hostLabel ?: state.endpointLabel,
-                onDismiss = {
+                onClearGrid = {
                     gridTabActions = null
                     gridSessionActionsId = null
-                    sheet = null
                 },
-                onSelectTab = { sessionId, windowId ->
-                    gridTabActions = null
-                    gridSessionActionsId = null
-                    sheet = null
-                    if (sessionId == state.activeSessionId) {
-                        if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
-                    } else {
-                        onOpenTab(sessionId, windowId)
-                    }
-                },
-                onTabActions = { sessionId, windowId ->
-                    gridTabActions = TabActionTarget(sessionId, windowId)
-                },
-                onNewTab = { sessionId ->
-                    gridTabActions = null
-                    gridSessionActionsId = null
-                    sheet = null
-                    if (sessionId == state.activeSessionId) {
-                        onAct { newWindow() }
-                    } else {
-                        onNewTab(sessionId)
-                    }
-                },
-                onNewSession = {
-                    gridTabActions = null
-                    gridSessionActionsId = null
-                    sheet = null
-                    onAct { createShell(null) }
-                },
-                onOpenSession = { sessionId ->
-                    gridTabActions = null
-                    gridSessionActionsId = null
-                    sheet = null
-                    if (sessionId != state.activeSessionId) onOpenSession(sessionId)
-                },
-                onOpenSessionsList = {
-                    gridTabActions = null
-                    gridSessionActionsId = null
-                    sheet = Sheet.Sessions
-                },
-                onOpenActions = { sessionId -> gridSessionActionsId = sessionId },
+                onSheet = { sheet = it },
+                onAct = onAct,
+                onOpenTab = onOpenTab,
+                onNewTab = onNewTab,
+                onOpenSession = onOpenSession,
+                onTabActions = { gridTabActions = it },
+                onSessionActions = { gridSessionActionsId = it },
             )
         }
         Sheet.Shortcuts -> ShortcutsSheet(onDismiss = { sheet = null }, onRun = ::runShortcut)
@@ -1119,91 +902,46 @@ internal fun TermScreen(
                 onDismiss = { sheet = null },
             )
         }
-        Sheet.NewTab -> ActionSheet(onDismiss = { sheet = null }, title = stringResource(R.string.menu_new_tab)) {
-            Group {
-                SheetItem(stringResource(R.string.new_tab_blank), icon = R.drawable.ic_add, supporting = stringResource(R.string.new_tab_blank_detail)) {
-                    onAct { newWindow() }
-                }
-                templates.forEach { t ->
-                    SheetItem(t.name, icon = R.drawable.ic_command, supporting = templateSummary(t)) { onAct { newWindow(t) } }
-                }
-            }
-            if (onTemplates != null) {
-                // With none yet, what a template is, with an example, over the way to make one.
-                Group(stringResource(R.string.template_none).takeIf { templates.isEmpty() }) {
-                    SheetItem(stringResource(R.string.template_add), icon = R.drawable.ic_add) { addingTemplate = true }
-                }
-            }
-        }
-        is Sheet.PaneActions -> {
-            val block = tab?.blocks?.firstOrNull { it.id == open.blockId }
-            if (tab != null && block != null) {
-                val number = tab.blocks.indexOf(block) + 1
-                ActionSheet(onDismiss = { sheet = null }, title = "$number  ${paneTitle(block, state.blockStatus[block.id], state.programs[block.id])}") {
-                    Group {
-                        SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) { rename = Rename(Level.Pane, block.id, block.label) }
-                        SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) { confirm = Confirm(Level.Pane, block.id, block.label) }
-                    }
-                }
-            }
-        }
+        Sheet.NewTab -> NewTabSheet(
+            templates = templates,
+            canAddTemplate = onTemplates != null,
+            onDismiss = { sheet = null },
+            onAct = onAct,
+            onAddTemplate = { addingTemplate = true },
+        )
+        is Sheet.PaneActions -> PaneActionsSheet(
+            blockId = open.blockId,
+            state = state,
+            tab = tab,
+            onDismiss = { sheet = null },
+            onRename = { rename = it },
+            onConfirm = { confirm = it },
+        )
     }
 
     gridTabActions?.let { target ->
-        // The tab may close on the desktop while its sheet is open; then the sheet goes too.
-        val targetView = view?.let { sessionGridViewFor(state, it, target.sessionId) }
-            ?: state.views[target.sessionId]
-        val window = targetView?.windows?.firstOrNull { it.id == target.windowId }
-        if (targetView != null && window != null) {
-            val title = tabTitle(targetView, window, state).text
-            ActionSheet(onDismiss = { gridTabActions = null }, title = title) {
-                Group {
-                    SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
-                        rename = Rename(Level.Tab, window.id, window.label, sessionId = target.sessionId)
-                    }
-                    SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
-                        confirm = Confirm(Level.Tab, window.id, title, sessionId = target.sessionId)
-                    }
-                }
-            }
-        } else {
-            SideEffect { gridTabActions = null }
-        }
+        GridTabActionsSheet(
+            target = target,
+            state = state,
+            view = view,
+            onDismiss = { gridTabActions = null },
+            onRename = { rename = it },
+            onConfirm = { confirm = it },
+        )
     }
 
     gridSessionActionsId?.let { targetSessionId ->
-        val targetLabel = state.views[targetSessionId]?.label
-            ?: state.sessions.firstOrNull { it.id == targetSessionId }?.label
-        if (targetLabel != null) {
-            ActionSheet(onDismiss = { gridSessionActionsId = null }, title = targetLabel) {
-                Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) {
-                        sheet = null
-                        if (targetSessionId == state.activeSessionId) {
-                            onAct { newWindow() }
-                        } else {
-                            onNewTab(targetSessionId)
-                        }
-                    }
-                    SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
-                        rename = Rename(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId)
-                    }
-                    SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
-                        confirm = Confirm(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId)
-                    }
-                }
-                if (onOpenSettings != null) {
-                    Group {
-                        SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) {
-                            sheet = null
-                            onOpenSettings()
-                        }
-                    }
-                }
-            }
-        } else {
-            SideEffect { gridSessionActionsId = null }
-        }
+        GridSessionActionsSheet(
+            targetSessionId = targetSessionId,
+            state = state,
+            onDismiss = { gridSessionActionsId = null },
+            onSheet = { sheet = it },
+            onAct = onAct,
+            onNewTab = onNewTab,
+            onRename = { rename = it },
+            onConfirm = { confirm = it },
+            onOpenSettings = onOpenSettings,
+        )
     }
 
     if (addingTemplate && onTemplates != null) {
@@ -1215,170 +953,765 @@ internal fun TermScreen(
         }
     }
 
-    link?.let { pressed ->
-        val leafOpen = state.serverActions.firstOrNull { it.name == "leaf_open" }
-        val leafTarget = when (pressed) {
-            is TerminalLink.Web -> pressed.url
-            is TerminalLink.File -> TerminalLinks.resolvePath(pressed.path, state.pwd)
-        }
-        LinkSheet(
-            link = pressed,
-            onDismiss = { link = null },
-            onOpen = { openLink(context, pressed.text, copied = R.string.toast_link_copied) },
-            onCopy = {
-                clipboardSet(context, pressed.text)
-                toast(context, context.getString(R.string.toast_copied))
-            },
-            onShare = { shareText(context, pressed.text) },
-            onOpenInLeaf = leafOpen?.let { action ->
-                { onAct { runServerAction(action, mapOf("target" to leafTarget)) } }
-            },
-        )
-    }
+    link?.let { pressed -> TermLinkSheet(pressed, state, onDismiss = { link = null }, onAct = onAct) }
+    rename?.let { target -> TermRenameDialog(target, onDismiss = { rename = null }, onAct = onAct) }
+    confirm?.let { target -> TermConfirmDialog(target, onDismiss = { confirm = null }, onAct = onAct) }
+    pendingServerAction?.let { action -> ServerActionArgsDialog(action, onDismiss = { pendingServerAction = null }, onAct = onAct) }
+}
 
-    rename?.let { target ->
-        var text by remember(target) { mutableStateOf(target.current) }
-        fun save() {
-            rename = null
-            val label = text.trim()
-            if (label == target.current) return
-            if (target.kind == Level.Session && label.isEmpty()) return
-            onAct {
-                when (target.kind) {
-                    Level.Tab -> renameWindow(label, target.id, sessionId = target.sessionId)
-                    Level.Pane -> renameBlock(label, target.id)
-                    Level.Session -> renameSession(label, sessionId = target.sessionId)
+// The pieces of the terminal screen below are its own, split out of TermScreen so that its body
+// stays small enough for a debug (non-optimised) dex to pass the ART verifier: one composable of
+// ~1200 lines was rejected with "type Conflict unexpected as arg to if-eqz".
+
+/**
+ * The row over the key bar: the compose input while it is open, the pane row when the tab has more
+ * than one pane, or else the floating split and keyboard buttons.
+ */
+@Composable
+private fun DockControls(
+    state: PocketState,
+    view: SessionView?,
+    tab: WindowInfo?,
+    focused: BlockInfo?,
+    composeOpen: Boolean,
+    composeDraft: String,
+    onComposeDraft: (String) -> Unit,
+    attachReady: Boolean,
+    onAttach: () -> Unit,
+    onSendCompose: () -> Unit,
+    multiPane: Boolean,
+    chromeHidden: Boolean,
+    showKeyBar: Boolean,
+    dock: Boolean,
+    paneClosed: Boolean,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onPaneActions: (BlockInfo) -> Unit,
+    onKeyboard: () -> Unit,
+) {
+    val composeTarget = if (view != null && tab != null) tabTitle(view, tab, state).text else stringResource(R.string.app_name)
+    if (composeOpen) {
+        ReachableWidth {
+            ComposeInputBar(
+                targetName = composeTarget,
+                text = composeDraft,
+                onTextChange = onComposeDraft,
+                attachReady = attachReady,
+                onAttach = onAttach,
+                onSend = onSendCompose,
+            )
+        }
+    } else if (multiPane) {
+        // The pane row goes the same way as the header while the keyboard resizes the pane:
+        // the keys stay, the row of switches above them does not.
+        if (!chromeHidden) {
+            Box(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                PaneBar(
+                    tab = tab,
+                    focused = focused,
+                    status = state.blockStatus,
+                    programs = state.programs,
+                    progress = state.progress,
+                    canSplit = state.phase == Phase.Live,
+                    showKeyboardButton = dock && !showKeyBar,
+                    onSelect = { block -> onAct { focusBlock(block.id) } },
+                    onActions = onPaneActions,
+                    onSplit = { onAct { split(vertical = false) } },
+                    onKeyboard = onKeyboard,
+                )
+            }
+        }
+    } else if (!showKeyBar && !chromeHidden && !paneClosed) {
+        // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.phase == Phase.Live) {
+                RoundButton(
+                    R.drawable.ic_add,
+                    stringResource(R.string.menu_split_right),
+                    { onAct { split(vertical = false) } },
+                    modifier = Modifier.floating(),
+                    size = 44.dp,
+                    iconSize = 20.dp,
+                )
+            }
+            if (dock) {
+                RoundButton(
+                    R.drawable.ic_keyboard,
+                    stringResource(R.string.key_keyboard),
+                    onKeyboard,
+                    modifier = Modifier.floating(),
+                    size = 44.dp,
+                    iconSize = 20.dp,
+                )
+            }
+        }
+    }
+}
+
+/** The terminal's menu, from the top bar's More. */
+@Composable
+private fun TermActionSheet(
+    state: PocketState,
+    view: SessionView?,
+    tab: WindowInfo?,
+    focused: BlockInfo?,
+    panes: List<BlockInfo>,
+    status: ProgramRecord?,
+    closed: ClosedPane?,
+    dock: Boolean,
+    upload: UploadStatus?,
+    tabScale: Float,
+    fontScale: Float,
+    grid: Pair<Int, Int>?,
+    tabMuted: (windowId: String) -> Boolean,
+    onOpenSettings: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    onSheet: (Sheet?) -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onRename: (Rename) -> Unit,
+    onConfirm: (Confirm) -> Unit,
+    onFind: () -> Unit,
+    onCopyOutput: () -> Unit,
+    onShareOutput: () -> Unit,
+    onTabScale: (Float) -> Unit,
+    onResetTabScale: () -> Unit,
+    onMuteTab: (windowId: String, muted: Boolean) -> Unit,
+    onFullScreen: () -> Unit,
+    onPaste: () -> Unit,
+    onAttach: () -> Unit,
+) {
+    ActionSheet(onDismiss = onDismiss) {
+        // Pane and tab actions only; session-level rename/end live in SessionGridSheet's menu
+        // and the command palette. One row per action a phone cannot reach elsewhere; what the
+        // key bar already carries is not repeated while it is on screen.
+        Group {
+            SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, modifier = Modifier.guideTarget(GuideSpot.TermSplit)) { onAct { split(vertical = false) } }
+            SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
+            if (focused != null) {
+                SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search, modifier = Modifier.guideTarget(GuideSpot.TermFind)) { onFind() }
+                SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
+                    onRename(Rename(Level.Pane, focused.id, focused.label))
+                }
+                SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder, modifier = Modifier.guideTarget(GuideSpot.TermInsertPath)) { onSheet(Sheet.InsertPath) }
+            }
+            if (focused != null && panes.size > 1) {
+                SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
+                    onConfirm(Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id])))
                 }
             }
         }
-        AlertDialog(
-            onDismissRequest = { rename = null },
-            containerColor = Colors.surface,
-            title = {
-                Text(
+        if (focused != null) {
+            Group {
+                SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, modifier = Modifier.guideTarget(GuideSpot.TermCopyOutput)) { onCopyOutput() }
+                SheetItem(stringResource(R.string.menu_share_output), icon = R.drawable.ic_share) { onShareOutput() }
+            }
+        }
+        if (view != null && tab != null) {
+            val activeTabTitle = tabTitle(view, tab, state).text
+            Group {
+                SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, modifier = Modifier.guideTarget(GuideSpot.TermNewTab)) { onSheet(Sheet.NewTab) }
+                SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
+                    onRename(Rename(Level.Tab, tab.id, tab.label))
+                }
+                // The tab's text size, which only a pinch reached before: − / +, Reset, the grid.
+                if (focused != null) {
+                    TextSizeRow(tabScale, fontScale, grid, onScale = onTabScale, onReset = onResetTabScale, modifier = Modifier.guideTarget(GuideSpot.TermTextSize))
+                }
+                // Its panes' notifications off, or on again.
+                val muted = tabMuted(tab.id)
+                SheetItem(
+                    stringResource(if (muted) R.string.menu_unmute_tab else R.string.menu_mute_tab),
+                    icon = if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off,
+                    modifier = Modifier.guideTarget(GuideSpot.TermMuteTab),
+                ) { onMuteTab(tab.id, !muted) }
+                SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
+                    onConfirm(Confirm(Level.Tab, tab.id, activeTabTitle))
+                }
+            }
+        }
+        Group {
+            SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, modifier = Modifier.guideTarget(GuideSpot.TermFullScreen)) { onFullScreen() }
+            SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { onSheet(Sheet.Shortcuts) }
+        }
+        // The bar's keys are the only way to these while it is there; a hardware keyboard takes
+        // the bar away for good, and then this card is that way.
+        if (!dock) {
+            Group {
+                SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { onSheet(Sheet.CommandPalette) }
+                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { onPaste() }
+                if (upload?.running != true && closed == null) {
+                    SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { onAttach() }
+                }
+            }
+        }
+        if (onOpenSettings != null) {
+            Group {
+                SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
+            }
+        }
+        LocalGuide.current?.let { guide ->
+            Group {
+                SheetItem(stringResource(R.string.guide_menu), icon = R.drawable.ic_help, modifier = Modifier.guideTarget(GuideSpot.TermHelp)) { guide.openHelp() }
+            }
+        }
+    }
+}
+
+/** The command palette over the terminal: everything the screen can do, by name. */
+@Composable
+private fun TermCommandPalette(
+    state: PocketState,
+    view: SessionView?,
+    tab: WindowInfo?,
+    focused: BlockInfo?,
+    panes: List<BlockInfo>,
+    status: ProgramRecord?,
+    closed: ClosedPane?,
+    templates: List<LaunchTemplate>,
+    upload: UploadStatus?,
+    /** True when the tab on screen can have a text size of its own. */
+    canSizeTab: Boolean,
+    tabScale: Float,
+    resizeTerminalOnKeyboard: Boolean,
+    quickReplies: List<String>,
+    onOpenSettings: (() -> Unit)?,
+    onEditQuickReplies: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    onSheet: (Sheet?) -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onOpenSession: (String) -> Unit,
+    onRename: (Rename) -> Unit,
+    onConfirm: (Confirm) -> Unit,
+    /** A server action that needs arguments: asked for in a dialog before it runs. */
+    onServerActionArgs: (ServerAction) -> Unit,
+    onToggleCompose: () -> Unit,
+    onFullScreen: () -> Unit,
+    onResizeTerminalOnKeyboard: (Boolean) -> Unit,
+    onPaste: () -> Unit,
+    onCopyOutput: () -> Unit,
+    onShareOutput: () -> Unit,
+    onAttach: () -> Unit,
+    onScrollTop: () -> Unit,
+    onScrollBottom: () -> Unit,
+    onFind: () -> Unit,
+    onTabScale: (Float) -> Unit,
+    onResetTabScale: () -> Unit,
+    onQuickReply: (String) -> Unit,
+) {
+    val navGroup = stringResource(R.string.command_group_navigation)
+    val tabsGroup = stringResource(R.string.command_group_tabs)
+    val panesGroup = stringResource(R.string.command_group_panes)
+    val termGroup = stringResource(R.string.command_group_terminal)
+    val sessionGroup = stringResource(R.string.level_session)
+    val tabTitles = view?.windows?.associate { it.id to tabTitle(view, it, state).text }.orEmpty()
+    val helpCommands = guidePaletteCommands(LocalGuide.current)
+    val commands = buildList {
+        if (view != null) {
+            add(PaletteCommand(navGroup, stringResource(R.string.command_tabs_overview), icon = R.drawable.ic_sessions, keywords = "tabs grid switcher") { onSheet(Sheet.Navigator) })
+        }
+        add(PaletteCommand(navGroup, stringResource(R.string.command_switch_session), icon = R.drawable.ic_swap, keywords = "sessions go to") { onSheet(Sheet.Sessions) })
+        add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
+        state.sessions.filter { it.id != state.activeSessionId && state.phase == Phase.Live }.forEach { s ->
+            add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
+        }
+        if (view != null) {
+            add(PaletteCommand(tabsGroup, stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, keywords = "new tab window") { onAct { newWindow() } })
+            // Each launch template of the host, as New tab's sheet offers them.
+            templates.forEach { t ->
+                add(PaletteCommand(tabsGroup, stringResource(R.string.palette_new_tab_template, t.name), icon = R.drawable.ic_command, keywords = "template launch ${t.directory} ${t.command}") { onAct { newWindow(t) } })
+            }
+            if (view.windows.size > 1 && tab != null) {
+                val idx = view.windows.indexOfFirst { it.id == tab.id }
+                if (idx > 0) {
+                    add(PaletteCommand(tabsGroup, stringResource(R.string.command_prev_tab), icon = R.drawable.ic_arrow_left, keywords = "previous tab left") { onAct { focusWindow(view.windows[idx - 1].id) } })
+                }
+                if (idx in 0 until view.windows.lastIndex) {
+                    add(PaletteCommand(tabsGroup, stringResource(R.string.command_next_tab), icon = R.drawable.ic_arrow_right, keywords = "next tab right") { onAct { focusWindow(view.windows[idx + 1].id) } })
+                }
+                view.windows.filter { it.id != tab.id }.forEach { w ->
+                    val title = tabTitles[w.id].orEmpty()
+                    add(PaletteCommand(tabsGroup, title, detail = stringResource(R.string.level_tab), icon = R.drawable.ic_chevron_right, keywords = "tab $title") { onAct { focusWindow(w.id) } })
+                }
+            }
+            if (tab != null) {
+                val activeTabTitle = tabTitles[tab.id].orEmpty()
+                add(PaletteCommand(tabsGroup, stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit, keywords = "rename tab") { onRename(Rename(Level.Tab, tab.id, tab.label)) })
+                add(PaletteCommand(tabsGroup, stringResource(R.string.menu_close_tab), icon = R.drawable.ic_close, danger = true, keywords = "close tab") { onConfirm(Confirm(Level.Tab, tab.id, activeTabTitle)) })
+            }
+        }
+        add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, keywords = "split pane right horizontal") { onAct { split(vertical = false) } })
+        add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below, keywords = "split pane below vertical") { onAct { split(vertical = true) } })
+        if (focused != null) {
+            add(PaletteCommand(panesGroup, stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit, keywords = "rename pane") { onRename(Rename(Level.Pane, focused.id, focused.label)) })
+        }
+        if (focused != null && panes.size > 1) {
+            add(PaletteCommand(panesGroup, stringResource(R.string.menu_close_pane), icon = R.drawable.ic_close, danger = true, keywords = "close pane") {
+                onConfirm(Confirm(Level.Pane, focused.id, paneTitle(focused, status, state.programs[focused.id])))
+            })
+        }
+        add(PaletteCommand(termGroup, stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose, keywords = "compose message input") { onToggleCompose() })
+        add(PaletteCommand(termGroup, stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, keywords = "full screen fullscreen immersive") { onFullScreen() })
+        add(
+            PaletteCommand(
+                termGroup,
+                stringResource(
+                    if (resizeTerminalOnKeyboard) R.string.terminal_resize_keyboard_on
+                    else R.string.terminal_resize_keyboard_off,
+                ),
+                icon = R.drawable.ic_keyboard_resize,
+                keywords = "resize keyboard tui vim lazygit viewport",
+            ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
+        )
+        add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { onPaste() })
+        if (focused != null && closed == null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, keywords = "copy output terminal text scrollback clipboard") { onCopyOutput() })
+            add(PaletteCommand(termGroup, stringResource(R.string.menu_share_output), icon = R.drawable.ic_share, keywords = "share output terminal text scrollback send") { onShareOutput() })
+        }
+        if (upload?.running != true && closed == null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { onAttach() })
+        }
+        if (focused != null && closed == null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.insert_path), icon = R.drawable.ic_folder, keywords = "insert path folder directory browse cd file list_dir") { onSheet(Sheet.InsertPath) })
+        }
+        add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { onScrollTop() })
+        add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { onScrollBottom() })
+        if (focused != null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.find_title), icon = R.drawable.ic_search, keywords = "find search scrollback") { onFind() })
+        }
+        add(PaletteCommand(termGroup, stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard, keywords = "keyboard shortcuts keys help hardware desk ctrl+shift+/") { onSheet(Sheet.Shortcuts) })
+        if (canSizeTab) {
+            add(PaletteCommand(termGroup, stringResource(R.string.palette_font_bigger), icon = R.drawable.ic_add, keywords = "bigger larger increase text font size zoom") { onTabScale(TextScale.bigger(tabScale)) })
+            add(PaletteCommand(termGroup, stringResource(R.string.palette_font_smaller), icon = R.drawable.ic_remove, keywords = "smaller decrease text font size zoom") { onTabScale(TextScale.smaller(tabScale)) })
+            add(PaletteCommand(termGroup, stringResource(R.string.palette_font_reset), icon = R.drawable.ic_text_fields, keywords = "reset default text font size zoom") { onResetTabScale() })
+        }
+        if (state.phase == Phase.Live && closed == null) {
+            add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
+                if (state.owning) onAct { releasePane() } else onAct { takeOver() }
+            })
+        }
+        if (view != null) {
+            add(PaletteCommand(sessionGroup, stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit, keywords = "rename session") { onRename(Rename(Level.Session, view.sessionId, view.label)) })
+            add(PaletteCommand(sessionGroup, stringResource(R.string.menu_kill_session), icon = R.drawable.ic_delete, danger = true, keywords = "close end kill session") { onConfirm(Confirm(Level.Session, view.sessionId, view.label)) })
+        }
+        if (onOpenSettings != null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.settings), icon = R.drawable.ic_settings, keywords = "settings preferences theme font keyboard") { onOpenSettings() })
+        }
+        if (onEditQuickReplies != null) {
+            add(PaletteCommand(termGroup, stringResource(R.string.quick_replies_edit_all), icon = R.drawable.ic_return, keywords = "quick replies settings edit") { onEditQuickReplies() })
+        }
+        val replyGroup = stringResource(R.string.palette_group_quick_reply)
+        for (reply in quickReplies) {
+            add(PaletteCommand(replyGroup, QuickReplies.short(reply), icon = R.drawable.ic_return, keywords = "send reply snippet $reply") { onQuickReply(reply) })
+        }
+        state.serverActions.forEach { action ->
+            add(
+                PaletteCommand(
+                    group = action.category,
+                    label = action.title,
+                    subtitle = action.description,
+                    icon = if (action.kind == ServerActionKind.Block) R.drawable.ic_command else R.drawable.ic_bolt,
+                    keywords = "${action.name} ${action.keywords}",
+                ) {
+                    if (action.requiredArgs.isEmpty()) {
+                        onAct { runServerAction(action) }
+                    } else {
+                        onServerActionArgs(action)
+                    }
+                },
+            )
+        }
+        addAll(helpCommands)
+    }
+    CommandPaletteSheet(
+        commands = commands,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The tabs of the session and its neighbours, from the top bar's title; [onClearGrid] drops its tab and session menus. */
+@Composable
+private fun TermNavigatorSheet(
+    state: PocketState,
+    view: SessionView,
+    hostLabel: String,
+    onClearGrid: () -> Unit,
+    onSheet: (Sheet?) -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onOpenTab: (sessionId: String, windowId: String) -> Unit,
+    onNewTab: (sessionId: String) -> Unit,
+    onOpenSession: (String) -> Unit,
+    onTabActions: (TabActionTarget) -> Unit,
+    onSessionActions: (String) -> Unit,
+) {
+    SessionGridSheet(
+        state = state,
+        view = view,
+        hostLabel = hostLabel,
+        onDismiss = {
+            onClearGrid()
+            onSheet(null)
+        },
+        onSelectTab = { sessionId, windowId ->
+            onClearGrid()
+            onSheet(null)
+            if (sessionId == state.activeSessionId) {
+                if (windowId != view.activeWindowId) onAct { focusWindow(windowId) }
+            } else {
+                onOpenTab(sessionId, windowId)
+            }
+        },
+        onTabActions = { sessionId, windowId ->
+            onTabActions(TabActionTarget(sessionId, windowId))
+        },
+        onNewTab = { sessionId ->
+            onClearGrid()
+            onSheet(null)
+            if (sessionId == state.activeSessionId) {
+                onAct { newWindow() }
+            } else {
+                onNewTab(sessionId)
+            }
+        },
+        onNewSession = {
+            onClearGrid()
+            onSheet(null)
+            onAct { createShell(null) }
+        },
+        onOpenSession = { sessionId ->
+            onClearGrid()
+            onSheet(null)
+            if (sessionId != state.activeSessionId) onOpenSession(sessionId)
+        },
+        onOpenSessionsList = {
+            onClearGrid()
+            onSheet(Sheet.Sessions)
+        },
+        onOpenActions = onSessionActions,
+    )
+}
+
+/** New tab: a blank tab, one of the host's launch templates, or Add template… when [canAddTemplate]. */
+@Composable
+private fun NewTabSheet(
+    templates: List<LaunchTemplate>,
+    canAddTemplate: Boolean,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onAddTemplate: () -> Unit,
+) {
+    ActionSheet(onDismiss = onDismiss, title = stringResource(R.string.menu_new_tab)) {
+        Group {
+            SheetItem(stringResource(R.string.new_tab_blank), icon = R.drawable.ic_add, supporting = stringResource(R.string.new_tab_blank_detail)) {
+                onAct { newWindow() }
+            }
+            templates.forEach { t ->
+                SheetItem(t.name, icon = R.drawable.ic_command, supporting = templateSummary(t)) { onAct { newWindow(t) } }
+            }
+        }
+        if (canAddTemplate) {
+            // With none yet, what a template is, with an example, over the way to make one.
+            Group(stringResource(R.string.template_none).takeIf { templates.isEmpty() }) {
+                SheetItem(stringResource(R.string.template_add), icon = R.drawable.ic_add) { onAddTemplate() }
+            }
+        }
+    }
+}
+
+/** A pane's own menu, from a long press on its dot in the pane row. */
+@Composable
+private fun PaneActionsSheet(
+    blockId: String,
+    state: PocketState,
+    tab: WindowInfo?,
+    onDismiss: () -> Unit,
+    onRename: (Rename) -> Unit,
+    onConfirm: (Confirm) -> Unit,
+) {
+    val block = tab?.blocks?.firstOrNull { it.id == blockId }
+    if (tab != null && block != null) {
+        val number = tab.blocks.indexOf(block) + 1
+        ActionSheet(onDismiss = onDismiss, title = "$number  ${paneTitle(block, state.blockStatus[block.id], state.programs[block.id])}") {
+            Group {
+                SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) { onRename(Rename(Level.Pane, block.id, block.label)) }
+                SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) { onConfirm(Confirm(Level.Pane, block.id, block.label)) }
+            }
+        }
+    }
+}
+
+/** A tab's menu from the session grid. */
+@Composable
+private fun GridTabActionsSheet(
+    target: TabActionTarget,
+    state: PocketState,
+    view: SessionView?,
+    onDismiss: () -> Unit,
+    onRename: (Rename) -> Unit,
+    onConfirm: (Confirm) -> Unit,
+) {
+    // The tab may close on the desktop while its sheet is open; then the sheet goes too.
+    val targetView = view?.let { sessionGridViewFor(state, it, target.sessionId) }
+        ?: state.views[target.sessionId]
+    val window = targetView?.windows?.firstOrNull { it.id == target.windowId }
+    if (targetView != null && window != null) {
+        val title = tabTitle(targetView, window, state).text
+        ActionSheet(onDismiss = onDismiss, title = title) {
+            Group {
+                SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
+                    onRename(Rename(Level.Tab, window.id, window.label, sessionId = target.sessionId))
+                }
+                SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
+                    onConfirm(Confirm(Level.Tab, window.id, title, sessionId = target.sessionId))
+                }
+            }
+        }
+    } else {
+        SideEffect { onDismiss() }
+    }
+}
+
+/** A session's menu from the session grid. */
+@Composable
+private fun GridSessionActionsSheet(
+    targetSessionId: String,
+    state: PocketState,
+    onDismiss: () -> Unit,
+    onSheet: (Sheet?) -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+    onNewTab: (sessionId: String) -> Unit,
+    onRename: (Rename) -> Unit,
+    onConfirm: (Confirm) -> Unit,
+    onOpenSettings: (() -> Unit)?,
+) {
+    val targetLabel = state.views[targetSessionId]?.label
+        ?: state.sessions.firstOrNull { it.id == targetSessionId }?.label
+    if (targetLabel != null) {
+        ActionSheet(onDismiss = onDismiss, title = targetLabel) {
+            Group {
+                SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) {
+                    onSheet(null)
+                    if (targetSessionId == state.activeSessionId) {
+                        onAct { newWindow() }
+                    } else {
+                        onNewTab(targetSessionId)
+                    }
+                }
+                SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
+                    onRename(Rename(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId))
+                }
+                SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
+                    onConfirm(Confirm(Level.Session, targetSessionId, targetLabel, sessionId = targetSessionId))
+                }
+            }
+            if (onOpenSettings != null) {
+                Group {
+                    SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) {
+                        onSheet(null)
+                        onOpenSettings()
+                    }
+                }
+            }
+        }
+    } else {
+        SideEffect { onDismiss() }
+    }
+}
+
+/** A link tapped in the pane: open, copy, share, or open in Leaf when the host has it. */
+@Composable
+private fun TermLinkSheet(
+    pressed: TerminalLink,
+    state: PocketState,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+) {
+    val context = LocalContext.current
+    val leafOpen = state.serverActions.firstOrNull { it.name == "leaf_open" }
+    val leafTarget = when (pressed) {
+        is TerminalLink.Web -> pressed.url
+        is TerminalLink.File -> TerminalLinks.resolvePath(pressed.path, state.pwd)
+    }
+    LinkSheet(
+        link = pressed,
+        onDismiss = onDismiss,
+        onOpen = { openLink(context, pressed.text, copied = R.string.toast_link_copied) },
+        onCopy = {
+            clipboardSet(context, pressed.text)
+            toast(context, context.getString(R.string.toast_copied))
+        },
+        onShare = { shareText(context, pressed.text) },
+        onOpenInLeaf = leafOpen?.let { action ->
+            { onAct { runServerAction(action, mapOf("target" to leafTarget)) } }
+        },
+    )
+}
+
+/** Rename a session, tab or pane; [onDismiss] closes the dialog. */
+@Composable
+private fun TermRenameDialog(
+    target: Rename,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+) {
+    var text by remember(target) { mutableStateOf(target.current) }
+    fun save() {
+        onDismiss()
+        val label = text.trim()
+        if (label == target.current) return
+        if (target.kind == Level.Session && label.isEmpty()) return
+        onAct {
+            when (target.kind) {
+                Level.Tab -> renameWindow(label, target.id, sessionId = target.sessionId)
+                Level.Pane -> renameBlock(label, target.id)
+                Level.Session -> renameSession(label, sessionId = target.sessionId)
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = {
+            Text(
+                when (target.kind) {
+                    Level.Tab -> stringResource(R.string.menu_rename_tab)
+                    Level.Pane -> stringResource(R.string.menu_rename_pane)
+                    Level.Session -> stringResource(R.string.menu_rename_session)
+                },
+                color = Colors.ink,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Enter on the keyboard saves, as the button does.
+                Field(stringResource(R.string.field_name), text, autoFocus = true, imeAction = ImeAction.Done, onDone = { save() }) { text = it }
+                if (target.kind != Level.Session) {
+                    Text(
+                        stringResource(R.string.rename_restore_default_hint),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { save() }) { Text(stringResource(R.string.action_save), color = Colors.accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+        },
+    )
+}
+
+/** Close a tab or pane, or end a session, once confirmed; [onDismiss] closes the dialog. */
+@Composable
+private fun TermConfirmDialog(
+    target: Confirm,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = {
+            Text(
+                when (target.kind) {
+                    Level.Tab -> stringResource(R.string.confirm_close_tab, target.name)
+                    Level.Pane -> stringResource(R.string.confirm_close_pane, target.name)
+                    Level.Session -> stringResource(R.string.confirm_kill_session, target.name)
+                },
+                color = Colors.ink,
+            )
+        },
+        text = {
+            Text(
+                when (target.kind) {
+                    Level.Tab -> stringResource(R.string.confirm_close_tab_body)
+                    Level.Pane -> stringResource(R.string.confirm_close_pane_body)
+                    Level.Session -> stringResource(R.string.confirm_kill_session_body)
+                },
+                color = Colors.muted,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onAct {
                     when (target.kind) {
-                        Level.Tab -> stringResource(R.string.menu_rename_tab)
-                        Level.Pane -> stringResource(R.string.menu_rename_pane)
-                        Level.Session -> stringResource(R.string.menu_rename_session)
-                    },
-                    color = Colors.ink,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Enter on the keyboard saves, as the button does.
-                    Field(stringResource(R.string.field_name), text, autoFocus = true, imeAction = ImeAction.Done, onDone = { save() }) { text = it }
-                    if (target.kind != Level.Session) {
+                        Level.Tab -> closeWindow(target.id, sessionId = target.sessionId)
+                        Level.Pane -> closeBlock(target.id)
+                        Level.Session -> destroySession(sessionId = target.sessionId)
+                    }
+                }
+            }) { Text(stringResource(R.string.action_close), color = Colors.danger) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+        },
+    )
+}
+
+/** The arguments a server action needs before it runs; [onDismiss] closes the dialog. */
+@Composable
+private fun ServerActionArgsDialog(
+    action: ServerAction,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+) {
+    var values by remember(action.name) {
+        mutableStateOf(action.requiredArgs.associate { it.name to "" })
+    }
+    val ready = action.requiredArgs.all { !values[it.name].isNullOrBlank() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = { Text(action.title, color = Colors.ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                action.requiredArgs.forEachIndexed { index, arg ->
+                    Field(
+                        hint = arg.name,
+                        value = values[arg.name].orEmpty(),
+                        autoFocus = index == 0,
+                    ) { next ->
+                        values = values + (arg.name to next)
+                    }
+                    if (!arg.description.isNullOrBlank()) {
                         Text(
-                            stringResource(R.string.rename_restore_default_hint),
+                            arg.description.orEmpty(),
                             color = Colors.muted,
                             fontSize = TextStyles.label,
                         )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { save() }) { Text(stringResource(R.string.action_save), color = Colors.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { rename = null }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
-            },
-        )
-    }
-
-    confirm?.let { target ->
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            containerColor = Colors.surface,
-            title = {
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = ready,
+                onClick = {
+                    onDismiss()
+                    val trimmed = values.mapValues { (_, v) -> v.trim() }
+                    onAct { runServerAction(action, trimmed) }
+                },
+            ) {
                 Text(
-                    when (target.kind) {
-                        Level.Tab -> stringResource(R.string.confirm_close_tab, target.name)
-                        Level.Pane -> stringResource(R.string.confirm_close_pane, target.name)
-                        Level.Session -> stringResource(R.string.confirm_kill_session, target.name)
-                    },
-                    color = Colors.ink,
+                    stringResource(R.string.action_run),
+                    color = if (ready) Colors.accent else Colors.muted,
                 )
-            },
-            text = {
-                Text(
-                    when (target.kind) {
-                        Level.Tab -> stringResource(R.string.confirm_close_tab_body)
-                        Level.Pane -> stringResource(R.string.confirm_close_pane_body)
-                        Level.Session -> stringResource(R.string.confirm_kill_session_body)
-                    },
-                    color = Colors.muted,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = null
-                    onAct {
-                        when (target.kind) {
-                            Level.Tab -> closeWindow(target.id, sessionId = target.sessionId)
-                            Level.Pane -> closeBlock(target.id)
-                            Level.Session -> destroySession(sessionId = target.sessionId)
-                        }
-                    }
-                }) { Text(stringResource(R.string.action_close), color = Colors.danger) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
-            },
-        )
-    }
-
-    pendingServerAction?.let { action ->
-        var values by remember(action.name) {
-            mutableStateOf(action.requiredArgs.associate { it.name to "" })
-        }
-        val ready = action.requiredArgs.all { !values[it.name].isNullOrBlank() }
-        AlertDialog(
-            onDismissRequest = { pendingServerAction = null },
-            containerColor = Colors.surface,
-            title = { Text(action.title, color = Colors.ink) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    action.requiredArgs.forEachIndexed { index, arg ->
-                        Field(
-                            hint = arg.name,
-                            value = values[arg.name].orEmpty(),
-                            autoFocus = index == 0,
-                        ) { next ->
-                            values = values + (arg.name to next)
-                        }
-                        if (!arg.description.isNullOrBlank()) {
-                            Text(
-                                arg.description.orEmpty(),
-                                color = Colors.muted,
-                                fontSize = TextStyles.label,
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = ready,
-                    onClick = {
-                        pendingServerAction = null
-                        val trimmed = values.mapValues { (_, v) -> v.trim() }
-                        onAct { runServerAction(action, trimmed) }
-                    },
-                ) {
-                    Text(
-                        stringResource(R.string.action_run),
-                        color = if (ready) Colors.accent else Colors.muted,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingServerAction = null }) {
-                    Text(stringResource(R.string.action_cancel), color = Colors.muted)
-                }
-            },
-        )
-    }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel), color = Colors.muted)
+            }
+        },
+    )
 }
 
 /**
