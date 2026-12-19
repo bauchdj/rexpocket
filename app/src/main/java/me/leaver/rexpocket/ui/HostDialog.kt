@@ -61,6 +61,9 @@ internal fun HostDialog(
     tester: HostTester,
     /** Filled in from a `rexpocket://add` link: the dialog says to check it before saving. */
     fromLink: HostLink.Read.Ok? = null,
+    /** A new host's name and address to start from, such as a device picked in the tailnet sheet. */
+    prefillLabel: String? = null,
+    prefillAddress: String? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -68,7 +71,7 @@ internal fun HostDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var label by remember { mutableStateOf(initial?.label ?: fromLink?.name.orEmpty()) }
+    var label by remember { mutableStateOf(initial?.label ?: fromLink?.name ?: prefillLabel.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var address by remember {
@@ -80,7 +83,7 @@ internal fun HostDialog(
                     val scheme = if (host.plaintext) "ws" else "wss"
                     "$scheme://${host.host}:${host.port}"
                 }
-            } ?: fromLink?.address.orEmpty(),
+            } ?: fromLink?.address ?: prefillAddress.orEmpty(),
         )
     }
     var sshUser by remember { mutableStateOf(initial?.sshUser.orEmpty()) }

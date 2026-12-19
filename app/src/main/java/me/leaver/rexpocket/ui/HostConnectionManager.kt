@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import me.leaver.rexpocket.core.AlertPlanner
+import me.leaver.rexpocket.core.AttentionLedger
+import me.leaver.rexpocket.core.ConnectProgress
+import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -44,6 +47,10 @@ internal class HostConnectionManager(
     val states: StateFlow<Map<String, PocketState>> = _states
     private val _paths = MutableStateFlow<Map<String, TailnetPath>>(emptyMap())
     val paths: StateFlow<Map<String, TailnetPath>> = _paths
+    private val _progress = MutableStateFlow<Map<String, ConnectProgress>>(emptyMap())
+
+    /** The step each host still on its way to a live connection has come to; a host that is live has none. */
+    val progress: StateFlow<Map<String, ConnectProgress>> = _progress
 
     val dialLimiter = Semaphore(4)
     val values: List<HostConnection> get() = connections.values.toList()
@@ -70,6 +77,28 @@ internal class HostConnectionManager(
         return true
     }
 
+    fun startProgress(c: HostConnection, progress: ConnectProgress) {
+        if (isCurrent(c)) _progress.value = _progress.value + (c.target.id to progress)
+    }
+
+    /** Moves [c]'s connection on to [step]; a connection that is not on its way stays as it is. */
+    fun advance(c: HostConnection, step: ConnectStep, now: Long): ConnectProgress? {
+        if (!isCurrent(c)) return null
+        val current = _progress.value[c.target.id] ?: return null
+        val next = current.next(step, now)
+        if (next === current) return null
+        _progress.value = _progress.value + (c.target.id to next)
+        return next
+    }
+
+    /** [c] is live: its progress is over, and that is what it was. */
+    fun endProgress(c: HostConnection): ConnectProgress? {
+        if (!isCurrent(c)) return null
+        val ended = _progress.value[c.target.id] ?: return null
+        _progress.value = _progress.value - c.target.id
+        return ended
+    }
+
     suspend fun awaitPriorTeardown(c: HostConnection): Boolean {
         pending[c.target.id]?.join()
         return isCurrent(c)
@@ -81,6 +110,7 @@ internal class HostConnectionManager(
         connections.remove(id)
         _states.value = _states.value - id
         _paths.value = _paths.value - id
+        _progress.value = _progress.value - id
         c.connectJob?.cancel()
         c.pathJob?.cancel()
         c.ready.cancel()

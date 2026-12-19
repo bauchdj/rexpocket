@@ -82,7 +82,7 @@ class TailnetBoxTest {
     fun theStateReachesTheStatusAndThePeerMap(): Unit = runBlocking {
         val box = FakeBox()
         box.start(TailscaleConfig("", "pixel"))
-        assertEquals("Starting", box.status.value.backendState)
+        assertEquals("", box.status.value.backendState)
         assertFalse(box.knows("my-mac.tail1234.ts.net"))
 
         box.node.state = """{"backendState":"Running","tailnet":"example.com","peers":[
@@ -98,6 +98,55 @@ class TailnetBoxTest {
         box.stop()
         assertEquals("", box.status.value.backendState)
         assertFalse(box.knows("my-mac"))
+    }
+
+    @Test
+    fun theStatusCarriesTheNodeItsDevicesAndWhatIsWrong(): Unit = runBlocking {
+        val box = FakeBox()
+        box.start(TailscaleConfig("", "pixel"))
+        box.node.state = """{"backendState":"Running","tailnet":"example.com","self":"pixel.tail1234.ts.net",
+            "selfInfo":{"dnsName":"pixel.tail1234.ts.net","hostName":"pixel","ips":["100.101.102.103"],"user":"me@example.com"},
+            "health":["Some peers are advertising routes"],
+            "peers":[{"dnsName":"my-mac.tail1234.ts.net","hostName":"my-mac","ips":["100.64.0.2"],"online":true,"link":"direct"}]}"""
+        box.events.stateChanged()
+        val status = withTimeout(5_000) { box.status.first { it.backendState == "Running" } }
+        assertEquals("pixel", status.self?.name)
+        assertEquals("me@example.com", status.self?.user)
+        assertEquals(listOf("Some peers are advertising routes"), status.health)
+        assertEquals(listOf("my-mac"), status.peers.map { it.name })
+        assertTrue(status.peersKnown)
+        box.stop()
+        assertEquals(TailscaleStatus(), box.status.value)
+    }
+
+    @Test
+    fun theDevicesAreNotKnownUntilTheNetworkToldTheNodeWhoItIs(): Unit = runBlocking {
+        val box = FakeBox()
+        box.start(TailscaleConfig("", "pixel"))
+        box.node.state = """{"backendState":"Running","peers":[]}"""
+        box.events.stateChanged()
+        val status = withTimeout(5_000) { box.status.first { it.backendState == "Running" } }
+        assertFalse(status.peersKnown)
+        box.stop()
+    }
+
+    @Test
+    fun aDialErrorIsAskedUnderTheNameAndUnderThePeersAddress() {
+        val box = FakeBox()
+        assertNull("no node, nothing dialed", box.dialError("my-mac"))
+        box.start(TailscaleConfig("", "pixel"))
+        box.node.state = """{"backendState":"Running","peers":[{"dnsName":"my-mac.tail1234.ts.net","hostName":"my-mac","ips":["100.64.0.2"]}]}"""
+        box.events.stateChanged()
+        assertTrue(box.awaitPeerBlocking("my-mac"))
+
+        assertNull(box.dialError("my-mac"))
+        box.node.dialErrors["my-mac"] = "lookup my-mac: no such host"
+        assertEquals("lookup my-mac: no such host", box.dialError("my-mac"))
+        // A name the node resolved first fails under the address.
+        box.node.dialErrors.clear()
+        box.node.dialErrors["100.64.0.2"] = "i/o timeout"
+        assertEquals("i/o timeout", box.dialError("me@my-mac"))
+        box.stop()
     }
 
     @Test
@@ -142,6 +191,8 @@ class TailnetBoxTest {
         box.stop()
     }
 
+    private fun TailnetBox.awaitPeerBlocking(host: String): Boolean = runBlocking { awaitPeer(host, 5_000) }
+
     private fun proxyLogin(port: Int) = Authenticator.requestPasswordAuthentication(
         "127.0.0.1", InetAddress.getByName("127.0.0.1"), port, "SOCKS5", "SOCKS authentication", null,
     )
@@ -150,6 +201,7 @@ class TailnetBoxTest {
         @Volatile var state = """{"backendState":"Starting"}"""
         @Volatile var ping = """{"error":"no answer"}"""
         val pinged = mutableListOf<String>()
+        val dialErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
         @Volatile var resets = 0
         @Volatile var closed = false
 
@@ -157,6 +209,7 @@ class TailnetBoxTest {
         override val proxyPassword: String = "secret"
         override fun state(): String = state
         override fun ping(ip: String, timeoutMillis: Int): String = ping.also { pinged += ip }
+        override fun dialError(host: String): String = dialErrors[host].orEmpty()
         override fun networkChanged() {
             resets++
         }
