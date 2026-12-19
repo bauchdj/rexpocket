@@ -54,7 +54,9 @@ import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SecurityPrefs
+import me.leaver.rexpocket.core.TailnetPolicy
 import me.leaver.rexpocket.core.TailnetStage
+import me.leaver.rexpocket.core.TailnetUse
 import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
@@ -111,6 +113,9 @@ internal fun SettingsSheet(
     androidStop: Long?,
     background: BackgroundHosts,
     onBackground: (hostId: String, keep: BackgroundKeep) -> Unit,
+    /** How the joined tailnet is kept: while open or when needed, the linger, away, and its alerts. */
+    tailnetUsage: TailnetUsage,
+    onTailnetPolicy: (TailnetPolicy) -> Unit,
     designMode: DesignMode,
     onDesignMode: (DesignMode) -> Unit,
     terminalThemePreset: TerminalThemePreset,
@@ -557,7 +562,7 @@ internal fun SettingsSheet(
                                 onClick = onTailnetDetails,
                             )
                         }
-                        if (hosts.isNotEmpty()) {
+                        if (hosts.isNotEmpty() || (builtIn && tailscale.enabled)) {
                             SheetItem(
                                 label = stringResource(R.string.bg_title),
                                 icon = R.drawable.ic_host,
@@ -788,6 +793,69 @@ internal fun SettingsSheet(
                             fontSize = TextStyles.label,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
+                    }
+                    if (builtIn && tailscale.enabled) {
+                        val network = tailscale.backend.displayName
+                        val policy = tailnetUsage.policy
+                        val uses = listOf(
+                            Triple(TailnetUse.WhileOpen, stringResource(R.string.tailnet_use_open), stringResource(R.string.tailnet_use_open_body)),
+                            Triple(TailnetUse.WhenNeeded, stringResource(R.string.tailnet_use_needed), stringResource(R.string.tailnet_use_needed_body)),
+                        )
+                        val keeps = listOf(
+                            Triple(BackgroundKeep.Follow, stringResource(R.string.bg_keep_tailnet_follow), stringResource(R.string.bg_keep_tailnet_follow_body)),
+                            Triple(BackgroundKeep.Always, stringResource(R.string.bg_keep_tailnet_always), stringResource(R.string.bg_keep_tailnet_always_body)),
+                            Triple(BackgroundKeep.Off, stringResource(R.string.bg_keep_tailnet_off), stringResource(R.string.bg_keep_tailnet_off_body)),
+                        )
+                        Text(
+                            (uses.map { (_, name, body) -> "$name: $body" } + keeps.map { (_, name, body) -> "$name: $body" })
+                                .joinToString("\n\n") + "\n\n" + stringResource(R.string.tailnet_linger_choice_body),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        Group("$network · ${stringResource(R.string.tailnet_use)}", icons = false) {
+                            for ((use, name, _) in uses) {
+                                SheetItem(
+                                    label = name,
+                                    marked = policy.use == use,
+                                    keepOpen = true,
+                                    onClick = { onTailnetPolicy(policy.copy(use = use)) },
+                                )
+                            }
+                        }
+                        Group("$network · ${stringResource(R.string.tailnet_linger)}", icons = false) {
+                            for (linger in TailnetPolicy.LINGER_CHOICES) {
+                                SheetItem(
+                                    label = stringResource(
+                                        when (linger) {
+                                            60_000L -> R.string.linger_1
+                                            TailnetPolicy.DEFAULT_LINGER_MS -> R.string.linger_5
+                                            15 * 60_000L -> R.string.linger_15
+                                            else -> R.string.linger_never
+                                        },
+                                    ),
+                                    marked = policy.lingerMs == linger,
+                                    keepOpen = true,
+                                    onClick = { onTailnetPolicy(policy.copy(lingerMs = linger)) },
+                                )
+                            }
+                        }
+                        Group("$network · ${stringResource(R.string.bg_keep)}", icons = false) {
+                            for ((keep, name, _) in keeps) {
+                                SheetItem(
+                                    label = name,
+                                    marked = policy.keep == keep,
+                                    keepOpen = true,
+                                    onClick = { onTailnetPolicy(policy.copy(keep = keep)) },
+                                )
+                            }
+                            SheetItem(
+                                label = stringResource(R.string.tailnet_notify),
+                                detail = stringResource(if (policy.notify) R.string.alerts_on else R.string.alerts_off),
+                                keepOpen = true,
+                                onClick = { onTailnetPolicy(policy.copy(notify = !policy.notify)) },
+                            )
+                        }
                     }
                     hosts.forEach { host ->
                         Group(host.label, icons = false) {

@@ -519,6 +519,46 @@
     <string name="bg_keep_host_off">放开</string>
     <string name="bg_keep_host_off_body">RexPocket 离开屏幕一分钟后会断开这台主机，回来时再重新连接。</string>
     <string name="bg_keep_mode_off">后台提醒已关闭，RexPocket 关闭时一切都会停止。</string>
+    <plurals name="tailnet_used_by">
+        <item quantity="other">%1$d 台主机正在使用</item>
+    </plurals>
+    <plurals name="tailnet_stops_in">
+        <item quantity="other">没有主机在用 · %1$d 分钟后停止</item>
+    </plurals>
+    <string name="tailnet_disconnect_title">断开 %1$s？</string>
+    <plurals name="tailnet_disconnect_body">
+        <item quantity="other">%2$s 通过它连接，也会一起断开。它会保持关闭，直到你连接它或它上面的主机。</item>
+    </plurals>
+    <string name="tailnet_connect_item">连接 %1$s</string>
+    <string name="tailnet_restart_item">重新启动</string>
+    <string name="tailnet_disconnect_item">断开 %1$s</string>
+    <string name="tailnet_use">保持连接</string>
+    <string name="tailnet_use_open">应用打开期间</string>
+    <string name="tailnet_use_open_body">RexPocket 打开时一直在线，它上面的主机可以立即连接。</string>
+    <string name="tailnet_use_needed">仅在主机需要时</string>
+    <string name="tailnet_use_needed_body">它上面的主机连接时启动，最后一台主机离开一段时间后停止。更省电；第一次连接要等它启动。</string>
+    <string name="tailnet_linger">多久后停止</string>
+    <string name="tailnet_linger_choice_body">没有主机时它保持在线多久，前台和后台都适用。</string>
+    <string name="linger_1">1 分钟</string>
+    <string name="linger_5">5 分钟</string>
+    <string name="linger_15">15 分钟</string>
+    <string name="linger_never">从不</string>
+    <string name="bg_keep">离开应用时</string>
+    <string name="bg_keep_tailnet_follow">跟随它的主机</string>
+    <string name="bg_keep_tailnet_follow_body">只要它上面有主机在后台保持连接，它就保持在线；没有主机后（按上面的时间）停止。</string>
+    <string name="bg_keep_tailnet_always">始终</string>
+    <string name="bg_keep_tailnet_always_body">后台模式开启时始终在线，即使没有主机连接，打开 RexPocket 时主机可以立即连接。更耗电。</string>
+    <string name="bg_keep_tailnet_off">放开</string>
+    <string name="bg_keep_tailnet_off_body">离开 RexPocket 一分钟后停止，它上面的主机也一起断开；回来时再启动。</string>
+    <string name="tailnet_notify">登录和故障</string>
+    <string name="tailnet_notify_body">离开应用时，在它需要登录或停止工作时通知你。</string>
+    <string name="tailnet_alert_sign_in">%1$s 需要登录</string>
+    <string name="tailnet_alert_sign_in_body">登录之前无法访问它上面的主机。点按打开 RexPocket。</string>
+    <string name="tailnet_alert_failed">%1$s 已停止工作</string>
+    <string name="tailnet_alert_failed_body">无法访问它上面的主机。点按打开 RexPocket 并重试。</string>
+    <string name="host_parked_tailnet_off">%1$s 已关闭</string>
+    <string name="home_disconnected">已断开 %1$s</string>
+    <string name="action_reconnect">重新连接</string>
     <string name="bg_android_stopped">Android 停止了后台模式</string>
     <string name="bg_android_stopped_body">%1$s 时它无法重新启动。请允许不受限制的电池用量，然后打开 RexPocket 重新连接。</string>
     <string name="bg_stopped_title">后台提醒已停止</string>

@@ -98,6 +98,13 @@ interface TailnetNode {
 
     /** Stops the node off the caller's thread; closing it can talk to the control plane. */
     fun stopAsync()
+
+    /**
+     * Whether the tailnet control's watchdog restarts this node when it stays starting with its
+     * control connection failing ([me.leaver.rexpocket.core.nodeTrouble]): a node that does not
+     * recover from that by itself. Off for a node that follows the network on its own.
+     */
+    val watched: Boolean get() = false
 }
 
 /** One backend the app can run: its [node], and whether this build can run it. */
