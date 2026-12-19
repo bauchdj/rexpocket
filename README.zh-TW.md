@@ -165,7 +165,7 @@ App 會把最近幾小時的日誌留在手機上，所以問題發生之後再�
 
 ## 建置
 
-需要 JDK 17 和 Android SDK（platform 36）。
+需要 JDK 17 和 Android SDK（platform 36）。單元測試（`:app:testDebugUnitTest`）另需 JDK 21，Gradle 會在已安裝的 JDK 中尋找，也可用 `JAVA_HOME_21_X64` 指定：螢幕測試在 Robolectric 下執行的 Android 15 不能跑在 17 上。
 
 ```sh
 ./gradlew :core:test :app:assembleDebug
