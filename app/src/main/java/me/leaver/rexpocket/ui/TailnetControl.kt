@@ -104,6 +104,9 @@ class TailnetControl(
     /** The stop in progress of each node: a start waits for it, so it never gets the node on its way down. */
     private val stopJobs = ConcurrentHashMap<String, Job>()
 
+    /** How many stops each node has had: a start that a stop overtook does not mark its node running. */
+    private val stopCounts = ConcurrentHashMap<String, Int>()
+
     /** The port each node gave since it last stopped, under its lock. */
     private val ports = ConcurrentHashMap<String, Pair<TailnetConfig, Int>>()
     private var before: Map<String, Int> = emptyMap()
@@ -209,13 +212,20 @@ class TailnetControl(
         val spec = spec(id) ?: throw TailnetException("no such tailnet")
         idleSince[id] = clock()
         update(id) { it.copy(running = true, error = null) }
+        val stopsBefore = stopCounts[id] ?: 0
         val failedBefore = failureCount.get()
         val network = networkChanges.get()
         var inherited = false
+        var overtaken = false
         return try {
             withContext(Dispatchers.IO) {
                 stopJobs[id]?.join()
                 lock(id).withLock {
+                    // A stop that came while this start waited for the lock is the last word: the node stays down.
+                    if ((stopCounts[id] ?: 0) != stopsBefore) {
+                        overtaken = true
+                        throw TailnetException("the tailnet was stopped")
+                    }
                     // Two asks at once (a connection, and the plan) start the node once; a new key starts it again.
                     val config = spec.config(setupKey)
                     // A start that failed while this one waited is its answer too: queued asks do not
@@ -240,14 +250,19 @@ class TailnetControl(
                 }
             }
                 .also {
-                    update(id) { it.copy(running = true, error = null) }
-                    retries.remove(id)
-                    watch(spec)
+                    // A stop that came while the node was starting stops it right after; it stays stopped here too.
+                    if ((stopCounts[id] ?: 0) == stopsBefore) {
+                        update(id) { it.copy(running = true, error = null) }
+                        retries.remove(id)
+                        watch(spec)
+                    }
                 }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // The failure of the start this one waited behind was said, and its retry planned, already.
+            // A start a stop overtook is no failure of the node's: nothing to say and nothing to retry.
+            if (overtaken) throw e
             if (inherited) update(id) { it.copy(running = false, error = e.message.orEmpty()) }
             else failedStart(spec, e, acrossNetworkChange = networkChanges.get() != network)
             throw e
@@ -391,6 +406,7 @@ class TailnetControl(
     private fun stop(spec: TailnetSpec, why: String) {
         Diagnostics.event(CONN_TAG, "tailnet ${spec.id}: stopping ($why)")
         update(spec.id) { it.copy(running = false, lingerUntil = null) }
+        stopCounts.merge(spec.id, 1, Int::plus)
         watchJobs.remove(spec.id)?.cancel()
         retryJobs.remove(spec.id)?.cancel()
         retries.remove(spec.id)

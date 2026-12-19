@@ -93,7 +93,7 @@ class TailnetControlTest {
     fun aTailnetThatIsNotJoinedIsDownAndItsNodeStops() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         joined = false
         onScope { control.evaluate() }
         waitFor("stopped") { node.stops.get() == 1 }
@@ -105,7 +105,7 @@ class TailnetControlTest {
     fun disconnectStopsTheNodeAndKeepsItOffUntilConnectedAgain() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         onScope { control.disconnect("t") }
         waitFor("stopped") { node.stops.get() == 1 }
         assertTrue(control.isOff("t"))
@@ -211,7 +211,7 @@ class TailnetControlTest {
     fun whileAwayTheBackgroundChoiceDecides() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         away = true
         // Follow (the default): up while a host uses it, down when none does.
         users = 1
@@ -253,7 +253,7 @@ class TailnetControlTest {
     fun aNodeStopsOnlyAfterTheConnectionsThroughItAreGone() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         val teardown = CompletableDeferred<Unit>()
         teardowns += teardown
         onScope { control.disconnect("t") }
@@ -271,7 +271,7 @@ class TailnetControlTest {
     fun stopAllStopsEveryNodeAndNothingStartsUntilTheNextBegin() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         onScope { control.stopAll() }
         waitFor("stopped") { node.stops.get() == 1 }
         assertFalse(control.run("t").running)
@@ -280,6 +280,18 @@ class TailnetControlTest {
         assertEquals(1, node.starts.get())
         onScope { control.begin() }
         waitFor("started again") { node.starts.get() == 2 }
+    }
+
+    @Test
+    fun aStopWhileTheNodeIsStartingLeavesItStopped() = runBlocking {
+        node.startMillis = 300
+        val control = control()
+        onScope { control.begin() }
+        waitFor("starting") { node.starts.get() == 1 }
+        onScope { control.stopAll() }
+        waitFor("stopped after its start") { node.stops.get() == 1 }
+        delay(150)
+        assertFalse("a start the stop overtook does not say it runs", control.run("t").running)
     }
 
     @Test
