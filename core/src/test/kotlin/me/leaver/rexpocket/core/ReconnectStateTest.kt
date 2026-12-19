@@ -109,6 +109,32 @@ class ReconnectStateTest {
     }
 
     @Test
+    fun aProgressReportHeardBeforeTheBootstrapReplyStillShows(): Unit = runBlocking {
+        ReconnectMockRex(holdSecondBootstrap = true).use { rex ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val session = PocketSession(rex.endpoint)
+            try {
+                session.start(scope)
+                withTimeout(5_000) { session.state.first { it.phase == Phase.Live && "block:1" in it.statusKnown } }
+
+                rex.dropActiveControl()
+                val releaseBootstrap = withTimeout(5_000) { rex.heldSecondBootstrap.await() }
+                // The report's sequence is below the bootstrap reply's, but the snapshot has no
+                // progress in it and Rex cannot be asked for one.
+                rex.sendProgressReport(sequence = 3, block = "block:1", report = JSONObject().put("state", "set").put("progress", 40))
+                releaseBootstrap()
+
+                withTimeout(5_000) {
+                    session.state.first { it.phase == Phase.Live && it.progress["block:1"] == PaneProgress(ProgressState.Normal, 40) }
+                }
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun comingBackDoesNotAbortAFreshDial(): Unit = runBlocking {
         ReconnectMockRex(welcomeDelayMs = 300).use { rex ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -184,6 +210,8 @@ private class ReconnectMockRex(
     val heldSecondBootstrap = CompletableDeferred<() -> Unit>()
     @Volatile var secondRevision: Long = 5
     @Volatile var session2TabLabel: String = "tab-2"
+    // The sequence the held second bootstrap reply carries, so events at or below it count as in its snapshot.
+    private val secondBootstrapSequence = 10L
     @Volatile private var activeSocket: WebSocket? = null
 
     init {
@@ -253,7 +281,7 @@ private class ReconnectMockRex(
                                             .put("session", JSONObject().put("session_id", "session:1"))
                                             .put("view", viewJson("session:1", "One", "win:1", "tab-1", "block:1", rev)),
                                     )
-                                respond(webSocket, id, body)
+                                respond(webSocket, id, body, if (connIndex == 2) secondBootstrapSequence else null)
                             }
                             if (connIndex == 2 && holdSecondBootstrap) {
                                 heldSecondBootstrap.complete(reply)
@@ -298,8 +326,21 @@ private class ReconnectMockRex(
         }
     }
 
-    private fun respond(ws: WebSocket, id: String, payload: JSONObject) {
-        ws.send(JSONObject().put("type", "response").put("id", id).put("payload", payload).toString())
+    fun sendProgressReport(sequence: Long, block: String, report: JSONObject) {
+        val blockEvent = JSONObject().put("block_id", block).put("name", "progress_report").put("payload", report)
+        val sessionEvent = JSONObject().put("session_id", "session:1")
+            .put("event", JSONObject().put("type", "block_event").put("payload", blockEvent))
+        activeSocket?.send(
+            JSONObject().put("type", "event").put("seq", sequence)
+                .put("payload", JSONObject().put("type", "session_event").put("payload", sessionEvent))
+                .toString(),
+        )
+    }
+
+    private fun respond(ws: WebSocket, id: String, payload: JSONObject, sequence: Long? = null) {
+        val reply = JSONObject().put("type", "response").put("id", id).put("payload", payload)
+        if (sequence != null) reply.put("seq", sequence)
+        ws.send(reply.toString())
     }
 
     private fun viewJson(

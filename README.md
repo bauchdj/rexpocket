@@ -69,6 +69,11 @@ sends with the window, so a pane that spans two rows is drawn that way.
   directory, a line per pane with its programme and status, and what the tab is waiting for. A card
   at the end adds a tab, a long press opens the tab's own actions, and a long press on a pane in the
   bar opens that pane's.
+- **Progress bars.** A program's progress report (OSC 9;4) shows as a thin bar over the pane, under
+  its segment in the pane bar, and under its tab's row on the home screen: in the accent colour
+  while it works, red for an error, amber when paused, a moving piece when the program cannot say
+  how far along it is. A bar goes when the program removes it, exits, or stops reporting for 15
+  seconds.
 - **Background alerts.** Optional: the app stays connected while it is away and notifies you when a
   program waits for approval, an answer or a login, or fails. Tap the alert to open that pane.
 - **Private when you want.** Settings › Security locks the app behind the phone's fingerprint, face or

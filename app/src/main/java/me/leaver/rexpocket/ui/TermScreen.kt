@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -94,6 +95,7 @@ import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.core.PanePlacement
+import me.leaver.rexpocket.core.PaneProgress
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
@@ -101,6 +103,7 @@ import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.ServerAction
 import me.leaver.rexpocket.core.ServerActionKind
 import me.leaver.rexpocket.core.SessionView
+import me.leaver.rexpocket.core.tabProgress
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UploadPhase
 import me.leaver.rexpocket.core.WindowInfo
@@ -423,6 +426,8 @@ internal fun TermScreen(
                             .padding(horizontal = 3.dp, vertical = 2.dp),
                     )
                 }
+                val tabBar = tab?.let { tabProgress(it, state.progress) }
+                if (tabBar != null) ProgressLine(tabBar, Modifier.align(Alignment.TopCenter))
                 Column(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -473,6 +478,7 @@ internal fun TermScreen(
                                 focused = focused,
                                 status = state.blockStatus,
                                 programs = state.programs,
+                                progress = state.progress,
                                 canSplit = state.phase == Phase.Live,
                                 showKeyboardButton = dock && !showKeyBar,
                                 onSelect = { block -> onAct { focusBlock(block.id) } },
@@ -1214,6 +1220,7 @@ private fun PaneBar(
     focused: BlockInfo?,
     status: Map<String, ProgramRecord>,
     programs: Map<String, String>,
+    progress: Map<String, PaneProgress>,
     canSplit: Boolean,
     showKeyboardButton: Boolean = false,
     onSelect: (BlockInfo) -> Unit,
@@ -1277,6 +1284,12 @@ private fun PaneBar(
                             Spacer(Modifier.width(4.dp))
                             Dot(statusTint(record), 6.dp)
                         }
+                    }
+                    val bar = progress[block.id]
+                    if (bar != null) {
+                        // The scroll row gives this segment no width limit, so the line takes the
+                        // segment's measured size rather than filling a width it does not have.
+                        ProgressLine(bar, Modifier.matchParentSize().wrapContentHeight(Alignment.Bottom).padding(horizontal = 12.dp), height = 2.dp)
                     }
                 }
             }

@@ -73,6 +73,7 @@ import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.SessionView
+import me.leaver.rexpocket.core.tabProgress
 import me.leaver.rexpocket.core.TailnetPath
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.data.CachedHome
@@ -674,6 +675,7 @@ private fun TabRow(
         if (window.blocks.size > 1) add(pluralStringResource(R.plurals.pane_count, window.blocks.size, window.blocks.size))
         activity?.let { statusWord(it) }?.let { add(it) }
     }.joinToString(" · ")
+    val progress = tabProgress(window, state.progress)
 
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
@@ -726,6 +728,7 @@ private fun TabRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (progress != null) ProgressLine(progress, Modifier.padding(top = 6.dp, end = 8.dp))
         }
         Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 22.dp)
     }
