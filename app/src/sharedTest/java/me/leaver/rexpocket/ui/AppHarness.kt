@@ -29,6 +29,10 @@ internal fun ghosttyLoads(): Boolean = runCatching { System.loadLibrary("ghostty
 internal fun freshApp(): Application {
     val app = ApplicationProvider.getApplicationContext<Application>()
     app.getSharedPreferences("rexpocket", Context.MODE_PRIVATE).edit().clear().commit()
+    // The home's seen marks and filter (HomeMarks), which a pane id from an earlier test would match.
+    app.getSharedPreferences("home_marks", Context.MODE_PRIVATE).edit().clear().commit()
+    // The terminal's own: whether the pinch hint was seen.
+    app.getSharedPreferences("terminal", Context.MODE_PRIVATE).edit().clear().commit()
     return app
 }
 
@@ -63,13 +67,14 @@ internal class RexOnDesk(
     val host = SavedHost(id = "desk-host", label = "desk", host = "127.0.0.1", port = rex.endpoint.port, plaintext = true)
 
     /**
-     * The app as it is after an earlier run: this host saved, and the home the person left it on.
-     * No update check, which would ask GitHub.
+     * The app as it is after an earlier run: this host saved, and the home the person left it on,
+     * or with [lastSession] the terminal on that session. No update check, which would ask GitHub.
      */
-    fun saveFor(app: Application): HostStore {
+    fun saveFor(app: Application, lastSession: String? = null): HostStore {
         val store = HostStore(app)
         store.upsert(host)
-        store.setLastHost(host.id, terminalOpen = false)
+        store.setLastHost(host.id, terminalOpen = lastSession != null)
+        if (lastSession != null) store.setLastSession(host.id, lastSession)
         app.getSharedPreferences("rexpocket", Context.MODE_PRIVATE).edit()
             .putLong("update.checkedAt", System.currentTimeMillis()).commit()
         return store

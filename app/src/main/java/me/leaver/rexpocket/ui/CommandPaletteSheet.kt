@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -202,7 +203,7 @@ internal fun CommandPaletteSheet(
                         singleLine = true,
                         textStyle = TextStyle(color = Colors.ink, fontSize = TextStyles.body),
                         cursorBrush = SolidColor(Colors.accent),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
+                        modifier = Modifier.fillMaxWidth().testTag(PALETTE_FIELD_TAG).focusRequester(focus).onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.DirectionDown -> {
@@ -294,6 +295,10 @@ internal fun CommandPaletteSheet(
     } }
 }
 
+/** The palette's search field and each of its rows, for the screen tests. */
+internal const val PALETTE_FIELD_TAG = "palette-field"
+internal const val PALETTE_ROW_TAG = "palette-row"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PaletteRow(cmd: PaletteCommand, selected: Boolean, showGroup: Boolean, onClick: () -> Unit) {
@@ -309,6 +314,7 @@ private fun PaletteRow(cmd: PaletteCommand, selected: Boolean, showGroup: Boolea
             .heightIn(min = 52.dp)
             .bringIntoViewRequester(into)
             .background(if (selected) Colors.keyOn else Color.Transparent)
+            .testTag(PALETTE_ROW_TAG)
             .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),

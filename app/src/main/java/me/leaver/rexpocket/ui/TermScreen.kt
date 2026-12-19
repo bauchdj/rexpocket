@@ -74,6 +74,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -571,7 +572,7 @@ internal fun TermScreen(
             }
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
             // way a terminal fills the screen. Banners float over it so they never resize the PTY.
-            Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds().testTag(PANE_TAG)) {
                 if (closed != null && view != null) {
                     ClosedPaneNote(
                         closed = closed,
@@ -674,7 +675,7 @@ internal fun TermScreen(
         // reading space, unless Compose Input is open or "Always shown" is enabled in Settings.
         val composeTarget = if (view != null && tab != null) tabTitle(view, tab, state).text else stringResource(R.string.app_name)
         Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
-            Column(Modifier.onSizeChanged { bottomPx = it.height }) {
+            Column(Modifier.onSizeChanged { bottomPx = it.height }.testTag(DOCK_TAG)) {
                 if (composeOpen) {
                     ReachableWidth {
                         ComposeInputBar(
@@ -1835,5 +1836,9 @@ private const val LIST_DIR_WAIT_MS = 15_000L
 
 /** How long a failed action stays on the terminal screen. */
 internal const val NOTICE_MS = 4_000L
+
+/** The pane's own box and the dock under it, for the screen tests. */
+internal const val PANE_TAG = "terminal-pane"
+internal const val DOCK_TAG = "terminal-dock"
 
 internal val GENERATED_WINDOW_LABEL = Regex("Window [0-9a-f]{6,}")

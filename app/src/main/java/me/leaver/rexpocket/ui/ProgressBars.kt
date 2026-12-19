@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -68,7 +69,7 @@ internal fun ProgressLine(progress: PaneProgress, modifier: Modifier = Modifier,
         null
     }
     Canvas(
-        modifier.fillMaxWidth().height(height).semantics {
+        modifier.fillMaxWidth().height(height).testTag(PROGRESS_TAG).semantics {
             contentDescription = words
             progressBarRangeInfo = if (fraction == null) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(fraction, 0f..1f)
         },
@@ -86,3 +87,6 @@ internal fun ProgressLine(progress: PaneProgress, modifier: Modifier = Modifier,
         }
     }
 }
+
+/** A progress bar on screen, for the screen tests. */
+internal const val PROGRESS_TAG = "progress-bar"
