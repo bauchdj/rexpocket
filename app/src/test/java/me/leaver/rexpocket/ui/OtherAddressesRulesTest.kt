@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** What the host dialog and the home list make of a host's other addresses, with no screen. */
-class OtherAddressesTest {
+class OtherAddressesRulesTest {
     private val plain = SavedHost(id = "p", label = "p", host = "mac.local", port = 7297, plaintext = true)
     private val ssh = SavedHost(id = "s", label = "s", host = "mac.local", port = 22, plaintext = true, sshUser = "me")
 
