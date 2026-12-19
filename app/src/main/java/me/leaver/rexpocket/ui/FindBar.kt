@@ -247,13 +247,15 @@ private fun FindCount(text: String, none: Boolean, modifier: Modifier = Modifier
 /**
  * The bar: the query, focused as it opens; the count, which TalkBack reads as it changes; the case
  * switch; previous and next; close. Return goes to the next match and Shift+Return to the previous
- * (F3 and Shift+F3 too), Escape closes.
+ * (F3 and Shift+F3 too), Escape closes, and the screen's other shortcuts still work from the field
+ * ([onShortcut]).
  */
 @Composable
 internal fun FindBar(
     model: FindModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onShortcut: (android.view.KeyEvent) -> Boolean = { false },
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -301,7 +303,7 @@ internal fun FindBar(
                                         onClose()
                                         true
                                     }
-                                    else -> false
+                                    else -> onShortcut(event.nativeKeyEvent)
                                 }
                             },
                     )

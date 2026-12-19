@@ -536,6 +536,13 @@
     <string name="find_previous">上一個相符項目</string>
     <string name="find_case">區分大小寫</string>
     <string name="find_close">關閉尋找</string>
+    <string name="shortcuts_title">鍵盤快速鍵</string>
+    <string name="shortcuts_group">這些按鍵由應用程式使用；其他按鍵都會傳給程式</string>
+    <string name="shortcut_copy">複製所選內容</string>
+    <string name="shortcut_home">返回主機清單</string>
+    <string name="shortcut_or">%1$s 或 %2$s</string>
+    <string name="key_meta">Meta</string>
+    <string name="toast_nothing_selected">請先選取要複製的文字</string>
     <string name="rename_restore_default_hint">留空以還原預設名稱。</string>
     <string name="host_already_saved">「%1$s」已在主機清單中。</string>
     <string name="host_name_taken">已有一台主機名為 %1$s。同名的兩台主機難以區分。</string>

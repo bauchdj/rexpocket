@@ -3,6 +3,8 @@ package me.leaver.rexpocket
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -25,6 +27,8 @@ import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
 import me.leaver.rexpocket.ui.rememberDeviceAuthenticator
 import me.leaver.rexpocket.ui.hostListToOpen
+import me.leaver.rexpocket.ui.TerminalShortcuts
+import me.leaver.rexpocket.ui.terminalShortcutGroup
 import me.leaver.rexpocket.ui.readShare
 
 class MainActivity : ComponentActivity() {
@@ -111,6 +115,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         activityOwners.current?.accept(intent)
+    }
+
+    /** Android's keyboard shortcuts helper (Meta+/) lists the terminal screen's keys while it is up. */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        if (TerminalShortcuts.shown > 0) data += terminalShortcutGroup(this)
     }
 
     // What `rex open` sends is opened only while this screen is in front and the app lock is open.

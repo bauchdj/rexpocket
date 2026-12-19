@@ -60,6 +60,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   share it.
 - **Find.** Search a pane's scrollback from the menu or the command palette: every match is
   highlighted, and next and previous move the pane from one to the next.
+- **Keyboard shortcuts.** On a desk keyboard the app takes a few keys of its own - Ctrl+Shift+P (or
+  Command+Shift+P on a Mac keyboard) for the command palette, Ctrl+Shift+F for Find, Ctrl+Tab for
+  the next tab, Ctrl+= and Ctrl+- for the tab's text size - and sends every other key to the
+  program. Ctrl+Shift+/, the menu and Android's own helper (Meta+/) list them all.
 - **Pane output.** ⋮ → Copy output or Share output takes the pane's screen and scrollback as text,
   each line as the program wrote it. The menu over a text selection also shares it or pastes.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
