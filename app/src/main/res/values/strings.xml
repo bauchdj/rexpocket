@@ -150,6 +150,23 @@
     <string name="upload_canceled">Upload canceled</string>
     <string name="upload_uncertain">Upload unconfirmed. Rex may already have put the file in the pane; check it before sending again.</string>
     <string name="upload_need_update">Update the Rex server to enable uploads (API revision 11 or newer).</string>
+    <string name="share_target">Send to Rex</string>
+    <string name="share_title">Send to Rex</string>
+    <plurals name="share_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="share_pastes">Pasted into the pane. Nothing runs until you press Enter there.</string>
+    <string name="share_uploads">Uploaded to the computer; its path is typed into the pane.</string>
+    <string name="share_too_large">Over Rex\'s 100 MiB limit. Choose a smaller file.</string>
+    <string name="share_pane_gone">That pane is gone. Choose another.</string>
+    <string name="share_to">To %1$s</string>
+    <string name="share_paste">Paste</string>
+    <string name="share_send">Send</string>
+    <string name="share_choose">Choose another pane</string>
+    <string name="share_pick">Send to which pane?</string>
+    <string name="share_no_hosts">Add a host first, then share again.</string>
+    <string name="share_connect">Tap to connect</string>
     <string name="action_retry">Retry</string>
     <string name="key_up">↑</string>
     <string name="key_down">↓</string>

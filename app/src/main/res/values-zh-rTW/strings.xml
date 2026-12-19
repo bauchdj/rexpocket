@@ -149,6 +149,22 @@
     <string name="upload_canceled">已取消傳送</string>
     <string name="upload_uncertain">傳送結果尚未確認。Rex 可能已將檔案放進窗格，請先確認再重新傳送。</string>
     <string name="upload_need_update">請更新 Rex 伺服器以啟用檔案傳送（需要 API revision 11 或更新版本）。</string>
+    <string name="share_target">傳送到 Rex</string>
+    <string name="share_title">傳送到 Rex</string>
+    <plurals name="share_files">
+        <item quantity="other">%1$d 個檔案</item>
+    </plurals>
+    <string name="share_pastes">貼到窗格中。在那裡按 Enter 之前不會執行任何內容。</string>
+    <string name="share_uploads">上傳到電腦，並在窗格中輸入它的路徑。</string>
+    <string name="share_too_large">超過 Rex 的 100 MiB 上限。請選擇較小的檔案。</string>
+    <string name="share_pane_gone">那個窗格已經不在了。請另選一個。</string>
+    <string name="share_to">傳送到 %1$s</string>
+    <string name="share_paste">貼上</string>
+    <string name="share_send">傳送</string>
+    <string name="share_choose">選擇其他窗格</string>
+    <string name="share_pick">要傳送到哪個窗格？</string>
+    <string name="share_no_hosts">請先新增主機，然後再分享。</string>
+    <string name="share_connect">輕觸以連線</string>
     <string name="action_retry">重試</string>
     <string name="key_up">↑</string>
     <string name="key_down">↓</string>
