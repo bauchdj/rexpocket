@@ -37,7 +37,9 @@
 
 # The tailnet library's Go code calls the Kotlin implementations of its Platform interface through
 # the interface methods, which the AAR's rules keep; keep the implementing classes' overrides too.
+# The Netbird build's library has the same interface in its own package.
 -keep class * implements me.leaver.rexpocket.go.tailnet.Platform { *; }
+-keep class * implements me.leaver.rexpocket.go.netbird.Platform { *; }
 
 # Names that end up in diagnostics and the problem report (javaClass.simpleName of exceptions):
 # keep them readable without the mapping file.
