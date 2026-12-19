@@ -46,9 +46,10 @@ data class CheckTarget(
 
 /**
  * How the check reaches the host: the phone's own network, or the app's tailnet node through its
- * SOCKS port, the same route a real connection to the host takes.
+ * SOCKS port, or through its [dialer] for a node with no proxy (the Netbird add-on): the same route
+ * a real connection to the host takes.
  */
-data class CheckRoute(val socksPort: Int = 0)
+data class CheckRoute(val socksPort: Int = 0, val dialer: StreamDialer? = null)
 
 /** A route that could not be made: the tailnet is not joined, or its node would not start. */
 class CheckRouteException(val failure: CheckFailure, message: String?) : Exception(message)
@@ -186,7 +187,7 @@ class ConnectionCheck(
                         val c = if (target.viaSsh) {
                             RexClient.forSsh(tunnel!!, apiRevision, clientInfo)
                         } else {
-                            RexClient(RexClient.defaultHttp(via.socksPort), connectTimeoutMs = timeouts.rexMs, apiRevision = apiRevision, client = clientInfo)
+                            RexClient(RexClient.defaultHttp(via.socksPort, via.dialer), connectTimeoutMs = timeouts.rexMs, apiRevision = apiRevision, client = clientInfo)
                         }
                         rex = c
                         rexStep(c, tunnel)
@@ -222,6 +223,7 @@ class ConnectionCheck(
         credentials = target.credentials,
         hostKey = target.hostKey?.takeIf { it.isNotBlank() },
         socksPort = via.socksPort,
+        dialer = via.dialer,
     )
 
     /** A TCP connection to the port, then closed: the machine is there and something listens. */
@@ -229,7 +231,11 @@ class ConnectionCheck(
         var socket: Socket? = null
         val r = blocking(timeouts.connectMs, abort = { runCatching { socket?.close() } }) {
             val timeout = timeouts.connectMs.toInt()
-            if (via.socksPort > 0) {
+            if (via.dialer != null) {
+                // The add-on's node dials for the app: the name goes to it unresolved.
+                DialedSocket(via.dialer).also { socket = it }
+                    .connect(InetSocketAddress.createUnresolved(target.host, target.port), timeout)
+            } else if (via.socksPort > 0) {
                 // The name goes to the node unresolved: its DNS, not the phone's, finds a tailnet host.
                 Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", via.socksPort))).also { socket = it }
                     .connect(InetSocketAddress.createUnresolved(target.host, target.port), timeout)

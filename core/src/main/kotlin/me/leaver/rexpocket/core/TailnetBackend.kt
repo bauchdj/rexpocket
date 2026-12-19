@@ -1,8 +1,9 @@
 package me.leaver.rexpocket.core
 
 /**
- * The network the app runs itself to reach a tailnet: a Tailscale node or a Netbird node. Only one
- * of them runs at a time, and a host marked as on the tailnet is reached through whichever is joined.
+ * The network the app runs itself to reach a tailnet: a Tailscale node or a Netbird node, which is
+ * built in or run by the Netbird add-on. Only one of them runs at a time, and a host marked as on
+ * the tailnet is reached through whichever is joined.
  *
  * Each backend says here what the screens need to know about it: the name it is shown by, and
  * whether its node signs in interactively. A new backend is one entry here and one node registered
@@ -16,7 +17,10 @@ enum class TailnetBackend(
     val signsIn: Boolean = true,
 ) {
     Tailscale("tailscale", "Tailscale"),
-    Netbird("netbird", "Netbird", signsIn = false);
+    Netbird("netbird", "Netbird", signsIn = false),
+
+    /** Netbird run by the Netbird add-on, a separate app, for the build without Netbird built in. */
+    NetbirdAddon("netbird-addon", "Netbird (add-on)", signsIn = false);
 
     companion object {
         /** The stored name; anything unknown is Tailscale, the backend the app shipped with. */

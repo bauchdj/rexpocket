@@ -18,6 +18,9 @@ object ForkRelease {
      */
     const val FEED = "https://api.github.com/repos/$REPOSITORY/releases?per_page=30"
 
+    /** The releases page, where an asset the app cannot fetch itself is got by hand. */
+    const val RELEASES_PAGE = "https://github.com/$REPOSITORY/releases"
+
     /** SHA-256 of the permanent signing certificate, lower-case hex; see docs/design/signing.md. */
     const val SIGNER_SHA256 = "d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb"
 

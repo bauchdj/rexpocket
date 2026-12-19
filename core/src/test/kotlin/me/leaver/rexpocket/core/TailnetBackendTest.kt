@@ -24,6 +24,7 @@ class TailnetBackendTest {
         assertEquals(true, TailnetBackend.Tailscale.signsIn)
         // Netbird joins with a setup key from its dashboard, not through a login link.
         assertEquals(false, TailnetBackend.Netbird.signsIn)
+        assertEquals(false, TailnetBackend.NetbirdAddon.signsIn)
     }
 
     @Test
@@ -41,6 +42,7 @@ class TailnetBackendTest {
         assertEquals(TailnetBackend.entries.size, TailnetBackend.entries.map { it.storageKey }.toSet().size)
         assertEquals("Tailscale", TailnetBackend.Tailscale.displayName)
         assertEquals("Netbird", TailnetBackend.Netbird.displayName)
+        assertEquals("Netbird (add-on)", TailnetBackend.NetbirdAddon.displayName)
     }
 
     /** An installed app finds its join again only while these stay as they were stored. */
@@ -49,5 +51,7 @@ class TailnetBackendTest {
         assertEquals("tailscale", TailnetBackend.Tailscale.storageKey)
         assertEquals("netbird", TailnetBackend.Netbird.storageKey)
         assertEquals(TailnetBackend.Netbird, TailnetBackend.fromStorage("netbird"))
+        assertEquals("netbird-addon", TailnetBackend.NetbirdAddon.storageKey)
+        assertEquals(TailnetBackend.NetbirdAddon, TailnetBackend.fromStorage("netbird-addon"))
     }
 }
