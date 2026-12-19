@@ -182,7 +182,8 @@ sealed interface PaneSignal {
  * phone client takes the pane while it is on screen. Leaving disowns it.
  */
 class PocketSession(
-    private val endpoint: Endpoint,
+    /** The host's address; with [routes], only what is shown until the first dial. */
+    private val mainEndpoint: Endpoint,
     /** The list this host had last time, shown until the live one arrives with the bootstrap. */
     cachedSessions: List<ListedSession> = emptyList(),
     /** The app's own Tailscale inbound, when a terminal stream has to go through it like the control one. */
@@ -211,10 +212,20 @@ class PocketSession(
     private val statusSweepMs: Long = STATUS_SWEEP_MS,
     /** What `rex open` on the desk asks of this phone: a URL or a downloaded file, opened here. */
     private val clientOpen: ClientOpen? = null,
+    /**
+     * The host's addresses, when it has others to try: each dial uses the cursor's current one, and
+     * one that could not be reached moves it on at once. The factories read the same cursor.
+     */
+    private val routes: RouteCursor? = null,
+    /** Readies what a [HostRoute] needs before it is dialed (the tailnet node); throws when it cannot. */
+    private val prepare: suspend (HostRoute) -> Unit = {},
     private val clientFactory: () -> RexClient = {
         RexClient(httpFactory(), apiRevision = if (clientOpen == null) SERVER_ACTIONS_API_REVISION else ClientOpen.API_REVISION)
     },
 ) {
+    /** The address in use now. */
+    private val endpoint: Endpoint get() = routes?.current?.endpoint ?: mainEndpoint
+
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
     val state: StateFlow<PocketState> = _state
 
@@ -411,11 +422,11 @@ class PocketSession(
                         backoff = MIN_BACKOFF_MS
                         failures = 0
                     }
-                    failures++
+                    val problem = e.toProblem()
                     _state.update {
                         it.copy(
                             phase = if (it.phase == Phase.Live || it.phase == Phase.Reconnecting) Phase.Reconnecting else Phase.Connecting,
-                            problem = e.toProblem(),
+                            problem = problem,
                         )
                     }
                     // A wrong key or an unconfirmed host key stays wrong until the person changes it.
@@ -423,6 +434,12 @@ class PocketSession(
                         _state.update { it.copy(phase = Phase.Failed) }
                         break
                     }
+                    // This address could not be reached: the next one is tried now, not after a wait.
+                    if (routes?.failed(problem) == true) {
+                        trace("trying the next address (${routes.routes.indexOf(routes.current) + 1} of ${routes.routes.size})")
+                        continue
+                    }
+                    failures++
                     val jitter = if (dialLimiter == null) 0L
                         else kotlin.random.Random.nextLong(0, maxOf(1L, backoff / 4))
                     val woken = waitToRetry(backoff + jitter, retry)
@@ -1245,6 +1262,7 @@ class PocketSession(
     }
 
     private suspend fun runConnection() {
+        routes?.let { prepare(it.current) }
         val client = clientFactory()
         val token = synchronized(resumeLock) {
             abandonedClient = null
@@ -1370,6 +1388,7 @@ class PocketSession(
                     }
                     lives++
                 }
+                routes?.live()
                 bootstrapped.complete(snapshotSequence)
                 if (!ready.isCompleted) ready.complete(Unit)
                 streams.forEach { it.retryNow() }
@@ -2259,7 +2278,7 @@ class PocketSession(
                             sizeLoop(sid, blockId)
                         }
                     }
-                    val stream = TerminalStream(endpoint, httpFactory, trace) { ticket(sid, blockId) }
+                    val stream = TerminalStream({ endpoint }, httpFactory, trace) { ticket(sid, blockId) }
                     streams += stream
                     try {
                         stream.feeds().collect { emit(it) }

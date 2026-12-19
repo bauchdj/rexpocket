@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.HostRoute
+import me.leaver.rexpocket.core.HostRoutes
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.GestureSettings
@@ -33,6 +35,13 @@ data class SavedHost(
     /** The `SHA256:...` the person confirmed, empty until the first connection asks. */
     val sshHostKey: String = "",
     /**
+     * Other addresses of this host, in the order to try them (`ssh://user@host:port`, `ws://` or
+     * `wss://`). When [host] cannot be reached, the connection tries these in turn ([HostRoutes]).
+     */
+    val fallbacks: List<String> = emptyList(),
+    /** Try [fallbacks]: off connects by [host] alone. */
+    val tryOthers: Boolean = true,
+    /**
      * The SSH secrets as the store read them, sealed: [HostStore.list] leaves the three fields
      * above empty and opens them only when asked ([HostStore.withSecrets]). A copy carries this, so
      * a secret it did not change is written back as it was read, opened or not.
@@ -43,6 +52,13 @@ data class SavedHost(
 
     /** A saved secret of this host that the keystore could not open: the connection says so. */
     val secretsUnreadable: Boolean get() = stored?.unreadable == true
+
+    /** The host's own address as a route, first in its [HostRoutes.plan]. */
+    fun mainRoute(): HostRoute = HostRoutes.mainRoute(host, port, plaintext, sshUser, viaTailscale)
+
+    /** Every address a connection would try, in order, given the one that worked last. */
+    fun routes(lastKey: String? = null, lastAt: Long = 0, now: Long = System.currentTimeMillis()): List<HostRoute> =
+        HostRoutes.plan(mainRoute(), fallbacks, sshUser, tryOthers, lastKey, lastAt, now)
 }
 
 /**
@@ -167,6 +183,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
                         viaTailscale = o.optBoolean("viaTailscale", false),
                         sshUser = o.optString("sshUser", ""),
                         sshHostKey = o.optString("sshHostKey", ""),
+                        fallbacks = o.optJSONArray("fallbacks")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
+                        tryOthers = o.optBoolean("tryOthers", true),
                         stored = storedOf(o),
                     ),
                 )
@@ -200,6 +218,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
             .remove(panesKey(id))
             .remove(sessionsKey(id))
             .remove(resizePanesKey(id))
+            .remove(routeKey(id))
             .apply()
         decodeConnectedHosts(prefs.getString(KEY_CONNECTED_HOSTS, null))?.let { setConnectedHosts(it - id) }
         if (id in monitoringDisabled()) setMonitoringDisabled(monitoringDisabled() - id)
@@ -218,6 +237,21 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
     }
 
     fun lastSession(hostId: String): String? = prefs.getString(lastKey(hostId), null)
+
+    /**
+     * The address of [hostId] the last connection was made on ([HostRoute.key]) and when, or null:
+     * a connection tries it first while it is recent ([HostRoutes.PREFER_LAST_MS]).
+     */
+    fun lastRoute(hostId: String): Pair<String, Long>? {
+        val raw = prefs.getString(routeKey(hostId), null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val key = o.optString("key").takeIf { it.isNotBlank() } ?: return null
+        return key to o.optLong("at")
+    }
+
+    fun setLastRoute(hostId: String, key: String, at: Long) {
+        prefs.edit().putString(routeKey(hostId), JSONObject().put("key", key).put("at", at).toString()).apply()
+    }
 
     fun setLastSession(hostId: String, sessionId: String?) {
         prefs.edit().apply {
@@ -542,7 +576,9 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
                     .put("sshPassword", sealed(h.sshPassword, h.stored?.password))
                     .put("sshPrivateKey", sealed(h.sshPrivateKey, h.stored?.privateKey))
                     .put("sshPassphrase", sealed(h.sshPassphrase, h.stored?.passphrase))
-                    .put("sshHostKey", h.sshHostKey),
+                    .put("sshHostKey", h.sshHostKey)
+                    .apply { if (h.fallbacks.isNotEmpty()) put("fallbacks", JSONArray(h.fallbacks)) }
+                    .apply { if (!h.tryOthers) put("tryOthers", false) },
             )
         }
         prefs.edit().putString(KEY_HOSTS, arr.toString()).apply()
@@ -607,6 +643,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private fun panesKey(id: String) = "panes:$id"
         private fun sessionsKey(id: String) = "sessions:$id"
         private fun resizePanesKey(id: String) = "resize_panes:$id"
+        private fun routeKey(id: String) = "route:$id"
     }
 }
 
