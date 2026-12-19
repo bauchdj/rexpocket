@@ -118,8 +118,6 @@ class RealRex : RexUnderTest {
 class FakeRexUnderTest(val rex: ScriptedRex = ScriptedRex()) : RexUnderTest {
     override val endpoint get() = rex.endpoint
 
-    override fun drop(phone: PocketSession) = rex.drop(phone.state.value.clientId!!)
-
     override suspend fun exit(desk: Desk, sid: String, block: String, code: Int) = rex.exit(block, code)
 
     override fun close() = rex.close()
