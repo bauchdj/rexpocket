@@ -99,14 +99,15 @@ internal class TerminalFrame(
 
     /**
      * The text of columns [from]..[to] of a row, one space for each empty cell. The tail of a wide
-     * character adds nothing; its head already did.
+     * character adds nothing; its head already did. With [hideConcealed] a cell the program
+     * concealed (SGR 8) reads as a space, as it draws.
      */
-    fun rowText(row: Int, from: Int = 0, to: Int = columns - 1): String {
+    fun rowText(row: Int, from: Int = 0, to: Int = columns - 1, hideConcealed: Boolean = false): String {
         val out = StringBuilder()
         for (column in from.coerceAtLeast(0)..to.coerceAtMost(columns - 1)) {
             val i = index(column, row)
             if (width(i) == 0) continue
-            if (textLength[i] == 0) out.append(' ') else out.append(cellText(i))
+            if (textLength[i] == 0 || (hideConcealed && flags[i] and FLAG_INVISIBLE != 0)) out.append(' ') else out.append(cellText(i))
         }
         return out.toString()
     }
