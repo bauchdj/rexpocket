@@ -170,9 +170,18 @@ tasks.named("preBuild") { dependsOn(buildGhostty) }
 //
 // The Netbird client adds about 30 MB to the APK, so it is a build choice: -Prexpocket.netbird=true
 // builds libs/tailnet-netbird.aar, which also holds Netbird's node, and compiles the app's Netbird
-// node (src/netbird) in place of the stub that offers none (src/stock).
+// node (src/netbird). The default build has no Netbird in it: it offers the Netbird add-on instead
+// (src/addon), a separate app, :netbirdaddon, that the app binds. See docs/design/netbird-addon.md.
 val tailnetLibrary = if (withNetbird) "libs/tailnet-netbird.aar" else "libs/tailnet.aar"
-android.sourceSets.getByName("main").java.srcDir(if (withNetbird) "src/netbird/java" else "src/stock/java")
+val withAddon = !withNetbird
+android.sourceSets {
+    getByName("main").java.srcDir(if (withNetbird) "src/netbird/java" else "src/addon/java")
+    // The add-on client's own tests: on the JVM, and on a device beside the add-on.
+    if (withAddon) {
+        getByName("test").java.srcDir("src/testAddon/java")
+        getByName("androidTest").java.srcDir("src/androidTestAddon/java")
+    }
+}
 
 val buildTailnet by tasks.registering(Exec::class) {
     group = "build"
@@ -289,6 +298,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     // The official tailscale.com tsnet library behind the tailnet/ Go module, see tools/build-tailnet.sh.
     implementation(files(tailnetLibrary))
+    // The contract of the Netbird add-on the default build binds, and the AIDL it is bound by.
+    if (withAddon) implementation(project(":netbirdaddon-api"))
 }
 
 // The instrumented tests run on Android's org.json too (see the :core dependency above).

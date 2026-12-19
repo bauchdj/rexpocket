@@ -28,6 +28,7 @@ import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.net.TailscaleStatus
+import me.leaver.rexpocket.net.addon.TailnetBackendNote
 import me.leaver.rexpocket.net.normalizeControlUrl
 
 /** Tailscale's backend state in the app's own words; empty while nothing is running. */
@@ -74,7 +75,7 @@ internal fun TailscaleDialog(
     val normalizedUrl = remember(controlUrl) { normalizeControlUrl(controlUrl) }
     // The node's own state and login describe the backend that is joined, not one picked here.
     val builtInJoined = initial.mode == TailscaleMode.BuiltIn && initial.enabled && backend == joined
-    val netbird = backend == TailnetBackend.Netbird
+    val netbird = backend == TailnetBackend.Netbird || backend == TailnetBackend.NetbirdAddon
     // A setup key joins: a node not joined yet, or one that failed to start.
     val wantsKey = netbird && (!builtInJoined || error != null)
     val state = tailnetState(status)
@@ -179,6 +180,8 @@ internal fun TailscaleDialog(
                     if (wantsKey) {
                         Text(stringResource(R.string.netbird_need_key), color = Colors.amber, fontSize = TextStyles.label, lineHeight = labelLeading)
                     }
+                    // What this build says of the backend picked: the add-on's installed state and update.
+                    TailnetBackendNote(backend)
                     val hint = when {
                         netbird -> R.string.netbird_hint
                         controlUrl.isBlank() -> R.string.tailscale_hint

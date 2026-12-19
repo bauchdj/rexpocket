@@ -96,10 +96,13 @@ sends with the window, so a pane that spans two rows is drawn that way.
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is
   reachable by its MagicDNS name or `100.x` address without taking the phone's VPN slot.
-- **Netbird instead of Tailscale.** A build made with `-Prexpocket.netbird=true` can also run its own
-  Netbird node, joined with a setup key from the Netbird dashboard (Netbird Cloud or a management
-  server of your own), so a host is reachable by its `host.netbird.cloud` name or `100.x` address.
-  Settings › General › Tailscale offers the choice; the default build has only Tailscale.
+- **Netbird instead of Tailscale.** The app can also run a Netbird node, joined with a setup key from
+  the Netbird dashboard (Netbird Cloud or a management server of your own), so a host is reachable by
+  its `host.netbird.cloud` name or `100.x` address. Settings › General › Tailscale offers the choice.
+  The default build offers **Netbird (add-on)**: Netbird runs in the RexPocket Netbird add-on,
+  `rexpocket-netbird-addon.apk`, a second app with no icon that you install beside RexPocket from the
+  same release (RexPocket only talks to an add-on signed with its own key). A build made with
+  `-Prexpocket.netbird=true` has Netbird built in instead, about 30 MB larger, and needs no add-on.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
@@ -259,7 +262,12 @@ you can read it before you send it.
   same way, behind the same loopback SOCKS5 proxy. It adds about 30 MB to the APK, so it is built
   only with `REXPOCKET_NETBIRD=1 tools/build-tailnet.sh` (Gradle runs it for
   `-Prexpocket.netbird=true`), into `app/libs/tailnet-netbird.aar`, and the default library is
-  unchanged.
+  unchanged. The default build offers Netbird through the add-on instead: `REXPOCKET_NETBIRD=addon
+  tools/build-tailnet.sh` writes the add-on's library, `netbirdaddon/libs/tailnet-netbird-addon.aar`,
+  and `./gradlew :netbirdaddon:assembleDebug` builds the add-on, signed with the same key. The add-on
+  runs the node in its own app with no proxy: RexPocket binds it through a service only an app signed
+  with its key may bind, and each connection is a socket the add-on hands over. See
+  [docs/design/netbird-addon.md](docs/design/netbird-addon.md).
 
 ### A faster tailnet path
 
