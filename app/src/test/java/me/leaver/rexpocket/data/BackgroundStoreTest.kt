@@ -31,27 +31,42 @@ class BackgroundStoreTest {
         val hosts = decodeBackground(raw)
         assertEquals(HostBackground(stay = false), hosts.of("let-go"))
         assertEquals(HostBackground(always = true), hosts.of("always"))
+        assertEquals(HostBackground(muted = setOf("w1")), hosts.of("silent"))
         // A host with the defaults has no entry, whatever else its record holds.
-        assertEquals(setOf("let-go", "always"), hosts.hosts.keys)
+        assertEquals(setOf("let-go", "always", "silent"), hosts.hosts.keys)
         assertEquals(BackgroundHosts(), decodeBackground(null))
         assertEquals(BackgroundHosts(), decodeBackground("not json"))
     }
 
     @Test
     fun savingChoicesLeavesWhatElseAHostsRecordHolds() {
-        val raw = """{"silent": {"stay": true, "always": false, "notify": false, "muted": ["w1"]}, "gone": {"stay": false}}"""
-        val next = encodeBackground(raw, BackgroundHosts().with("silent", HostBackground(always = true)).with("new", HostBackground(stay = false)))
+        val raw = """{"silent": {"stay": true, "always": false, "notify": false, "events": {"Bell": true}, "muted": ["w1"]}, "gone": {"stay": false}}"""
+        val next = encodeBackground(raw, BackgroundHosts().with("silent", HostBackground(always = true, muted = setOf("w1", "w2"))).with("new", HostBackground(stay = false)))
         val saved = JSONObject(next)
         val silent = saved.getJSONObject("silent")
         assertTrue(silent.getBoolean("always"))
         assertFalse(silent.getBoolean("notify"))
-        assertEquals("w1", silent.getJSONArray("muted").getString(0))
+        assertTrue(silent.getJSONObject("events").getBoolean("Bell"))
         assertFalse(saved.getJSONObject("new").getBoolean("stay"))
         // Back to the defaults: the entry goes, and an entry that held only choices goes with it.
         assertFalse(saved.has("gone"))
         val reset = JSONObject(encodeBackground(next, BackgroundHosts()))
         assertEquals(setOf("silent"), reset.keys().asSequence().toSet())
         assertFalse(reset.getJSONObject("silent").has("always"))
+        assertFalse(reset.getJSONObject("silent").has("muted"))
+        assertTrue(reset.getJSONObject("silent").getJSONObject("events").getBoolean("Bell"))
         assertEquals(BackgroundHosts(), decodeBackground(reset.toString()))
+    }
+
+    @Test
+    fun mutedTabsAreKeptInTheOrderTheyWereMuted() {
+        val muted = HostBackground().withMuted("w2", true).withMuted("w1", true)
+        val raw = encodeBackground(null, BackgroundHosts().with("a", muted))
+        val tabs = JSONObject(raw).getJSONObject("a").getJSONArray("muted")
+        assertEquals(listOf("w2", "w1"), (0 until tabs.length()).map(tabs::getString))
+        assertEquals(listOf("w2", "w1"), decodeBackground(raw).of("a").muted.toList())
+        // Unmuting the last one leaves nothing of the host.
+        val unmuted = BackgroundHosts().with("a", muted.withMuted("w2", false).withMuted("w1", false))
+        assertEquals("{}", encodeBackground(raw, unmuted))
     }
 }

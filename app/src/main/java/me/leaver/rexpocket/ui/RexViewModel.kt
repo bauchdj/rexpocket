@@ -295,6 +295,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBackground(hostId: String, keep: BackgroundKeep) = connections.setBackground(hostId, keep)
 
+    /** Mutes or unmutes tab [windowId] of [hostId]: its panes alert no more while muted. */
+    fun muteTab(hostId: String, windowId: String, muted: Boolean) = connections.muteTab(hostId, windowId, muted)
+
     val designMode = MutableStateFlow(store.designMode())
 
     fun setDesignMode(mode: DesignMode) {
@@ -609,7 +612,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (store.lastHost() == id) store.setLastHost(null, terminalOpen = false)
         connections.stop(id)
         store.delete(id)
-        connections.setBackground(id, BackgroundKeep.Follow)
+        connections.forgetBackground(id)
         hosts.value = store.list()
         updateWatchNotification()
         connections.marks.forget(id)
