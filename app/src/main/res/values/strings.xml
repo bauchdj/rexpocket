@@ -1103,5 +1103,4 @@
     <string name="home_failed_move">Couldn\'t move it: %1$s</string>
     <string name="rename_automatic">Automatic name</string>
     <string name="rename_empty_hint">Empty, or Automatic name, gives it back the name Rex chose.</string>
-    <string name="action_reconnect">Reconnect</string>
 </resources>

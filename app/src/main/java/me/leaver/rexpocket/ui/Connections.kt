@@ -212,7 +212,7 @@ internal class Connections private constructor(private val app: Application) {
     val control: TailnetControl = TailnetControl(
         scope = scope,
         specs = ::specs,
-        users = { mapOf(currentTailnet to registry.values.count { usesBuiltInTailscale(it.target) }) },
+        users = { mapOf(currentTailnet to registry.values.count { usesBuiltInTailscale(it) }) },
         away = { settledAway.value && Alerts.enabled.value },
         changes = listOf(tailscale, registry.states.map { it.keys }.distinctUntilChanged(), settledAway, Alerts.enabled),
         read = policyStore::read,
@@ -456,6 +456,11 @@ internal class Connections private constructor(private val app: Application) {
     /** Whether [c] goes through the built-in node now: by the address in use, or by its own before one is. */
     fun usesBuiltInTailscale(c: HostConnection): Boolean =
         tailnetRoute(c.route.value?.viaTailnet ?: c.target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
+
+    /** Whether [host] goes through the built-in node now: by its connection's address in use, or by its own. */
+    fun usesBuiltInTailscale(host: SavedHost): Boolean =
+        registry[host.id]?.let { usesBuiltInTailscale(it) }
+            ?: (tailnetRoute(host.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn)
 
     fun probeTailnetPath(hostId: String) {
         val c = registry[hostId] ?: return
@@ -797,7 +802,6 @@ internal class Connections private constructor(private val app: Application) {
         )
         registry.publish(c, PocketState(phase = Phase.Connecting, endpointLabel = cursor.current.endpoint.label(), sessions = cached))
         c.connectJob = scope.launch {
-            nodeGate.awaitClosed()
             if (!registry.awaitPriorTeardown(c)) return@launch
             val opened = if (target.viaSsh) {
                 // The secrets are opened here, off the main thread, now that a connection asks for them.
@@ -879,7 +883,7 @@ internal class Connections private constructor(private val app: Application) {
             TailnetRoute.BuiltIn -> Unit
         }
         val port = try {
-            ensureTailnet(settings)
+            control.start(settings.backend.storageKey)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -903,7 +907,7 @@ internal class Connections private constructor(private val app: Application) {
         // the device comes online - so the problem is told again on either.
         launch {
             combine(s.state, tailscaleStatus) { st, _ -> st }.collect { st ->
-                registry.publish(c, explained(st, c.target))
+                registry.publish(c, explained(st, c))
                 // Rex answered the connection: the host was reached, and what is left is its sessions.
                 // (OkHttp's own socket events cannot tell: a WebSocket call drops its event listener.)
                 if (st.clientId != null && st.phase != Phase.Live) progress(c, ConnectStep.OpenRex)
@@ -945,9 +949,10 @@ internal class Connections private constructor(private val app: Application) {
      * reached through the built-in node: an offline device, a name the tailnet does not have, a port
      * nothing listens on, a node that needs a sign-in. See [explainTailnetProblem].
      */
-    private fun explained(st: PocketState, target: SavedHost): PocketState {
+    private fun explained(st: PocketState, c: HostConnection): PocketState {
         val problem = st.problem ?: return st
-        if (!usesBuiltInTailscale(target) || st.phase == Phase.Live) return st
+        if (!usesBuiltInTailscale(c) || st.phase == Phase.Live) return st
+        val target = c.target
         val status = tailscaleStatus.value
         val host = target.host.substringAfterLast('@')
         val dial = runCatching { nodeFor(tailscale.value).dialError(host) }.getOrNull()
