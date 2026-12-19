@@ -84,6 +84,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.ActivityGroup
 import me.leaver.rexpocket.core.ActivitySection
 import me.leaver.rexpocket.core.ConnectProgress
+import me.leaver.rexpocket.core.Connectable
 import me.leaver.rexpocket.core.ListedSession
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
@@ -948,7 +949,7 @@ internal fun HomeScreen(
                     }
                 }
             }
-            TileGroup(host, hosts)
+            TileGroup(Connectable.host(host.id), host.label.ifBlank { host.host })
         }
     }
 

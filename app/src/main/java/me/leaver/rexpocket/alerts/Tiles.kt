@@ -19,80 +19,39 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import me.leaver.rexpocket.MainActivity
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.Phase
-import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.core.Connectable
+import me.leaver.rexpocket.core.ConnectableKind
+import me.leaver.rexpocket.core.LinkState
+import me.leaver.rexpocket.core.TileTap
+import me.leaver.rexpocket.core.tileTap
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.Connections
 
-// Quick Settings tiles for hosts: a tap connects or disconnects, the subtitle says the state, a long
-// press opens Settings › Background and notifications, where the tiles are listed. Android declares
-// tile services in the manifest, so the app cannot add one per host; it has a pool of three, each
-// bound to a host the person picks (the first tap of an unbound tile, or Add a tile on a host's menu).
+// Quick Settings tiles, the same for a host and the tailnet: a tap connects or disconnects, the
+// subtitle says the state, a long press opens that one's page. Android declares tile services in the
+// manifest, so the app cannot add one per host; it has a pool of three, each bound to a host or the
+// tailnet the person picks (the first tap of an unbound tile, or Add a tile on a host's menu or the
+// tailnet's sheet). Background mode has a tile of its own, BackgroundTile, apart from the pool.
 
-/** What a host's tile says it is: the words of a connection, in four states. */
-internal enum class TileLink { Off, Connecting, Connected, Failed }
-
-/** A host's tile state from its connection's phase; null is no connection. */
-internal fun tileLink(phase: Phase?): TileLink = when (phase) {
-    null, Phase.Idle -> TileLink.Off
-    Phase.Connecting, Phase.Reconnecting -> TileLink.Connecting
-    Phase.Live -> TileLink.Connected
-    Phase.Failed -> TileLink.Failed
-}
-
-/** What a tap on a tile does in each [TileLink]. */
-internal enum class TileTap { Connect, Retry, Disconnect }
-
-internal fun tapOf(link: TileLink): TileTap = when (link) {
-    TileLink.Off -> TileTap.Connect
-    TileLink.Failed -> TileTap.Retry
-    TileLink.Connecting, TileLink.Connected -> TileTap.Disconnect
-}
-
-/** The state words, as strings, for the tile. */
-internal fun linkWord(link: TileLink): Int = when (link) {
-    TileLink.Off -> R.string.conn_state_off
-    TileLink.Connecting -> R.string.conn_state_connecting
-    TileLink.Connected -> R.string.conn_state_connected
-    TileLink.Failed -> R.string.conn_state_failed
-}
-
-/** How a tile's host is kept in the preferences: `host:<id>`. */
-internal fun tileValue(hostId: String): String = "$HOST_PREFIX$hostId"
-
-/** The host id of a kept binding; null for anything else, a free tile included. */
-internal fun tileHost(value: String?): String? =
-    value?.takeIf { it.startsWith(HOST_PREFIX) }?.substring(HOST_PREFIX.length)?.takeIf { it.isNotEmpty() }
-
-private const val HOST_PREFIX = "host:"
-
-/** The host id each of the pool's tiles is bound to, by slot (1 to [TileStore.SLOTS]); null is a free tile. */
-internal class TileSlots(val hosts: List<String?>) {
-    /** The slot [hostId] is on, if any. */
-    fun slotOf(hostId: String): Int? = hosts.indexOf(hostId).takeIf { it >= 0 }?.plus(1)
-
-    /** The slot for [hostId]: the one it is on, or the first free one; null when all are taken. */
-    fun slotFor(hostId: String): Int? = slotOf(hostId) ?: hosts.indexOf(null).takeIf { it >= 0 }?.plus(1)
-
-    /** The slots with [hostId], or none, on [slot]. A host is on one tile at most: it leaves the one it was on. */
-    fun with(slot: Int, hostId: String?): TileSlots = TileSlots(
-        hosts.mapIndexed { i, on -> if (i == slot - 1) hostId else on.takeUnless { hostId != null && it == hostId } },
-    )
-}
-
-/** Which host each of the pool's tiles is bound to, kept in the preferences as `tile.<slot>`. */
+/** Which host or tailnet each of the pool's tiles is bound to, by slot (1 to [SLOTS]); kept as [Connectable.key]. */
 class TileStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("rexpocket", Context.MODE_PRIVATE)
 
-    fun of(slot: Int): String? = tileHost(prefs.getString(key(slot), null))
+    fun of(slot: Int): Connectable? = Connectable.parse(prefs.getString(key(slot), null))
 
-    fun bind(slot: Int, hostId: String?) {
-        prefs.edit().apply { if (hostId == null) remove(key(slot)) else putString(key(slot), tileValue(hostId)) }.commit()
+    fun bind(slot: Int, item: Connectable?) {
+        prefs.edit().apply { if (item == null) remove(key(slot)) else putString(key(slot), item.key) }.commit()
         changes.value++
     }
 
-    /** Every slot's host, slot 1 first; null for a free one. */
-    internal fun slots(): TileSlots = TileSlots((1..SLOTS).map { of(it) })
+    /** Every slot's item, slot 1 first; null for a free one. */
+    fun all(): List<Connectable?> = (1..SLOTS).map { of(it) }
+
+    /** The slot [item] is on, if any. */
+    fun slotOf(item: Connectable): Int? = (1..SLOTS).firstOrNull { of(it) == item }
+
+    /** The slot for [item]: the one it is on, or the first free one; null when all three are taken. */
+    fun slotFor(item: Connectable): Int? = slotOf(item) ?: (1..SLOTS).firstOrNull { of(it) == null }
 
     private fun key(slot: Int) = "tile.$slot"
 
@@ -117,31 +76,31 @@ class TileStore(context: Context) {
         val changes = MutableStateFlow(0)
 
         /**
-         * Puts [hostId] on [slot], or frees it when [hostId] is null. A host is on one tile at most:
+         * Puts [item] on [slot], or frees it when [item] is null. An item is on one tile at most:
          * one that was on another tile leaves it. Every tile that changed is told to redraw.
          */
-        fun assign(context: Context, slot: Int, hostId: String?) {
+        fun assign(context: Context, slot: Int, item: Connectable?) {
             val store = TileStore(context)
-            val was = hostId?.let { store.slots().slotOf(it) }?.takeIf { it != slot }
+            val was = item?.let { store.slotOf(it) }?.takeIf { it != slot }
             if (was != null) store.bind(was, null)
-            store.bind(slot, hostId)
-            Diagnostics.event(TAG, "tile $slot: ${if (hostId == null) "cleared" else "host"}${if (was != null) " (moved from $was)" else ""}")
+            store.bind(slot, item)
+            Diagnostics.event(TAG, "tile $slot: ${item?.kind ?: "cleared"}${if (was != null) " (moved from $was)" else ""}")
             refresh(context, slot)
             if (was != null) refresh(context, was)
         }
 
-        /** Frees whichever tile shows [hostId]. */
-        fun remove(context: Context, hostId: String) {
-            TileStore(context).slots().slotOf(hostId)?.let { assign(context, it, null) }
+        /** Frees whichever tile shows [item]. */
+        fun remove(context: Context, item: Connectable) {
+            TileStore(context).slotOf(item)?.let { assign(context, it, null) }
         }
 
-        /** The picker for [slot], in the app's own activity: Change… on a host's menu and in Settings. */
+        /** The picker for [slot], in the app's own activity: Change… on a host's menu, the tailnet's sheet and Settings. */
         fun pickerIntent(context: Context, slot: Int): Intent =
             Intent(context, TilePickerActivity::class.java).putExtra(TilePickerActivity.EXTRA_SLOT, slot)
 
         fun component(context: Context, slot: Int): ComponentName = ComponentName(context, serviceOf(slot))
 
-        private fun serviceOf(slot: Int): Class<out HostTile> = when (slot) {
+        private fun serviceOf(slot: Int): Class<out ConnectableTile> = when (slot) {
             1 -> RexTile1::class.java
             2 -> RexTile2::class.java
             else -> RexTile3::class.java
@@ -157,24 +116,24 @@ class TileStore(context: Context) {
         }
 
         /**
-         * Binds a free tile to [hostId] and, on Android 13 and later, asks to add it to Quick
+         * Binds a free tile to [item] and, on Android 13 and later, asks to add it to Quick
          * Settings. Gives the slot, or null when all three are bound to others.
          */
-        fun add(context: Context, hostId: String, label: String): Int? {
-            val slot = TileStore(context).slots().slotFor(hostId) ?: return null
-            assign(context, slot, hostId)
-            return requestAdd(context, slot, label)
+        fun add(context: Context, item: Connectable, label: String): Int? {
+            val slot = TileStore(context).slotFor(item) ?: return null
+            assign(context, slot, item)
+            return requestAdd(context, slot, item, label)
         }
 
         /** On Android 13 and later, asks Android to put [slot]'s tile in Quick Settings. */
         @SuppressLint("WrongConstant")
-        fun requestAdd(context: Context, slot: Int, label: String): Int {
+        fun requestAdd(context: Context, slot: Int, item: Connectable, label: String): Int {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 runCatching {
                     context.getSystemService(StatusBarManager::class.java)?.requestAddTileService(
                         component(context, slot),
                         label,
-                        Icon.createWithResource(context, R.drawable.ic_host),
+                        Icon.createWithResource(context, iconOf(item)),
                         context.mainExecutor,
                     ) { result ->
                         Diagnostics.event(TAG, "tile $slot add: $result")
@@ -191,20 +150,30 @@ class TileStore(context: Context) {
             return slot
         }
 
+        /** The drawable of a tile, a menu row and the picker for [item]. */
+        fun iconOf(item: Connectable?): Int =
+            if (item?.kind == ConnectableKind.Tailnet) R.drawable.ic_tailnet else R.drawable.ic_host
+
+        /** A long press on a tile, or a tap on one that needs a sign-in: the tailnet's sheet, in the app. */
+        fun pageIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_PAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        /** Opens the tailnet's sheet in the app. */
+        const val ACTION_OPEN_PAGE = "me.leaver.rexpocket.OPEN_PAGE"
+
+        /** Asks, in the app, whether to disconnect a tailnet that hosts use. */
+        const val ACTION_CONFIRM_OFF = "me.leaver.rexpocket.CONFIRM_OFF"
         private const val TAG = "RexPocketTile"
     }
 }
 
-/** A host's name as a tile and the picker say it, or null when the host is gone. */
-internal fun tileName(store: HostStore, hostId: String): String? =
-    store.find(hostId)?.let { it.label.ifBlank { it.host } }
-
 /**
- * One tile of the pool. While Quick Settings is open it follows its host's state; a tap connects it
- * when it is off, tries it again when it failed and disconnects it otherwise; an unbound tile, or
- * one whose host is gone, opens the picker.
+ * One tile of the pool. While Quick Settings is open it follows its item's state; a tap connects it
+ * when it is off, tries it again when it failed and disconnects it otherwise (a tailnet that hosts
+ * use asks first, in the app; one that needs a sign-in opens the app); an unbound tile, or one whose
+ * item is gone, opens the picker. What a tap does is [tileTap].
  */
-abstract class HostTile(private val slot: Int) : TileService() {
+abstract class ConnectableTile(private val slot: Int) : TileService() {
     private var scope: CoroutineScope? = null
 
     private val connections: Connections get() = Connections.of(application as Application)
@@ -224,7 +193,7 @@ abstract class HostTile(private val slot: Int) : TileService() {
         // Listening at all means it is in Quick Settings.
         TileStore(this).setAdded(slot, true)
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope = it }
-        s.launch { connections.states.collect { show() } }
+        s.launch { connections.changes.collect { show() } }
         show()
     }
 
@@ -237,34 +206,30 @@ abstract class HostTile(private val slot: Int) : TileService() {
     override fun onClick() {
         super.onClick()
         val c = connections
-        val saved = TileStore(this).of(slot)?.let { c.store.find(it) }
-        if (saved == null) {
-            open(TileStore.pickerIntent(this, slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        }
-        val hostId = saved.id
-        val tap = tapOf(tileLink(c[hostId]?.state?.phase))
-        Diagnostics.event(TAG, "tile $slot: ${tap.name.lowercase()}")
+        val item = TileStore(this).of(slot)?.takeIf { c.nameOf(it) != null }
+        val state = item?.let(c::stateOf) ?: LinkState.Off
+        val hostsThrough = item?.takeIf { it.kind == ConnectableKind.Tailnet }?.let { c.hostsOn(it.id).size } ?: 0
+        val tap = tileTap(item, state, hostsThrough)
+        Diagnostics.event(TAG, "tile $slot: ${item?.kind ?: "unbound"} $tap")
         when (tap) {
-            // Not connected after a failure: tried again now, as the connection's own Retry does.
+            TileTap.Pick -> open(TileStore.pickerIntent(this, slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // A sign-in is done in the app: the tailnet's sheet, which has Sign in.
+            TileTap.SignIn -> open(TileStore.pageIntent(this))
+            // Not connected after a failure: tried again now, as the item's own Retry does.
             TileTap.Retry -> {
-                val connection = c[hostId]
-                if (connection != null && connection.sessionJob?.isActive == true) {
-                    connection.session?.retryNow()
-                } else {
-                    c.stop(hostId)
-                    c.ensureConnected(saved)
-                }
+                c.retryItem(item!!)
                 if (Alerts.enabled.value) keepWatching()
             }
             TileTap.Connect -> {
-                c.ensureConnected(saved)
+                c.connectItem(item!!)
                 // The connection lives as long as the process: background alerts' watch holds it;
                 // without them, the app is opened, which is what holds it then.
                 if (Alerts.enabled.value) keepWatching() else open(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            TileTap.ConfirmOff ->
+                open(Intent(this, MainActivity::class.java).setAction(TileStore.ACTION_CONFIRM_OFF).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             TileTap.Disconnect -> {
-                c.disconnect(hostId)
+                c.disconnectItem(item!!)
                 if (c.keys.isEmpty()) Alerts.unwatch(this)
             }
         }
@@ -296,15 +261,18 @@ abstract class HostTile(private val slot: Int) : TileService() {
         val tile = qsTile ?: return
         val c = connections
         val bound = TileStore(this).of(slot)
-        val name = bound?.let { tileName(c.store, it) }
-        val link = if (bound != null && name != null) tileLink(c[bound]?.state?.phase) else null
+        val name = bound?.let { c.nameOf(it) }
+        val state = if (bound != null && name != null) c.stateOf(bound) else null
         tile.label = name ?: getString(R.string.tile_slot_label, slot)
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_host)
-        tile.state = if (link == null || link == TileLink.Off) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+        tile.icon = Icon.createWithResource(this, TileStore.iconOf(bound))
+        tile.state = when (state) {
+            null, LinkState.Off -> Tile.STATE_INACTIVE
+            else -> Tile.STATE_ACTIVE
+        }
         val subtitle = when {
             bound == null -> getString(R.string.tile_pick)
             name == null -> getString(R.string.tile_gone)
-            else -> getString(linkWord(link ?: TileLink.Off))
+            else -> getString(stateWord(state ?: LinkState.Off))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = subtitle
         tile.contentDescription = "${tile.label}, $subtitle"
@@ -317,6 +285,15 @@ abstract class HostTile(private val slot: Int) : TileService() {
     }
 }
 
-class RexTile1 : HostTile(1)
-class RexTile2 : HostTile(2)
-class RexTile3 : HostTile(3)
+/** The state words, as strings, for the tile. */
+internal fun stateWord(state: LinkState): Int = when (state) {
+    LinkState.Off -> R.string.conn_state_off
+    LinkState.Connecting -> R.string.conn_state_connecting
+    LinkState.Connected -> R.string.conn_state_connected
+    LinkState.NeedsSignIn -> R.string.conn_state_sign_in
+    LinkState.Failed -> R.string.conn_state_failed
+}
+
+class RexTile1 : ConnectableTile(1)
+class RexTile2 : ConnectableTile(2)
+class RexTile3 : ConnectableTile(3)

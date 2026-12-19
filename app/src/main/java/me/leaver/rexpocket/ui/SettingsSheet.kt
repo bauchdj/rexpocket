@@ -810,7 +810,7 @@ internal fun SettingsSheet(
                             )
                         }
                     }
-                    TileSlotsGroup(hosts)
+                    TileSlotsGroup()
                     // The switches above as the app comes, after a confirm. Background mode, each host's
                     // choices and Android's own settings are not this page's to reset.
                     val reset = alertPrefs.reset()

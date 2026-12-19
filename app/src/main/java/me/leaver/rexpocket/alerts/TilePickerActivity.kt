@@ -36,7 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.MainActivity
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.core.Connectable
 import me.leaver.rexpocket.ui.Colors
 import me.leaver.rexpocket.ui.Connections
 import me.leaver.rexpocket.ui.Glyph
@@ -44,21 +44,21 @@ import me.leaver.rexpocket.ui.RexTheme
 import me.leaver.rexpocket.ui.TextStyles
 
 /**
- * What the pool's tiles connect: the tile asked about first ([EXTRA_SLOT]), with each tile's host
- * shown so any of them can be chosen and changed here, then the saved hosts. A pick binds the chosen
- * tile (moving the host off another tile it was on) and refreshes it; the next tap connects. Clear
- * tile frees it.
+ * What the pool's tiles connect: the tile asked about first ([EXTRA_SLOT]), with each tile's item
+ * shown so any of them can be chosen and changed here, then the joined tailnet and the saved hosts.
+ * A pick binds the chosen tile (moving the item off another tile it was on) and refreshes it; the
+ * next tap connects. Clear tile frees it.
  */
 class TilePickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val first = intent.getIntExtra(EXTRA_SLOT, 1).coerceIn(1, TileStore.SLOTS)
-        val store = Connections.of(application as Application).store
-        val hosts = store.list().map { it.id to it.label.ifBlank { it.host } }
-        val names = hosts.toMap()
+        val connections = Connections.of(application as Application)
+        val store = connections.store
+        val items = connections.connectables().mapNotNull { item -> connections.nameOf(item)?.let { item to it } }
         setContent {
             RexTheme(store.designMode(), store.terminalThemePreset()) {
-                TilePicker(first, hosts, nameOf = { names[it] }, onOpenApp = {
+                TilePicker(first, items, nameOf = { connections.nameOf(it) }, onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 }, onDone = ::finish)
@@ -72,22 +72,22 @@ class TilePickerActivity : ComponentActivity() {
 }
 
 /**
- * The picker itself: the three tiles as choices, each with its host ("Tile 2 · mac"), the chosen
- * tile's host marked in the list below, and Clear tile. [hosts] are host ids with their names.
+ * The picker itself: the three tiles as choices, each with its item ("Tile 2 · mac"), the chosen
+ * tile's item marked in the list below, and Clear tile. [items] are what can be bound, with their names.
  */
 @Composable
 internal fun TilePicker(
     first: Int,
-    hosts: List<Pair<String, String>>,
-    nameOf: (String) -> String?,
-    /** With nothing to bind yet: the app, to add a host; null just closes. */
+    items: List<Pair<Connectable, String>>,
+    nameOf: (Connectable) -> String?,
+    /** With nothing to bind yet: the app, to add a host or join a tailnet; null just closes. */
     onOpenApp: (() -> Unit)? = null,
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
     var slot by rememberSaveable { mutableIntStateOf(first) }
     val version by TileStore.changes.collectAsState()
-    val bound = remember(version) { TileStore(context).slots().hosts }
+    val bound = remember(version) { TileStore(context).all() }
     AlertDialog(
         onDismissRequest = onDone,
         containerColor = Colors.surface,
@@ -110,7 +110,7 @@ internal fun TilePicker(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.tile_picker_items), color = Colors.muted, fontSize = TextStyles.label)
-                if (hosts.isEmpty()) {
+                if (items.isEmpty()) {
                     Text(
                         stringResource(R.string.tile_picker_empty),
                         color = Colors.ink,
@@ -121,17 +121,17 @@ internal fun TilePicker(
                         Text(stringResource(R.string.tile_picker_open_app), color = Colors.accent)
                     }
                 }
-                for ((id, name) in hosts) {
-                    val here = bound[slot - 1] == id
-                    val elsewhere = bound.indexOf(id).takeIf { it >= 0 && it != slot - 1 }?.plus(1)
+                for ((item, name) in items) {
+                    val here = bound[slot - 1] == item
+                    val elsewhere = bound.indexOf(item).takeIf { it >= 0 && it != slot - 1 }?.plus(1)
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) {
-                            TileStore.assign(context, slot, id)
+                            TileStore.assign(context, slot, item)
                             onDone()
                         }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Glyph(R.drawable.ic_host, Colors.muted, size = 24.dp)
+                        Glyph(TileStore.iconOf(item), Colors.muted, size = 24.dp)
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             Text(name, color = Colors.ink, fontSize = TextStyles.body)
