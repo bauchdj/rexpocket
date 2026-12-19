@@ -689,6 +689,13 @@
     <string name="find_previous">Previous match</string>
     <string name="find_case">Match case</string>
     <string name="find_close">Close find</string>
+    <string name="shortcuts_title">Keyboard shortcuts</string>
+    <string name="shortcuts_group">These keys are the app\'s; every other key goes to the program</string>
+    <string name="shortcut_copy">Copy selection</string>
+    <string name="shortcut_home">Back to hosts</string>
+    <string name="shortcut_or">%1$s or %2$s</string>
+    <string name="key_meta">Meta</string>
+    <string name="toast_nothing_selected">Select text to copy first</string>
     <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
     <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
     <string name="host_name_taken">Another host is called %1$s. Two hosts of one name are hard to tell apart.</string>

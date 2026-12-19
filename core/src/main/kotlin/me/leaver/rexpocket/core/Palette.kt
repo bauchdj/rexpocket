@@ -58,14 +58,3 @@ fun <T> rankPalette(entries: List<PaletteEntry<T>>, query: String): List<Palette
         .sortedWith(compareByDescending<Triple<PaletteEntry<T>, Int, Int>> { it.second }.thenBy { it.third })
         .map { it.first }
 }
-
-private const val KEYCODE_P = 44
-
-/**
- * True for the keys that open the palette from a keyboard: Ctrl+Shift+P, and Meta+Shift+P, which is
- * what a Mac keyboard's Command+Shift+P - Rex's own shortcut on the Mac - sends to Android. Ctrl+Shift+P
- * has no byte of its own in a terminal (it is Ctrl+P's), so nothing a program could read is taken.
- * [keyCode] is Android's.
- */
-fun opensPalette(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean, meta: Boolean): Boolean =
-    keyCode == KEYCODE_P && shift && !alt && ctrl != meta
