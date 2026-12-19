@@ -2,6 +2,7 @@ package me.leaver.rexpocket.ui
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.lifecycle.ViewModelProvider
@@ -24,6 +25,9 @@ internal typealias AppRule = AndroidComposeTestRule<ActivityScenarioRule<Compone
 
 /** True where libghostty is there to draw a pane: on a device, and on a computer that built it. */
 internal fun ghosttyLoads(): Boolean = runCatching { System.loadLibrary("ghostty_jni") }.isSuccess
+
+/** True when the test runs on the JVM under Robolectric, not on a device. */
+internal val onRobolectric: Boolean get() = Build.FINGERPRINT == "robolectric"
 
 /** The app, with nothing stored yet: the preferences every setting is read from, emptied. */
 internal fun freshApp(): Application {
