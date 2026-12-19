@@ -81,6 +81,11 @@ data class PocketState(
     val owning: Boolean = false,
     /** True after the pane was handed back to the desktop, so taking it again has to be asked for. */
     val released: Boolean = false,
+    /**
+     * The pane the phone showed, closed by someone else: the desktop, another client, or its program
+     * exiting. The screen says so in its place until the person moves on; see [ClosedPane].
+     */
+    val closed: ClosedPane? = null,
     /** Pane status RPCs that completed for this control connection, including empty status. */
     val statusKnown: Set<String> = emptySet(),
     /** Palette-visible actions exposed by the server (`client.keymap`), such as Lua plugins like Leaf. */
@@ -95,6 +100,25 @@ data class PocketState(
     val pwd: String? get() = workingDirectory?.path
     val pendingPrompt: ServerPrompt? get() = pendingPrompts.firstOrNull()
 }
+
+/**
+ * A pane that was on the phone's screen and is gone from its session. [tabClosed] is true when its
+ * whole tab went with it. The view has already moved to what Rex shows instead; the screen holds
+ * that back, so nobody types into a pane they did not pick, until the person moves on.
+ */
+data class ClosedPane(
+    val sessionId: String,
+    val blockId: String,
+    val tabClosed: Boolean,
+    /** How its program ended, when that is what closed it; null when it was closed on another device. */
+    val exit: PaneExit? = null,
+)
+
+/**
+ * Rex's `terminal.child_exited` for a pane: the program's exit [code] (-1 when it has none, as when
+ * a signal ended it) and Rex's words for a failure, such as `exit status 3`.
+ */
+data class PaneExit(val code: Int, val error: String?)
 
 /**
  * Phone-side session: bootstrap, sidebar model, and a polled VT screen.
@@ -194,6 +218,19 @@ class PocketSession(
      * place is its own; Rex's focus is left to the desktop.
      */
     private val places = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * The last `child_exited` of each pane, and when it came (in [System.nanoTime]). Rex sends it
+     * before the pane's `block_closed` (and its tab's `window_closed`), so the closed note can say
+     * the program exited.
+     */
+    private val exits = java.util.concurrent.ConcurrentHashMap<String, Pair<PaneExit, Long>>()
+
+    /**
+     * Panes this phone is closing itself. Their going is what was asked for, so the screen moves on
+     * to what is left rather than saying the pane was closed.
+     */
+    private val closingHere: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private class PendingActionFocus(val existingBlocks: Set<String>, val expiresAtNanos: Long? = null)
 
@@ -604,7 +641,7 @@ class PocketSession(
             preferred = sessionId
             _state.update {
                 it.copy(
-                    owning = false, released = false, activeSessionId = sessionId, view = placed,
+                    owning = false, released = false, closed = null, activeSessionId = sessionId, view = placed,
                     views = it.views + (sessionId to placed),
                     viewsRefreshed = it.viewsRefreshed + sessionId,
                     sessions = mergeSession(it.sessions, ListedSession(sessionId, placed.label)),
@@ -660,6 +697,7 @@ class PocketSession(
         )
         val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
         places[sid] = block
+        _state.update { it.copy(closed = null) }
         // The view event that announces the tab may already have come; this one surely has it.
         refreshView(sid)
     }
@@ -685,6 +723,7 @@ class PocketSession(
         // The new pane is shown here; the desktop keeps the focus it has.
         val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
         places[sid] = block
+        _state.update { it.copy(closed = null) }
         refreshView(sid)
     }
 
@@ -701,7 +740,21 @@ class PocketSession(
                 return@withLock
             }
             places[sid] = blockId
+            _state.update { it.copy(closed = null) }
             showLocally { it.placedAt(blockId) }
+        }
+    }
+
+    /**
+     * Leaves the note that the shown pane was closed, for the pane the view moved to: the one Rex
+     * shows in that session. It becomes the phone's own place there.
+     */
+    fun leaveClosedPane() {
+        shownPane = null
+        _state.update { st ->
+            val sid = st.closed?.sessionId ?: return@update st
+            st.view?.takeIf { it.sessionId == sid }?.focusedBlock()?.id?.let { places[sid] = it }
+            st.copy(closed = null)
         }
     }
 
@@ -723,7 +776,13 @@ class PocketSession(
             destroySession()
             return
         }
-        rpc("block.close", JSONObject().put("session_id", sid).put("block_id", block))
+        closingHere += block
+        try {
+            rpc("block.close", JSONObject().put("session_id", sid).put("block_id", block))
+        } catch (e: Exception) {
+            closingHere -= block
+            throw e
+        }
     }
 
     /** Closes a tab and every pane in it, the shown tab by default. Closing a session's last tab destroys the session. */
@@ -741,9 +800,16 @@ class PocketSession(
             destroySession(sid)
             return
         }
+        val blocks = windows?.firstOrNull { it.id == window }?.blocks.orEmpty().map { it.id }
+        closingHere += blocks
         val body = JSONObject().put("session_id", sid)
         if (window != null) body.put("window_id", window)
-        rpc("session.close_window", body)
+        try {
+            rpc("session.close_window", body)
+        } catch (e: Exception) {
+            closingHere -= blocks
+            throw e
+        }
     }
 
     suspend fun destroySession(sessionId: String? = null) {
@@ -1067,6 +1133,8 @@ class PocketSession(
                 sessions = sessions,
                 activeSessionId = active,
                 view = view,
+                // A pane that closed while the connection was down is as closed as any other.
+                closed = view?.let { v -> closedBy(it, v) } ?: it.closed,
                 views = nextViews,
                 viewsRefreshed = setOfNotNull(view?.sessionId?.takeIf { id -> id in sessionIds }),
             )
@@ -1341,6 +1409,10 @@ class PocketSession(
         val block = event.optNullableString("block_id") ?: return
         val body = event.optJSONObject("payload") ?: return
         val name = event.optString("name")
+        if (name == "child_exited") {
+            onChildExited(block, body)
+            return
+        }
         synchronized(statusLock) {
             val reported = reportedDuringRead[block]
             when (name) {
@@ -1434,6 +1506,7 @@ class PocketSession(
             titleOf -= block
             reportedDuringRead -= block
             releasedBlocks -= block
+            closingHere -= block
             paneOwners.forget(block)
         }
         publishStatus()
@@ -1451,6 +1524,7 @@ class PocketSession(
                 viewsRefreshed = it.viewsRefreshed - id,
                 view = view,
                 activeSessionId = if (it.activeSessionId == id) rest.firstOrNull()?.id else it.activeSessionId,
+                closed = it.closed?.takeIf { c -> c.sessionId != id },
             )
         }
         places.remove(id)
@@ -1554,10 +1628,45 @@ class PocketSession(
                 viewsRefreshed = it.viewsRefreshed + view.sessionId,
                 view = if (active) view else it.view,
                 activeSessionId = it.activeSessionId ?: view.sessionId,
+                closed = closedBy(it, view),
                 sessions = mergeSession(it.sessions, ListedSession(view.sessionId, view.label)),
             )
         }
         forgetRemovedBlocks(oldBlocks)
+    }
+
+    /**
+     * What the screen says once [next] replaces the shown view: that the pane it showed is gone,
+     * when nobody here asked for that. A pane the phone closed itself moves on to what is left.
+     */
+    private fun closedBy(st: PocketState, next: SessionView): ClosedPane? {
+        val before = st.view?.takeIf { it.sessionId == next.sessionId } ?: return st.closed
+        // Already closed: the note stays until the person moves on, whatever Rex shows meanwhile.
+        if (st.closed?.sessionId == next.sessionId) return st.closed
+        val shown = before.focusedBlock() ?: return st.closed
+        if (next.allBlocks().any { it.id == shown.id }) return st.closed
+        // Only looked at: this runs inside a state update, which can run more than once when two
+        // changes race - Rex tells a close before it answers it - and a second run must still know
+        // the phone closed the pane itself. [forgetRemovedBlocks] drops it once the view has it gone.
+        if (shown.id in closingHere) return st.closed
+        val tab = before.activeWindow()?.id
+        // A program that ended a while ago left its pane open (it failed at once, or the pane keeps
+        // its program's end on screen); then it was closed by someone, not by the exit.
+        val exit = exits[shown.id]?.takeIf { System.nanoTime() - it.second <= EXIT_CLOSES_NS }?.first
+        return ClosedPane(next.sessionId, shown.id, tabClosed = next.windows.none { it.id == tab }, exit = exit)
+    }
+
+    /** A program ended: remembered for the note of the pane's closing, or added to the note already up. */
+    private fun onChildExited(block: String, body: JSONObject) {
+        val now = System.nanoTime()
+        exits.values.removeIf { now - it.second > EXIT_CLOSES_NS }
+        val exit = PaneExit(body.optInt("exit_code", -1), body.optNullableString("error"))
+        exits[block] = exit to now
+        // The pane's stream can end before this event arrives, and the note go up first.
+        _state.update { st ->
+            val closed = st.closed
+            if (closed != null && closed.blockId == block && closed.exit == null) st.copy(closed = closed.copy(exit = exit)) else st
+        }
     }
 
     /**
@@ -2184,6 +2293,9 @@ private const val SERVER_ACTION_TIMEOUT_MS = 360_000L
 
 /** Grace window after a server action finishes to follow a detached pane split (such as `leaf rex place`). */
 private const val ACTION_FOCUS_WINDOW_NS = 3_000_000_000L
+
+/** How soon after its program's exit a pane closing is taken to be closed by that exit. */
+private const val EXIT_CLOSES_NS = 5_000_000_000L
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)

@@ -1290,12 +1290,14 @@ internal fun shouldCancelOnBrowse(
 /**
  * True when the terminal screen has nothing left to show and should return to the session list.
  * A live session whose view is momentarily null (such as while switching to the next session after
- * destroying one) keeps the terminal open until that session's view arrives.
+ * destroying one) keeps the terminal open until that session's view arrives. A pane that closed
+ * under the screen is a note, which stays until the person leaves it, even when no pane is left.
  */
 internal fun shouldLeaveTerminal(state: PocketState): Boolean {
     if (state.phase != Phase.Live) return false
     val active = state.activeSessionId ?: return true
     val view = state.view ?: return false
+    if (state.closed?.sessionId == view.sessionId) return false
     return view.sessionId == active && view.focusedBlock() == null
 }
 
