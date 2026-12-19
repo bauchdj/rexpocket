@@ -146,8 +146,14 @@ internal fun isSessionSettled(state: PocketState, displayPhase: Phase, sessionId
 /** A tab of a host, for its sheet and its Status details. */
 private data class TabRef(val hostId: String, val sessionId: String, val windowId: String)
 
+/** A session of a host, for its sheet. */
+private data class SessionRef(val hostId: String, val sessionId: String)
+
+/** A session, or a tab of it when [windowId] is set, that a sheet asked to rename or to end or close; [name] is what it is called now. */
+private data class ManageRef(val hostId: String, val sessionId: String, val windowId: String?, val name: String)
+
 /** The panes of [windows] with a done, failed or idle report not seen yet. */
-private fun unseenPanes(state: PocketState, seen: SeenCheck, windows: List<WindowInfo>): List<String> =
+internal fun unseenPanes(state: PocketState, seen: SeenCheck, windows: List<WindowInfo>): List<String> =
     windows.flatMap { it.blocks }.mapNotNull { block ->
         block.id.takeIf { paneRecords(state, block.id).any { record -> markable(record) && !seen(block.id, record) } }
     }
@@ -210,6 +216,8 @@ internal fun HomeScreen(
     launchTemplates: Map<String, List<LaunchTemplate>>,
     onLaunchTemplates: (hostId: String, List<LaunchTemplate>) -> Unit,
     onRunTemplate: (SavedHost, sessionId: String?, LaunchTemplate) -> Unit,
+    /** Renames, moves, closes and ends by id on a host: the sheets' actions, which say when one fails. */
+    onManage: (hostId: String, HomeAction) -> Unit,
     onDisconnect: (String) -> Unit,
     onRetry: (String) -> Unit,
     onProbePath: (String) -> Unit,
@@ -237,7 +245,7 @@ internal fun HomeScreen(
     onAnswer: (hostId: String, sessionId: String, windowId: String, blockId: String, stamp: String, approve: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     /** Opens Settings › Terminal › Quick replies. */
     onEditQuickReplies: (() -> Unit)? = null,
-    /** What the home says of its own accord: an answer that found another prompt, or no pane. */
+    /** What the home says of its own accord: an answer that found another prompt or no pane, a sheet action that failed. */
     notices: Flow<HomeNotice> = emptyFlow(),
 ) {
     var menuHost by remember { mutableStateOf<SavedHost?>(null) }
@@ -248,14 +256,19 @@ internal fun HomeScreen(
     // The tab whose sheet is open, and the one whose Status details are.
     var tabSheet by remember { mutableStateOf<TabRef?>(null) }
     var statusDetails by remember { mutableStateOf<TabRef?>(null) }
+    // The session whose sheet is open, the home's own menu, and the rename and confirm dialogs the sheets lead to.
+    var sessionSheet by remember { mutableStateOf<SessionRef?>(null) }
+    var homeMenu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<ManageRef?>(null) }
+    var confirming by remember { mutableStateOf<ManageRef?>(null) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val snackScope = rememberCoroutineScope()
     // One message at a time, the newest: an Undo belongs to what was just done.
-    fun snack(message: String, action: String? = null, onAction: () -> Unit = {}) {
+    fun snack(message: String, action: String? = null, duration: SnackbarDuration = SnackbarDuration.Short, onAction: () -> Unit = {}) {
         snackScope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar(message, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
+            if (snackbar.showSnackbar(message, action, duration = duration) == SnackbarResult.ActionPerformed) onAction()
         }
     }
     fun seenOn(hostId: String): SeenCheck = { block, record -> markCovers(seenMarks[HomeMarks.key(hostId, block)], record) }
@@ -483,6 +496,11 @@ internal fun HomeScreen(
                                             collapsedSessions = if (sessionExpanded) collapsedSessions + sessionKey else collapsedSessions - sessionKey
                                         },
                                         onNewTab = { onBrowse(); templateSheets.open(host.id, row.session.id) },
+                                        onManage = if (connected) {
+                                            { onBrowse(); sessionSheet = SessionRef(host.id, row.session.id) }
+                                        } else {
+                                            null
+                                        },
                                     )
                                 }
                                 if (sessionExpanded) {
@@ -547,6 +565,7 @@ internal fun HomeScreen(
                         onHostFilter = { onBrowse(); hostFilterOpen = true },
                         onSettings = { onBrowse(); onOpenSettings() },
                         onSearch = { onBrowse(); searchOpen = true },
+                        onMenu = { onBrowse(); homeMenu = true },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -574,18 +593,25 @@ internal fun HomeScreen(
         val window = view?.windows?.firstOrNull { it.id == ref.windowId }
         if (host != null && state != null && view != null && window != null) {
             val unseen = unseenPanes(state, seenOn(host.id), listOf(window))
-            ActionSheet(onDismiss = { tabSheet = null }, title = tabTitle(view, window, state).text) {
+            // Renaming, moving and closing need Rex now; Open and the status do not.
+            val live = state.phase == Phase.Live
+            val why = if (live) null else stringResource(R.string.host_not_connected)
+            val title = tabTitle(view, window, state).text
+            ActionSheet(onDismiss = { tabSheet = null }, title = title) {
                 Group {
                     SheetItem(stringResource(R.string.home_action_open), icon = R.drawable.ic_open_in_new) {
                         onOpenTab(host, ref.sessionId, ref.windowId)
                     }
+                    SheetItem(stringResource(R.string.home_rename), icon = R.drawable.ic_edit, enabled = live, detail = why) {
+                        renaming = ManageRef(host.id, ref.sessionId, ref.windowId, window.label)
+                    }
+                }
+                Group {
                     if (unseen.isNotEmpty()) {
                         SheetItem(stringResource(R.string.home_mark_seen), icon = R.drawable.ic_check) { markSeen(host.id, unseen) }
                     }
                     SheetItem(stringResource(R.string.status_details), icon = R.drawable.ic_eye) { statusDetails = ref }
                 }
-                val live = state.phase == Phase.Live
-                val why = if (live) null else stringResource(R.string.host_not_connected)
                 val waiting = tabAttention(window, state, seenOn(host.id))?.takeIf { it.group == ActivityGroup.Waiting }
                 val busy = waiting?.block?.takeIf { it.id in state.busy } ?: window.blocks.firstOrNull { it.id in state.busy }
                 if (waiting != null || busy != null) {
@@ -613,6 +639,14 @@ internal fun HomeScreen(
                                 onInterrupt(host.id, ref.sessionId, busy.id)
                             }
                         }
+                    }
+                }
+                MoveRows(view.windows.indexOf(window), view.windows.size, why) { to ->
+                    onManage(host.id, HomeAction.MoveTab(ref.sessionId, ref.windowId, to))
+                }
+                Group {
+                    SheetItem(stringResource(R.string.home_close_tab), Colors.danger, icon = R.drawable.ic_close, enabled = live, detail = why) {
+                        confirming = ManageRef(host.id, ref.sessionId, ref.windowId, title)
                     }
                 }
             }
@@ -675,7 +709,138 @@ internal fun HomeScreen(
                     hosts.firstOrNull { it.id == notice.hostId }?.let { onOpenPane(it, notice.sessionId, notice.windowId, notice.blockId) }
                 }
                 HomeNotice.NotAnswered -> snack(context.getString(R.string.home_answer_failed))
+                is HomeNotice.Failed -> snack(
+                    context.getString(notice.action.failedText(), notice.detail),
+                    context.getString(R.string.action_retry),
+                    SnackbarDuration.Long,
+                ) { onManage(notice.hostId, notice.action) }
             }
+        }
+    }
+
+    sessionSheet?.let { ref ->
+        val host = hosts.firstOrNull { it.id == ref.hostId }
+        val state = hostStates[ref.hostId]
+        val session = state?.sessions?.firstOrNull { it.id == ref.sessionId }
+        if (host != null && state != null && session != null) {
+            val view = state.views[ref.sessionId]
+            val name = view?.label ?: session.label
+            val live = state.phase == Phase.Live
+            val why = if (live) null else stringResource(R.string.host_not_connected)
+            val key = sessionRowKey(host.id, ref.sessionId)
+            val folded = key in collapsedSessions
+            val unseen = unseenPanes(state, seenOn(host.id), view?.windows.orEmpty())
+            ActionSheet(onDismiss = { sessionSheet = null }, title = name) {
+                Group {
+                    SheetItem(stringResource(R.string.home_action_open), icon = R.drawable.ic_open_in_new) {
+                        onOpenSession(host, ref.sessionId)
+                    }
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, enabled = live, detail = why) {
+                        templateSheets.open(host.id, ref.sessionId)
+                    }
+                    SheetItem(stringResource(R.string.home_rename), icon = R.drawable.ic_edit, enabled = live, detail = why) {
+                        renaming = ManageRef(host.id, ref.sessionId, null, view?.label ?: session.label)
+                    }
+                }
+                Group {
+                    SheetItem(
+                        stringResource(if (folded) R.string.home_action_expand else R.string.home_action_collapse),
+                        icon = R.drawable.ic_expand,
+                    ) {
+                        collapsedSessions = if (folded) collapsedSessions - key else collapsedSessions + key
+                    }
+                    if (unseen.isNotEmpty()) {
+                        SheetItem(stringResource(R.string.home_mark_all_seen), icon = R.drawable.ic_check) { markSeen(host.id, unseen) }
+                    }
+                }
+                MoveRows(state.sessions.indexOfFirst { it.id == ref.sessionId }, state.sessions.size, why) { to ->
+                    onManage(host.id, HomeAction.MoveSession(ref.sessionId, to))
+                }
+                Group {
+                    SheetItem(stringResource(R.string.home_end_session), Colors.danger, icon = R.drawable.ic_close, enabled = live, detail = why) {
+                        confirming = ManageRef(host.id, ref.sessionId, null, name)
+                    }
+                }
+            }
+        }
+    }
+
+    if (homeMenu) {
+        // What the list shows now, as the host filter narrows it; Disconnect all lets go of every connection.
+        val visible = hosts.filter { hostFilter.includes(it.id, hostStates[it.id]?.phase) }
+        val away = visible.filter { it.id !in hostStates }
+        val on = hosts.filter { it.id in hostStates }
+        val unseen = unseenByHost(visible.map { it.id }, hostStates) { seenOn(it) }
+        ActionSheet(onDismiss = { homeMenu = false }, title = stringResource(R.string.home_menu)) {
+            Group {
+                SheetItem(stringResource(R.string.home_expand_all), icon = R.drawable.ic_expand) {
+                    val before = collapsedHosts to collapsedSessions
+                    collapsedHosts = emptySet()
+                    collapsedSessions = emptySet()
+                    snack(context.getString(R.string.home_expanded_all), context.getString(R.string.action_undo)) {
+                        collapsedHosts = before.first
+                        collapsedSessions = before.second
+                    }
+                }
+                SheetItem(stringResource(R.string.home_collapse_all), icon = R.drawable.ic_expand) {
+                    val before = collapsedHosts
+                    collapsedHosts = collapsedHosts + visible.filter { it.id in hostStates }.map { it.id }
+                    snack(context.getString(R.string.home_collapsed_all), context.getString(R.string.action_undo)) { collapsedHosts = before }
+                }
+                if (unseen.isNotEmpty()) {
+                    SheetItem(stringResource(R.string.home_mark_all_seen), icon = R.drawable.ic_check) {
+                        val before = HashMap<String, String?>()
+                        unseen.forEach { (hostId, panes) -> before.putAll(onMarkSeen(hostId, panes)) }
+                        snack(context.getString(R.string.home_marked_seen), context.getString(R.string.action_undo)) { onRestoreSeen(before) }
+                    }
+                }
+            }
+            if (away.isNotEmpty() || on.isNotEmpty()) {
+                Group {
+                    if (away.isNotEmpty()) {
+                        SheetItem(stringResource(R.string.home_connect_all), icon = R.drawable.ic_host) { away.forEach(onConnect) }
+                    }
+                    if (on.isNotEmpty()) {
+                        SheetItem(stringResource(R.string.home_disconnect_all), Colors.danger, icon = R.drawable.ic_disconnect) {
+                            on.forEach { onDisconnect(it.id) }
+                            snack(context.getString(R.string.home_disconnected_all), context.getString(R.string.action_reconnect)) {
+                                on.forEach(onConnect)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    renaming?.let { target ->
+        val tab = target.windowId
+        RenameDialog(
+            title = stringResource(if (tab != null) R.string.menu_rename_tab else R.string.menu_rename_session),
+            current = target.name,
+            onDismiss = { renaming = null },
+        ) { label ->
+            renaming = null
+            onManage(
+                target.hostId,
+                if (tab != null) HomeAction.RenameTab(target.sessionId, tab, label) else HomeAction.RenameSession(target.sessionId, label),
+            )
+        }
+    }
+
+    confirming?.let { target ->
+        val tab = target.windowId
+        HomeConfirmDialog(
+            title = stringResource(if (tab != null) R.string.confirm_close_tab else R.string.confirm_kill_session, target.name),
+            body = stringResource(if (tab != null) R.string.confirm_close_tab_body else R.string.confirm_kill_session_body),
+            confirm = stringResource(if (tab != null) R.string.menu_close_tab else R.string.menu_kill_session),
+            onDismiss = { confirming = null },
+        ) {
+            confirming = null
+            onManage(
+                target.hostId,
+                if (tab != null) HomeAction.CloseTab(target.sessionId, tab) else HomeAction.EndSession(target.sessionId),
+            )
         }
     }
 
@@ -716,7 +881,7 @@ internal fun HomeScreen(
         },
         onSet = onLaunchTemplates,
         onRun = onRunTemplate,
-        snack = { message, action, onAction -> snack(message, action, onAction) },
+        snack = { message, action, onAction -> snack(message, action, onAction = onAction) },
         onBlank = { host, sessionId -> if (sessionId != null) onNewTab(host, sessionId) else onNewSession(host) },
     )
 }
@@ -906,13 +1071,17 @@ private fun HostStatus(
  * plus that makes a tab in it, and the fold. A chip says its most pressing state.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun SessionHeader(
     row: HomeSession,
     opening: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onNewTab: () -> Unit,
+    /** Opens the session's sheet: a long press, and TalkBack's action; null where there is no connection to manage it on. */
+    onManage: (() -> Unit)?,
 ) {
+    val manageLabel = stringResource(R.string.manage_actions_for, row.session.label)
     val tabs = row.view?.windows?.size ?: 0
     val detail = when {
         opening -> stringResource(R.string.session_opening)
@@ -922,7 +1091,11 @@ private fun SessionHeader(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.chip))
-            .alpha(if (row.settled) 1f else 0.6f).clickable(onClick = onToggle)
+            .alpha(if (row.settled) 1f else 0.6f)
+            .combinedClickable(onLongClickLabel = manageLabel.takeIf { onManage != null }, onLongClick = onManage, onClick = onToggle)
+            .semantics {
+                if (onManage != null) customActions = listOf(CustomAccessibilityAction(manageLabel) { onManage(); true })
+            }
             .padding(start = KEY_MARK),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1161,6 +1334,7 @@ private fun FloatingControls(
     onHostFilter: () -> Unit,
     onSettings: () -> Unit,
     onSearch: () -> Unit,
+    onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val filtered = hostFilterMode != HostFilterMode.All
@@ -1197,6 +1371,13 @@ private fun FloatingControls(
                     modifier = Modifier.semantics { stateDescription = filterLabel },
                     tint = if (filtered) Colors.accent else Colors.ink,
                     plate = if (filtered) Colors.keyOn else null,
+                    size = 48.dp,
+                    iconSize = 24.dp,
+                )
+                RoundButton(
+                    R.drawable.ic_more,
+                    stringResource(R.string.home_menu),
+                    onMenu,
                     size = 48.dp,
                     iconSize = 24.dp,
                 )
