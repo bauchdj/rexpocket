@@ -17,6 +17,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.NotReadyException
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -552,13 +553,18 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         updateWatchNotification()
     }
 
+    /** [host] with its SSH secrets opened from the keystore: for its dialog, one host at a time. */
+    fun hostWithSecrets(host: SavedHost): SavedHost = store.withSecrets(host)
+
     fun saveHost(host: SavedHost) {
         val previous = store.find(host.id)
         store.upsert(host)
         hosts.value = store.list()
-        if (previous != host) {
-            if (store.monitoringEnabled(host.id)) restartConnection(host)
-            else stopConnection(host.id)
+        // As the list has it, its secrets sealed: what the dialog opened is the same host again.
+        val saved = store.find(host.id) ?: return
+        if (previous != saved) {
+            if (store.monitoringEnabled(saved.id)) restartConnection(saved)
+            else stopConnection(saved.id)
         }
         updateWatchNotification()
     }
@@ -651,15 +657,27 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             // The SSH tunnel is per host and outlives a reconnect attempt: only the channels under it
             // come and go. Every Rex connection of this host goes through the same route.
             val ssh = if (target.viaSsh) {
+                // The secrets are opened here, off the main thread, now that a connection asks for them.
+                val opened = withContext(Dispatchers.IO) { store.withSecrets(target) }
+                if (opened.secretsUnreadable) {
+                    // Dialing without the secret would only be refused: say what is wrong. A retry asks the keystore again.
+                    Diagnostics.event(CONN_TAG, "a saved SSH secret could not be opened from the keystore")
+                    publish(c, PocketState(
+                        phase = Phase.Failed, endpointLabel = endpoint.label(), sessions = cached,
+                        problem = Problem(Trouble.SshSecretUnreadable, null),
+                    ))
+                    c.ready.completeExceptionally(NotReadyException("A saved SSH secret could not be opened from the keystore"))
+                    return@launch
+                }
                 SshTunnel(
                     SshSettings(
                         host = target.host,
                         port = target.port,
                         user = target.sshUser,
                         credentials = SshCredentials(
-                            password = target.sshPassword.takeIf { it.isNotEmpty() },
-                            privateKey = target.sshPrivateKey.takeIf { it.isNotEmpty() },
-                            passphrase = target.sshPassphrase.takeIf { it.isNotEmpty() },
+                            password = opened.sshPassword.takeIf { it.isNotEmpty() },
+                            privateKey = opened.sshPrivateKey.takeIf { it.isNotEmpty() },
+                            passphrase = opened.sshPassphrase.takeIf { it.isNotEmpty() },
                         ),
                         hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
                         socksPort = socksPort,

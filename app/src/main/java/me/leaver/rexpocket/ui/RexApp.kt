@@ -316,8 +316,10 @@ fun RexPocketApp(model: RexViewModel) {
             }
         }
         if (creatingHost || editingHost != null) {
+            // The list's hosts keep their secrets sealed; the dialog opens the one it edits.
+            val editing = remember(editingHost) { editingHost?.let(model::hostWithSecrets) }
             HostDialog(
-                initial = editingHost,
+                initial = editing,
                 tailscale = tailscale,
                 existingHosts = hosts,
                 onDismiss = { creatingHost = false; editingHost = null },
