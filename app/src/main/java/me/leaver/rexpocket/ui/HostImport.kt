@@ -62,6 +62,7 @@ import me.leaver.rexpocket.core.KeyChange
 import me.leaver.rexpocket.core.KnownHost
 import me.leaver.rexpocket.core.PlannedHost
 import me.leaver.rexpocket.core.PublicKeyList
+import me.leaver.rexpocket.core.SettingsFormat
 import me.leaver.rexpocket.core.SshKeys
 import me.leaver.rexpocket.core.applyTo
 import me.leaver.rexpocket.data.HostStore
@@ -104,6 +105,9 @@ class HostImporter(
     private val onChanged: () -> Unit,
     /** Reads the host list of the Rex behind this saved host's connection; null when not connected. */
     private val rexHosts: suspend (hostId: String) -> HostImportParse?,
+    /** A file or text that is a settings backup, not a host list, goes to Settings › Backup (its settings, its sealed keys, its Unlock). */
+    private val toBackupFile: (Uri) -> Unit = {},
+    private val toBackupText: (String) -> Unit = {},
 ) {
     private val _step = MutableStateFlow<HostImportStep?>(null)
     val step: StateFlow<HostImportStep?> = _step
@@ -120,9 +124,21 @@ class HostImporter(
         _step.value = HostImportStep.Source()
     }
 
+    /** The new keys' page, for hosts another import made: a settings backup's. */
+    fun showKeys(keys: HostImportStep.Keys) {
+        _step.value = keys
+    }
+
     /** A list as text: pasted. */
     fun readText(text: String) {
-        plan(HostListFormat.parse(text), ImportFrom.File)
+        if (SettingsFormat.mentionsFormat(text)) handOver { toBackupText(text) } else plan(HostListFormat.parse(text), ImportFrom.File)
+    }
+
+    /** What was chosen here is a settings backup, not a host list: it goes to Settings › Backup, and the person is told. */
+    private fun handOver(open: () -> Unit) {
+        _step.value = null
+        toast(app, app.getString(R.string.import_is_backup))
+        open()
     }
 
     /** A list in a file: picked, or opened with the app (`ACTION_VIEW`). */
@@ -134,8 +150,8 @@ class HostImporter(
                     app.contentResolver.openInputStream(uri)?.use { input ->
                         val out = java.io.ByteArrayOutputStream()
                         val buf = ByteArray(8192)
-                        // One read past the limit is enough to know the file is too large.
-                        while (out.size() <= HostListFormat.MAX_BYTES) {
+                        // As far as a settings backup may go: whichever it is is told from the whole file.
+                        while (out.size() <= SettingsFormat.MAX_BYTES) {
                             val n = input.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)
@@ -146,6 +162,11 @@ class HostImporter(
             }
             if (bytes == null) {
                 _step.value = HostImportStep.Source(problem = ImportProblem(ImportProblem.Kind.NotJson))
+                return@launch
+            }
+            // A settings backup names its own format; it carries a host list too, so it is looked for first.
+            if (SettingsFormat.mentionsFormat(String(bytes, Charsets.UTF_8))) {
+                handOver { toBackupFile(uri) }
                 return@launch
             }
             plan(HostListFormat.parse(bytes), ImportFrom.File)
@@ -473,7 +494,7 @@ internal fun HostImportSheet(step: HostImportStep, connected: List<SavedHost>, i
 
 /** One host of the plan: its name and status, what changes, its host key, and the key it gets. */
 @Composable
-internal fun PlannedRow(host: PlannedHost, confirmed: Boolean, held: Boolean, onConfirm: (Boolean) -> Unit) {
+internal fun PlannedRow(host: PlannedHost, confirmed: Boolean, held: Boolean, credentialsFromBackup: Boolean = false, onConfirm: (Boolean) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(host.imported.name, color = Colors.ink, fontSize = TextStyles.body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -523,7 +544,9 @@ internal fun PlannedRow(host: PlannedHost, confirmed: Boolean, held: Boolean, on
                 if (held) Text(stringResource(R.string.import_key_held), color = Colors.muted, fontSize = TextStyles.label)
             }
         }
-        if (host.needsKey) {
+        if (credentialsFromBackup) {
+            Text(stringResource(R.string.backup_host_signs_in), color = Colors.muted, fontSize = TextStyles.label)
+        } else if (host.needsKey) {
             Text(stringResource(R.string.import_new_key, host.imported.commentForKey), color = Colors.muted, fontSize = TextStyles.label)
         }
     }

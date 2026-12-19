@@ -151,6 +151,12 @@ sends with the window, so a pane that spans two rows is drawn that way.
   host key is replaced only when that host is confirmed on its own. Each new SSH host gets a key of
   its own, shown afterwards as `authorized_keys` lines and JSON to install. Export hosts writes or
   shares the same file from the phone's SSH hosts, never a password or a key.
+- **Back up settings.** Settings › General › Backup writes or shares one `rexpocket-settings/1` file
+  with the appearance, terminal font and key bar, gestures, Security, notification and background
+  choices, the Home view and the hosts, and reads one back (pick it, paste it, or open it with "Open
+  with"). SSH passwords and keys go in only when you set a passphrase, sealed with AES-256-GCM under
+  a key from PBKDF2; without it the file holds no secret. The review shows each change before
+  anything is written, and names the parts of a file from another build that this one does not restore.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:

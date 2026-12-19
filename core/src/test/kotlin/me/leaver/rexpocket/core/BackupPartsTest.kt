@@ -1,0 +1,183 @@
+package me.leaver.rexpocket.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The parts of a settings backup beyond the first version's - the key bar, the gestures, the
+ * terminal font and Security - written and read back the same, and a file from before them still
+ * read as it was.
+ */
+class BackupPartsTest {
+    private val ssh = ExportedHost("agents", ImportAddress("me", "agents.example.com", 22, true), null, null)
+
+    /** A bar nobody has by default: a key moved, one taken off, Shift put on, a group of its own. */
+    private val arrangement = KeyArrangement()
+        .moveTo(BarKey.Tab, 0)
+        .remove(BarKey.Slash)
+        .add(BarKey.Shift)
+        .addGroup("Git")
+        .let { a -> a.addToGroup(a.groups.last().id, BarKey.Escape).addToGroup(a.groups.last().id, BarKey.Tab) }
+        .addPreset(KeyPreset.entries.first { it != KeyPreset.Fn })
+
+    private val gestures = GestureSettings(
+        tap = TapAction.Toggle,
+        doubleTap = DoubleTapAction.Nothing,
+        longPress = LongPressAction.FullScreen,
+        waitForDoubleTap = true,
+        doubleTapMs = 250,
+        longPressMs = 700,
+    )
+
+    private val snapshot = SettingsSnapshot(
+        terminalFontScale = 1.1f,
+        terminalFont = "jetbrains-nerd",
+        keyBar = KeyBarPrefs(always = true, ctrlC = CtrlCKey.Hold, arrangement = arrangement),
+        gestures = gestures,
+        security = SecurityPrefs(lock = true, lockAfterSeconds = 300, blockScreenshots = true),
+        hosts = listOf(ssh),
+    )
+
+    private fun parsed(text: String): SettingsBackup = when (val p = SettingsFormat.parse(text)) {
+        is SettingsParse.Parsed -> p.backup
+        is SettingsParse.Failed -> throw AssertionError("refused: ${p.problem}")
+    }
+
+    private fun problem(text: String): SettingsProblem = when (val p = SettingsFormat.parse(text)) {
+        is SettingsParse.Parsed -> throw AssertionError("expected a refusal")
+        is SettingsParse.Failed -> p.problem
+    }
+
+    @Test
+    fun thePartsRoundTrip() {
+        val b = parsed(SettingsFormat.write(snapshot).text)
+        assertEquals("jetbrains-nerd", b.terminalFont)
+        assertEquals(true, b.keyBar!!.always)
+        assertEquals(CtrlCKey.Hold, b.keyBar!!.ctrlC)
+        assertEquals(arrangement, b.keyBar!!.arrangement)
+        assertEquals(gestures, b.gestures)
+        assertEquals(SecurityPrefs(lock = true, lockAfterSeconds = 300, blockScreenshots = true), b.security)
+
+        // Read back onto the phone it came from, none of them is a change.
+        val current = CurrentSettings(
+            terminalFontScale = 1.1f,
+            terminalFont = "jetbrains-nerd",
+            keyBarAlways = true,
+            ctrlC = CtrlCKey.Hold,
+            keyArrangement = arrangement,
+            gestures = gestures,
+            security = SecurityPrefs(lock = true, lockAfterSeconds = 300, blockScreenshots = true),
+        )
+        assertEquals(emptyList<SettingChange>(), settingChanges(b, current, ImportPlan(emptyList())))
+        // Onto a fresh phone, each is.
+        val keys = settingChanges(b, CurrentSettings(), ImportPlan(emptyList())).map { it.key }.toSet()
+        assertTrue(
+            keys.containsAll(
+                listOf(
+                    SettingKey.TerminalFont, SettingKey.KeyBarAlways, SettingKey.CtrlC, SettingKey.KeyArrangement,
+                    SettingKey.Gestures, SettingKey.AppLock, SettingKey.LockAfter, SettingKey.BlockScreenshots,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun theDefaultsRoundTripToo() {
+        val defaults = SettingsSnapshot(
+            terminalFont = "system",
+            keyBar = KeyBarPrefs(always = false, ctrlC = CtrlCKey.Tap, arrangement = KeyArrangement()),
+            gestures = GestureSettings(),
+            security = SecurityPrefs(),
+        )
+        val b = parsed(SettingsFormat.write(defaults).text)
+        assertEquals(KeyArrangement(), b.keyBar!!.arrangement)
+        assertEquals(GestureSettings(), b.gestures)
+        assertEquals(SecurityPrefs(), b.security)
+        assertEquals(emptyList<SettingChange>(), settingChanges(b, CurrentSettings(), ImportPlan(emptyList())))
+    }
+
+    /** A backup as an early build wrote it: no key bar, gestures or Security, and hosts with `uri` alone. */
+    @Test
+    fun aBackupFromBeforeThePartsStillLoads() {
+        val old = """
+            {
+              "format": "rexpocket-settings/1",
+              "appearance": { "app": "dark", "terminal": "app", "text": "115" },
+              "terminal": { "fontScale": 1.2 },
+              "notifications": { "waiting": true, "failed": true, "done": true, "messages": true, "bells": false, "vibrate": true },
+              "background": { "enabled": false },
+              "home": { "filter": "NeedsYou", "hostOrder": ["agents", "Desk mac"] },
+              "hosts": {
+                "format": "rexpocket-hosts/1",
+                "hosts": [
+                  { "name": "agents", "uri": "ssh://me@100.92.1.2:22", "dnsUri": "ssh://me@agents.example.ts.net:22", "hostKeyFingerprint": null, "keyComment": "rexpocket:agents" },
+                  { "name": "Desk mac", "uri": null, "dnsUri": "ws://desk.local:7297", "hostKeyFingerprint": null, "keyComment": null }
+                ]
+              }
+            }
+        """.trimIndent()
+        val b = parsed(old)
+        assertEquals(1.2f, b.terminalFontScale!!, 0.0001f)
+        assertNull(b.terminalFont)
+        assertNull(b.keyBar)
+        assertNull(b.gestures)
+        assertNull(b.security)
+        assertEquals(listOf(ImportAddress("me", "100.92.1.2", 22, true)), b.hosts[0].fallbacks)
+        assertTrue(b.notRestored.isEmpty())
+        // A file without the later parts changes none of them.
+        val keys = settingChanges(b, CurrentSettings(keyBarAlways = true, gestures = gestures), ImportPlan(emptyList())).map { it.key }
+        assertFalse(SettingKey.Gestures in keys || SettingKey.KeyBarAlways in keys || SettingKey.AppLock in keys || SettingKey.TerminalFont in keys)
+    }
+
+    @Test
+    fun aKeyANewerAppAddedIsKeptAndABadValueIsRefused() {
+        val root = JSONObject(SettingsFormat.write(snapshot).text)
+        root.getJSONObject("keyBar").getJSONArray("order").put("teleport")
+        val b = parsed(root.toString())
+        // The key is kept where it was stored but is neither listed nor drawn: the bar is the same.
+        assertTrue(b.keyBar!!.arrangement!!.storedOrder().split(',').contains("teleport"))
+        for (pill in Pill.entries) assertEquals(arrangement.listed(pill), b.keyBar!!.arrangement!!.listed(pill))
+
+        fun with(edit: JSONObject.() -> Unit): SettingsProblem = problem(JSONObject(SettingsFormat.write(snapshot).text).apply(edit).toString())
+        assertEquals("keyBar.ctrlC", with { getJSONObject("keyBar").put("ctrlC", "hidden") }.field)
+        assertEquals("keyBar.always", with { getJSONObject("keyBar").put("always", "yes") }.field)
+        assertEquals("keyBar.groups[1].id", with { getJSONObject("keyBar").getJSONArray("groups").getJSONObject(0).put("id", "Not An Id") }.field)
+        assertEquals("keyBar.order[1]", with { getJSONObject("keyBar").put("order", JSONArray().put(5)) }.field)
+        assertEquals("gestures.tap", with { getJSONObject("gestures").put("tap", "spin") }.field)
+        assertEquals("gestures.doubleTapMs", with { getJSONObject("gestures").put("doubleTapMs", 5) }.field)
+        assertEquals("security.lockAfterSeconds", with { getJSONObject("security").put("lockAfterSeconds", 42) }.field)
+        assertEquals("security.lock", with { getJSONObject("security").put("lock", 1) }.field)
+        assertEquals("terminal.font", with { getJSONObject("terminal").put("font", "../../etc") }.field)
+    }
+
+    @Test
+    fun anExportSaysWhyEachHostWasLeftOut() {
+        val hosts = listOf(
+            ExportedHost("agents", ImportAddress("me", "a.example.com", 22, true), null, null),
+            ExportedHost("Agents", ImportAddress("me", "b.example.com", 22, true), null, null),
+            ExportedHost("My Mac", ImportAddress("me", "mac.example.com", 22, true), null, null),
+            ExportedHost("desk", ImportAddress(null, "desk.local", 7297, true), null, null),
+        )
+        val list = HostListFormat.write(hosts)
+        assertEquals(listOf("agents"), list.written)
+        assertEquals(HostListExport.Reason.SameName, list.reasons["Agents"])
+        assertEquals(HostListExport.Reason.BadName, list.reasons["My Mac"])
+        assertEquals(HostListExport.Reason.NotSsh, list.reasons["desk"])
+        // A backup takes Rex ports and Rex's names: only the second "agents" is left out, and says so.
+        val backup = SettingsFormat.write(SettingsSnapshot(hosts = hosts))
+        assertEquals(listOf("agents", "My Mac", "desk"), backup.hosts)
+        assertEquals(listOf("Agents"), backup.left)
+        assertEquals(HostListExport.Reason.SameName, backup.reasons["Agents"])
+    }
+
+    @Test
+    fun theFileCarriesNoSecretOfThePhone() {
+        val text = SettingsFormat.write(snapshot).text
+        for (word in listOf("authKey", "setupKey", "nodeKey", "PRIVATE", "password")) assertFalse(word, text.contains(word, ignoreCase = true))
+    }
+}
