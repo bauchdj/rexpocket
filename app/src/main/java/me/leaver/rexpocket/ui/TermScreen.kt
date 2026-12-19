@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -94,6 +95,7 @@ import kotlin.math.roundToInt
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BlockInfo
 import me.leaver.rexpocket.core.DirListing
+import me.leaver.rexpocket.core.ClosedPane
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
@@ -246,7 +248,8 @@ internal fun TermScreen(
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) onAttach(uri)
+        // A pane that closed while the picker was up: the view behind its note is not where the file goes.
+        if (uri != null && state.closed == null) onAttach(uri)
     }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var gridTabActions by remember { mutableStateOf<TabActionTarget?>(null) }
@@ -263,8 +266,11 @@ internal fun TermScreen(
     var keyboard by remember { mutableStateOf<TerminalImeView?>(null) }
     SideEffect { keyboard?.setKeyModifiers(mods.any) }
     val view = state.view
-    val tab = view?.activeWindow()
-    val focused = view?.focusedBlock()
+    // The pane on screen was closed elsewhere. The view has moved on to what Rex shows instead, but
+    // that is held back behind a note - no pane, no keys, no tab - until the person chooses it.
+    val closed = state.closed?.takeIf { view != null && it.sessionId == view.sessionId }
+    val tab = if (closed != null) null else view?.activeWindow()
+    val focused = if (closed != null) null else view?.focusedBlock()
     val status = focused?.let { state.blockStatus[it.id] }
     val panes = tab?.blocks.orEmpty()
 
@@ -322,6 +328,7 @@ internal fun TermScreen(
 
     /** Puts what the clipboard holds into the program, where a key on the bar or the menu asks for it. */
     fun pasteClipboard() {
+        if (closed != null) return
         if (!paneInput.paste(clipboard(context))) {
             toast(context, context.getString(R.string.toast_clipboard_empty))
         }
@@ -377,6 +384,7 @@ internal fun TermScreen(
     }
 
     fun toggleCompose() {
+        if (closed != null && !composeOpen) return
         if (composeOpen) {
             composeOpen = false
         } else {
@@ -436,7 +444,7 @@ internal fun TermScreen(
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
     // navigation bar covers the pane, and moving by more would hide rows off the top for nothing.
     val hardwareKeys = rememberHardwareKeyboard()
-    val dock = keyBarShown(hardwareKeys, keyBarWithKeyboard)
+    val dock = keyBarShown(hardwareKeys, keyBarWithKeyboard) && closed == null
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
@@ -486,7 +494,16 @@ internal fun TermScreen(
             // The pane sits on its own paper: white in the day, the page at night, edge to edge, the
             // way a terminal fills the screen. Banners float over it so they never resize the PTY.
             Box(Modifier.weight(1f).fillMaxWidth().background(Colors.terminal).clipToBounds()) {
-                key(activeSessionId, shown) {
+                if (closed != null && view != null) {
+                    ClosedPaneNote(
+                        closed = closed,
+                        next = view.activeWindow()?.let { tabTitle(view, it, state).text },
+                        onShowNext = { onAct { leaveClosedPane() } },
+                        onNewTab = { onNewTab(view.sessionId) },
+                        onSessions = onBack.takeIf { !embedded },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else key(activeSessionId, shown) {
                     TerminalPane(
                         blockId = shown.orEmpty(),
                         feeds = watchPane,
@@ -534,7 +551,7 @@ internal fun TermScreen(
                 ) {
                     TermBanner(state, onRetry = onRetry, onDismiss = onDismissNotice)
                     OtherHolderNotice(
-                        visible = state.phase == Phase.Live && !state.owning,
+                        visible = state.phase == Phase.Live && !state.owning && closed == null,
                         onClick = { onAct { takeOver() } },
                     )
                 }
@@ -599,7 +616,7 @@ internal fun TermScreen(
                             )
                         }
                     }
-                } else if (!showKeyBar) {
+                } else if (!showKeyBar && closed == null) {
                     // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -735,7 +752,7 @@ internal fun TermScreen(
                 Group {
                     SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { sheet = Sheet.CommandPalette }
                     SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { pasteClipboard() }
-                    if (upload?.running != true) {
+                    if (upload?.running != true && closed == null) {
                         SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { filePicker.launch("*/*") }
                     }
                 }
@@ -806,14 +823,14 @@ internal fun TermScreen(
                     ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
                 )
                 add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { pasteClipboard() })
-                if (focused != null) {
+                if (focused != null && closed == null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, keywords = "copy output terminal text scrollback clipboard") { copyOutput() })
                     add(PaletteCommand(termGroup, stringResource(R.string.menu_share_output), icon = R.drawable.ic_share, keywords = "share output terminal text scrollback send") { shareOutput() })
                 }
-                if (upload?.running != true) {
+                if (upload?.running != true && closed == null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
                 }
-                if (focused != null) {
+                if (focused != null && closed == null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.insert_path), icon = R.drawable.ic_folder, keywords = "insert path folder directory browse cd file list_dir") { sheet = Sheet.InsertPath })
                 }
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { termSession?.scroll(-100_000) })
@@ -826,7 +843,7 @@ internal fun TermScreen(
                     add(PaletteCommand(termGroup, stringResource(R.string.palette_font_smaller), icon = R.drawable.ic_remove, keywords = "smaller decrease text font size zoom") { setTabScale(TextScale.smaller(tabScale)) })
                     add(PaletteCommand(termGroup, stringResource(R.string.palette_font_reset), icon = R.drawable.ic_text_fields, keywords = "reset default text font size zoom") { resetTabScale() })
                 }
-                if (state.phase == Phase.Live) {
+                if (state.phase == Phase.Live && closed == null) {
                     add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
                         if (state.owning) onAct { releasePane() } else onAct { takeOver() }
                     })
@@ -1532,6 +1549,65 @@ private fun uploadText(status: UploadStatus): String = when (status.phase) {
     UploadPhase.Uncertain -> stringResource(R.string.upload_uncertain)
     UploadPhase.Failed -> stringResource(R.string.upload_failed, status.name)
     UploadPhase.Canceled -> stringResource(R.string.upload_canceled)
+}
+
+/**
+ * In place of a pane that was closed elsewhere: what happened, in calm words, and where to go next -
+ * the tab Rex shows now, a new tab when the session has none left, or back to the sessions.
+ */
+@Composable
+private fun ClosedPaneNote(
+    closed: ClosedPane,
+    /** The title of the tab the session shows now; null when it has no tab left. */
+    next: String?,
+    onShowNext: () -> Unit,
+    onNewTab: () -> Unit,
+    /** Null where the list already stands beside the pane. */
+    onSessions: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Glyph(R.drawable.ic_close, Colors.muted, size = 36.dp)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(if (closed.tabClosed) R.string.closed_tab_title else R.string.closed_pane_title),
+            color = Colors.ink,
+            fontSize = TextStyles.title,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 360.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        val exit = closed.exit
+        Text(
+            when {
+                exit == null -> stringResource(R.string.closed_body_elsewhere)
+                exit.code >= 0 -> stringResource(R.string.closed_body_exited, exit.code)
+                // No code: a signal ended it, and Rex says which.
+                else -> stringResource(R.string.closed_body_ended, exit.error ?: "-1")
+            },
+            color = Colors.muted,
+            fontSize = TextStyles.label,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 360.dp),
+        )
+        Spacer(Modifier.height(24.dp))
+        Column(Modifier.widthIn(max = 360.dp)) {
+            if (next != null) {
+                PrimaryButton(stringResource(R.string.closed_show, next), onClick = onShowNext)
+            } else {
+                PrimaryButton(stringResource(R.string.menu_new_tab), onClick = onNewTab)
+            }
+            if (onSessions != null) {
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton(stringResource(R.string.closed_sessions), onClick = onSessions)
+            }
+        }
+    }
 }
 
 /**

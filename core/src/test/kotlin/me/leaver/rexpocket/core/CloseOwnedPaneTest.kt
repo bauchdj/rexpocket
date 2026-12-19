@@ -1084,7 +1084,7 @@ class CloseOwnedPaneTest {
     }
 }
 
-private class FakeRexForClose(
+internal class FakeRexForClose(
     private val sendBlockClosedEvent: Boolean,
     initialSessions: Map<String, List<String>> = mapOf("session:1" to listOf("block:1", "block:2")),
     transientDisownErrors: Int = 0,
@@ -1215,6 +1215,28 @@ private class FakeRexForClose(
                 .put("payload", JSONObject().put("type", "session_destroyed")
                     .put("payload", JSONObject().put("session_id", sid))).toString())
         }
+    }
+
+    /**
+     * Closes a pane the way the desktop does: its data stream ends with 4000 and the phone is told.
+     * With [exitCode] the pane's program is said to have exited first, as Rex does.
+     */
+    fun closeFromDesktop(sid: String, blockId: String, exitCode: Int? = null) {
+        liveBlocks[sid]?.remove(blockId)
+        phoneClaims -= blockId
+        owners.remove(blockId)
+        revision.incrementAndGet()
+        if (exitCode != null) exitFromDesktop(sid, blockId, exitCode)
+        dataSockets.forEach { it.close(4000, "block closed") }
+        dataSockets.clear()
+        broadcast(listOf(sessionEvent(sid, "block_closed", JSONObject().put("block_id", blockId))))
+    }
+
+    /** Tells the phone a pane's program exited, the way Rex does. */
+    fun exitFromDesktop(sid: String, blockId: String, exitCode: Int) {
+        val event = JSONObject().put("block_id", blockId).put("name", "child_exited")
+            .put("payload", JSONObject().put("exit_code", exitCode).put("error", "exit status $exitCode"))
+        broadcast(listOf(sessionEvent(sid, "block_event", event)))
     }
 
     fun reportProgramStatus(sid: String, block: String, state: String) {

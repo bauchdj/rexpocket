@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.ui
 
 import me.leaver.rexpocket.core.BlockInfo
+import me.leaver.rexpocket.core.ClosedPane
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SessionView
@@ -118,6 +119,30 @@ class TerminalRouteTest {
             phase = Phase.Live,
             activeSessionId = "session:1",
             view = view("session:1", emptyList()),
+        )
+        assertTrue(shouldLeaveTerminal(state))
+    }
+
+    @Test
+    fun `stays on terminal while the note for a closed pane is up, even with no pane left`() {
+        val state = PocketState(
+            phase = Phase.Live,
+            activeSessionId = "session:1",
+            view = view("session:1", emptyList()),
+            closed = ClosedPane("session:1", "block:1", tabClosed = true),
+        )
+        assertFalse(shouldLeaveTerminal(state))
+        // Once the person leaves the note there is nothing to show, as before.
+        assertTrue(shouldLeaveTerminal(state.copy(closed = null)))
+    }
+
+    @Test
+    fun `a note for another session does not keep the terminal open`() {
+        val state = PocketState(
+            phase = Phase.Live,
+            activeSessionId = "session:1",
+            view = view("session:1", emptyList()),
+            closed = ClosedPane("session:2", "block:9", tabClosed = false),
         )
         assertTrue(shouldLeaveTerminal(state))
     }
