@@ -145,6 +145,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val tailscaleStatus: StateFlow<TailscaleStatus> = connections.tailscaleStatus
     val hostStates: StateFlow<Map<String, PocketState>> = connections.states
     val tailnetPaths: StateFlow<Map<String, TailnetPath>> = connections.paths
+    val hostTester = HostTester(viewModelScope) { host -> connections.checkRoute(host) }
     private val _selectedHostId = MutableStateFlow<String?>(null)
     private val selectedConnection: HostConnection? get() = connections[_selectedHostId.value]
     val host: SavedHost? get() = selectedConnection?.target

@@ -15,7 +15,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +57,7 @@ internal fun HostDialog(
     initial: SavedHost?,
     tailscale: TailscaleSettings,
     existingHosts: List<SavedHost> = emptyList(),
+    tester: HostTester,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -114,10 +117,15 @@ internal fun HostDialog(
     val user = parsed?.sshUser?.takeIf { it.isNotBlank() } ?: sshUser.trim()
     val sameSshHost = initial != null && initial.viaSsh && parsed != null &&
         initial.host == parsed.host && initial.port == parsed.port && initial.sshUser == user
+    // A host key the person trusted in Test connection, for this account, machine and port only:
+    // Save keeps it as the pinned key. Nothing is written before Save.
+    var trusted by remember(parsed?.host, parsed?.port, user) { mutableStateOf<String?>(null) }
     // Forget host key: Save writes none, and the next connection asks to trust the key it is shown.
     var forgotten by remember(parsed?.host, parsed?.port, user) { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
-    val pinned = if (sameSshHost && !forgotten) initial.sshHostKey else ""
+    val pinned = trusted ?: if (sameSshHost && !forgotten) initial.sshHostKey else ""
+    // The way to the host: through the app's own tailnet node, or the phone's own network.
+    val viaTailnet = parsed != null && tailnetRoute(parsed.viaTailscale, tailscale.mode, tailscale.enabled) != TailnetRoute.Direct
     val identityReady = !ssh || (user.isNotBlank() && (!useKey || privateKey.isNotBlank()))
     val canSave = parsed != null && identityReady
     val needsTailnetSignIn = parsed != null &&
@@ -325,6 +333,24 @@ internal fun HostDialog(
                 if (parsed?.plaintext == true && !ssh) {
                     Text(stringResource(R.string.field_plaintext_warning), color = Colors.amber, fontSize = TextStyles.label)
                 }
+                // A report is for what was typed when it ran: an edit since makes it stale.
+                val report by tester.report.collectAsState()
+                DisposableEffect(tester) { onDispose { tester.clear() } }
+                val target = parsed?.let { savedHost(viaTailscale = it.viaTailscale) }?.checkTarget(viaTailnet = viaTailnet)
+                LaunchedEffect(target) { if (tester.tested != null && tester.tested != target) tester.clear() }
+                HostCheckPanel(
+                    report = report,
+                    running = report?.finished == false,
+                    enabled = canSave && target != null,
+                    pinned = (if (sameSshHost && !forgotten) initial.sshHostKey else null)?.ifBlank { null },
+                    trusted = trusted,
+                    onRun = { target?.let(tester::start) },
+                    onCancel = tester::cancel,
+                    onTrust = { key ->
+                        trusted = key
+                        target?.let { tester.start(it.copy(hostKey = key)) }
+                    },
+                )
                 // Scanning fills the address field the form above is for, so it follows the typed way, after an "or".
                 if (initial == null) {
                     OrDivider(stringResource(R.string.host_or))
@@ -353,6 +379,7 @@ internal fun HostDialog(
                 TextButton(onClick = {
                     confirmForget = false
                     forgotten = true
+                    trusted = null
                 }) { Text(stringResource(R.string.ssh_host_key_forget), color = Colors.danger) }
             },
             dismissButton = {

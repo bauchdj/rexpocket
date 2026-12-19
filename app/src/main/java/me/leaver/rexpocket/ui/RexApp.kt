@@ -336,6 +336,7 @@ fun RexPocketApp(model: RexViewModel) {
                 initial = editing,
                 tailscale = tailscale,
                 existingHosts = hosts,
+                tester = model.hostTester,
                 onDismiss = { creatingHost = false; editingHost = null },
                 onDelete = editingHost?.let { host -> { model.deleteHost(host.id); creatingHost = false; editingHost = null } },
                 onSave = {
