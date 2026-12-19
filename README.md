@@ -144,8 +144,12 @@ reaches the server through the machine's own SSH daemon. How the transport works
    - The menu holds Send a file, Paste, Split below, Rename session and End session. The `+` beside
      the pane bar splits the pane you are on to its right; a long press on a pane pill renames or
      closes that pane.
-5. **On the home screen,** the eye keeps only the tabs with a program working or waiting, and
-   search filters hosts, sessions and tabs.
+5. **On the home screen,** the chips under the top edge pick the list: All is every host with its
+   sessions and tabs; Activity lists what the programs on connected hosts report, by priority or
+   by session (Include idle tabs adds the quiet ones); Needs you keeps what is blocked, failed or
+   done and not seen yet; Working keeps what is running. A row names its state in colour and in
+   words. Press and hold a tab for its sheet: Open, Mark as seen (undone from the message that
+   follows), and Status details, which you can copy. Search filters hosts, sessions and tabs.
 6. **Background alerts:** Settings › General › Background alerts, and allow notifications. A quiet
    notification shows while the app watches; its **Stop** turns alerts off. Alerts stay on after the
    app is swiped away, and come back, with the hosts that were connected, after Android restarts

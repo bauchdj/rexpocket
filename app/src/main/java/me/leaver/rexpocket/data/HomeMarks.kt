@@ -6,9 +6,9 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 /**
- * What the home keeps of its own, in a file of its own: which done and failed panes were seen. A
- * seen mark is by host and pane, and holds the report it was for (`seenStamp`), so a new report of
- * the pane is news again.
+ * What the home keeps of its own, in a file of its own: which done and failed panes were seen, and
+ * the filter it shows. A seen mark is by host and pane, and holds the report it was for
+ * (`seenStamp`), so a new report of the pane is news again.
  */
 class HomeMarks(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("home_marks", Context.MODE_PRIVATE)
@@ -44,8 +44,28 @@ class HomeMarks(context: Context) {
     @Synchronized
     fun forget(hostId: String) = prune(hostId) { false }
 
+    /** The Activity view's arrangement: by session (true) or by priority. */
+    fun activityBySession(): Boolean = prefs.getBoolean(KEY_BY_SESSION, false)
+
+    /** The Activity view's Include idle: idle tabs always, not only until seen. */
+    fun activityIncludeIdle(): Boolean = prefs.getBoolean(KEY_INCLUDE_IDLE, false)
+
+    fun setActivity(bySession: Boolean, includeIdle: Boolean) {
+        prefs.edit().putBoolean(KEY_BY_SESSION, bySession).putBoolean(KEY_INCLUDE_IDLE, includeIdle).apply()
+    }
+
+    /** The home's filter, by name: All, Activity, NeedsYou or Running. */
+    fun filter(): String? = prefs.getString(KEY_FILTER, null)
+
+    fun setFilter(name: String) {
+        prefs.edit().putString(KEY_FILTER, name).apply()
+    }
+
     companion object {
         private const val KEY_SEEN = "seen"
+        private const val KEY_FILTER = "filter"
+        private const val KEY_BY_SESSION = "activity.bySession"
+        private const val KEY_INCLUDE_IDLE = "activity.includeIdle"
 
         fun key(hostId: String, blockId: String) = "$hostId/$blockId"
     }

@@ -159,6 +159,22 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** Puts the seen marks back as [previous] had them: Mark as seen's Undo. */
     fun restoreSeen(previous: Map<String, String?>) = connections.marks.restore(previous)
 
+    /** The home's filter: All, Activity, Needs you or Running, kept for the next start. */
+    val homeFilter = MutableStateFlow(HomeFilter.of(connections.marks.filter()))
+
+    /** The Activity view's arrangement and Include idle, kept for the next start. */
+    val activityPrefs = MutableStateFlow(ActivityPrefs(connections.marks.activityBySession(), connections.marks.activityIncludeIdle()))
+
+    fun setActivityPrefs(prefs: ActivityPrefs) {
+        connections.marks.setActivity(prefs.bySession, prefs.includeIdle)
+        activityPrefs.value = prefs
+    }
+
+    fun setHomeFilter(filter: HomeFilter) {
+        connections.marks.setFilter(filter.name)
+        homeFilter.value = filter
+    }
+
     private val _selectedHostId = MutableStateFlow<String?>(null)
     private val selectedConnection: HostConnection? get() = connections[_selectedHostId.value]
     val host: SavedHost? get() = selectedConnection?.target
@@ -591,6 +607,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun openTabOn(target: SavedHost, sessionId: String, windowId: String) =
         enterSession(target, Opening.Existing(target.id, sessionId, windowId)) {
             openSession(sessionId, store.lastPane(target.id, sessionId), windowId)
+        }
+
+    /** Opens one pane of a tab: an activity row opens the pane whose program reported, not the tab's other pane. */
+    fun openPaneOn(target: SavedHost, sessionId: String, windowId: String, blockId: String) =
+        enterSession(target, Opening.Existing(target.id, sessionId, windowId)) {
+            openSession(sessionId, blockId, windowId)
         }
 
     fun newTabOn(target: SavedHost, sessionId: String) =
