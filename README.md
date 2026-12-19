@@ -68,6 +68,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Insert path.** Browse the folders of the computer from where the pane's program is, from the
   menu or the command palette, and tap a file or folder to type its path at the cursor, quoted for
   a shell. Nothing runs until you press Return.
+- **`rex open` on the desk opens on the phone.** `rex open <url|file>` at the computer, aimed at
+  this phone, opens a web or mail link in the phone's own app for it, or fetches the file from the
+  computer (up to 100 MiB) and opens it in the viewer the phone has for its type. Nothing opens
+  unless RexPocket is in front on an unlocked phone; anything else is refused, and Rex says why.
 - **Themes.** Six terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light
   and Tokyo Night - in Settings → Themes, each listed with the background and cursor it brings.
   Auto follows the design mode, so the pane turns with the rest of the app.

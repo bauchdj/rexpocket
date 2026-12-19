@@ -38,6 +38,7 @@ import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.BellMove
 import me.leaver.rexpocket.core.ClientInfo
+import me.leaver.rexpocket.core.ClientOpen
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.HostBackground
@@ -97,6 +98,8 @@ internal class Connections private constructor(private val app: Application) {
 
     /** Which done and failed panes were seen, by host and pane; the home and the alerts read it. */
     val marks = HomeMarks(app)
+    /** Opens what `rex open` on the desk sends, from the screen that is in front. */
+    internal val clientOpener = AndroidClientOpen(app)
     private val nodes = TailnetNodes.of(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val registry = HostConnectionManager(scope, teardown)
@@ -538,14 +541,22 @@ internal class Connections private constructor(private val app: Application) {
                 httpFactory = httpFactory,
                 // The SSH client also carries the transport's own reason for a failure OkHttp hides.
                 clientFactory = {
-                    if (ssh != null) RexClient.forSsh(ssh, client = clientInfo)
-                    else RexClient(httpFactory(), client = clientInfo)
+                    if (ssh != null) RexClient.forSsh(ssh, ClientOpen.API_REVISION, clientInfo)
+                    else RexClient(httpFactory(), apiRevision = ClientOpen.API_REVISION, client = clientInfo)
                 },
                 // Uploads reserve a file on their own revision-11 connection, over the same route.
                 uploadClientFactory = {
                     if (ssh != null) RexClient.forSsh(ssh, apiRevision = FileUpload.API_REVISION, client = clientInfo)
                     else RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION, client = clientInfo)
                 },
+                clientOpen = ClientOpen(
+                    endpoint = { endpoint },
+                    httpFactory = httpFactory,
+                    directory = clientOpener.directory,
+                    openUrl = clientOpener::openUrl,
+                    openFile = clientOpener::openFile,
+                    beforeOpen = clientOpener::checkCanOpen,
+                ),
                 cachedSessions = cached,
                 trace = trace,
                 dialLimiter = registry.dialLimiter,
