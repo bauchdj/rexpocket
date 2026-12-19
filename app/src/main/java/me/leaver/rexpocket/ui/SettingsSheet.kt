@@ -77,6 +77,7 @@ internal fun SettingsSheet(
     hosts: List<SavedHost>,
     hostStates: Map<String, PocketState>,
     onAddHost: () -> Unit,
+    onImportHosts: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
     tailscale: TailscaleSettings,
     tailscaleStatus: TailscaleStatus,
@@ -557,6 +558,12 @@ internal fun SettingsSheet(
                             color = Colors.accent,
                             icon = R.drawable.ic_add,
                             onClick = onAddHost,
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.import_hosts_title),
+                            color = Colors.accent,
+                            icon = R.drawable.ic_host,
+                            onClick = onImportHosts,
                         )
                     }
                 }
