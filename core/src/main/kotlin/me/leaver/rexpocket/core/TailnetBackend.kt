@@ -15,8 +15,10 @@ enum class TailnetBackend(
     val displayName: String,
     /** Whether the node signs in through a login link; one that joins with a key skips that step. */
     val signsIn: Boolean = true,
+    /** Whether it can keep several accounts, each with its own login on the phone (see [TailnetProfiles]). */
+    val accounts: Boolean = false,
 ) {
-    Tailscale("tailscale", "Tailscale"),
+    Tailscale("tailscale", "Tailscale", accounts = true),
     Netbird("netbird", "Netbird", signsIn = false),
 
     /** Netbird run by the Netbird add-on, a separate app, for the build without Netbird built in. */

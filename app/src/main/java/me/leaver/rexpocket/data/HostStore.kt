@@ -28,6 +28,8 @@ data class SavedHost(
     val plaintext: Boolean,
     /** Reach this host through the built-in Tailscale node instead of the phone's network. */
     val viaTailscale: Boolean = false,
+    /** The tailnet account it is on (TailnetProfile.id); blank follows the account that is active. */
+    val tailnetProfile: String = "",
     /** The SSH account when Rex is reached over SSH, empty when Rex listens on a port. */
     val sshUser: String = "",
     val sshPassword: String = "",
@@ -182,6 +184,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
                         port = o.optInt("port", 7297),
                         plaintext = o.optBoolean("plaintext", true),
                         viaTailscale = o.optBoolean("viaTailscale", false),
+                        tailnetProfile = o.optString("tailnetProfile", ""),
                         sshUser = o.optString("sshUser", ""),
                         sshHostKey = o.optString("sshHostKey", ""),
                         fallbacks = o.optJSONArray("fallbacks")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
@@ -605,6 +608,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
                     .put("port", h.port)
                     .put("plaintext", h.plaintext)
                     .put("viaTailscale", h.viaTailscale)
+                    .put("tailnetProfile", h.tailnetProfile)
                     .put("sshUser", h.sshUser)
                     .put("sshPassword", sealed(h.sshPassword, h.stored?.password))
                     .put("sshPrivateKey", sealed(h.sshPrivateKey, h.stored?.privateKey))

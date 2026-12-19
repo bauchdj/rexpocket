@@ -19,6 +19,7 @@ import me.leaver.rexpocket.core.parseTailnetPath
 import me.leaver.rexpocket.core.parseTailnetState
 import me.leaver.rexpocket.core.peerFor
 import me.leaver.rexpocket.diagnostics.Diagnostics
+import java.io.File
 import java.net.Authenticator
 import java.net.PasswordAuthentication
 import java.util.concurrent.ConcurrentHashMap
@@ -96,6 +97,9 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
     /** The message shown for a node that could not start. */
     protected open fun failureMessage(e: Exception): String = e.message?.ifBlank { null } ?: "$name could not start"
 
+    /** Where account [profile] keeps its login, or null for a backend that keeps no accounts. */
+    protected open fun profileDirectory(profile: String): File? = null
+
     private val _status = MutableStateFlow(TailscaleStatus())
     override val status: StateFlow<TailscaleStatus> = _status
 
@@ -126,7 +130,7 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
     @Synchronized
     override fun start(config: TailnetConfig): Int {
         running?.let {
-            if (it.sameNode(config) && node != null) {
+            if (it.sameNode(config) && it.profile == config.profile && node != null) {
                 Diagnostics.event(LOG_TAG, "$name: reusing the node on port $port (hostname=${config.hostname.ifBlank { "default" }})")
                 return port
             }
@@ -265,6 +269,16 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
     override fun stop() {
         if (node != null) Diagnostics.event(LOG_TAG, "$name: stopping the node on port $port")
         runCatching { stopLocked() }.onFailure { Diagnostics.event(LOG_TAG, "$name: stop failed: ${it.message}") }
+    }
+
+    @Synchronized
+    override fun forgetProfile(profile: String) {
+        val dir = profileDirectory(profile) ?: return
+        // Never the login of the node that runs: it is stopped first.
+        if (node != null && running?.let { profileDirectory(it.profile) } == dir) return
+        // The account's login and node key go with it; nothing of it is read or logged.
+        if (dir.exists()) dir.deleteRecursively()
+        Diagnostics.event(LOG_TAG, "$name: an account's login was removed")
     }
 
     /**

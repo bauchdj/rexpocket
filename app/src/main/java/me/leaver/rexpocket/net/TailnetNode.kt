@@ -35,6 +35,12 @@ sealed interface TailnetConfig {
     val hostname: String
 
     /**
+     * The account the node runs: its login is in a directory of its own. Blank, or the backend's
+     * key, is the first account, in the directory the app always used.
+     */
+    val profile: String get() = ""
+
+    /**
      * Whether [other] is the same node: the same settings, whatever credential it was started with.
      * A credential that was used once to join is not a reason to start the node again.
      */
@@ -49,6 +55,7 @@ data class TailscaleConfig(
     val authKey: String,
     override val hostname: String,
     val controlUrl: String = "",
+    override val profile: String = "",
 ) : TailnetConfig
 
 class TailnetException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -112,6 +119,12 @@ interface TailnetNode {
      * recover from that by itself. Off for a node that follows the network on its own.
      */
     val watched: Boolean get() = false
+
+    /**
+     * Deletes the login of account [profile], which is not running: the account was removed, or
+     * its sign-in forgotten. A node that keeps no accounts has nothing to delete.
+     */
+    fun forgetProfile(profile: String) = Unit
 }
 
 /** One backend the app can run: its [node], and whether this build can run it. */
