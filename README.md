@@ -208,7 +208,9 @@ change.
 
 ## Build
 
-Requires JDK 17, the Android SDK (platform 36) with an NDK, and python3 with curl.
+Requires JDK 17, the Android SDK (platform 36) with an NDK, and python3 with curl. The unit tests
+(`:app:testDebugUnitTest`) also need a JDK 21, which Gradle finds among those installed or through
+`JAVA_HOME_21_X64`: the Android 15 the screen tests run on under Robolectric does not run on 17.
 
 ```sh
 ./gradlew :core:test :app:assembleDebug
