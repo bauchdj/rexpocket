@@ -17,19 +17,24 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.util.Locale
 
-/** Remote opens may use only the resumed app on an unlocked phone, never a background service's context. */
+/** Remote opens may use only the resumed, unlocked app, never a background service's context. */
 internal class AndroidClientOpen(private val app: Application) {
     /** The only downloaded files the provider exposes; other cache and private files stay private. */
     val directory = File(app.cacheDir, "rex-open")
     private var activity = WeakReference<ComponentActivity>(null)
 
-    fun resumed(next: ComponentActivity) {
+    /** False while the app lock covers the app: nothing opens behind it. */
+    private var unlocked: () -> Boolean = { false }
+
+    fun resumed(next: ComponentActivity, isUnlocked: () -> Boolean) {
         activity = WeakReference(next)
+        unlocked = isUnlocked
     }
 
     fun paused(previous: ComponentActivity) {
         if (activity.get() !== previous) return
         activity.clear()
+        unlocked = { false }
     }
 
     /** Refuse remote work before downloading; dispatch still checks the foreground again. */
@@ -71,10 +76,10 @@ internal class AndroidClientOpen(private val app: Application) {
         val keyguard = app.getSystemService(KeyguardManager::class.java)
         val power = app.getSystemService(PowerManager::class.java)
         if (foreground == null || !foreground.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
-            foreground.isFinishing || foreground.isDestroyed ||
+            foreground.isFinishing || foreground.isDestroyed || !unlocked() ||
             keyguard?.isKeyguardLocked != false || keyguard?.isDeviceLocked != false || power?.isInteractive != true
         ) {
-            throw SecurityException("Open requires RexPocket in the foreground with the phone unlocked")
+            throw SecurityException("Open requires RexPocket in the foreground with the phone and app unlocked")
         }
         return foreground
     }
