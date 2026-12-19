@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -248,6 +249,27 @@ internal fun TermScreen(
     val focused = view?.focusedBlock()
     val status = focused?.let { state.blockStatus[it.id] }
     val panes = tab?.blocks.orEmpty()
+
+    // Find in the pane's scrollback: a bar over the pane, its matches drawn on it.
+    var findOpen by remember { mutableStateOf(false) }
+    var findAgain by remember { mutableIntStateOf(0) }
+    val find = remember { FindModel() }
+    FindEffects(find, findOpen && focused != null, termSession)
+
+    /** Opens Find, or puts the keys in its field again; a selection of one line is what it looks for. */
+    fun openFind() {
+        if (focused == null) return
+        val picked = termSession?.selectionText().orEmpty()
+        if (picked.isNotBlank() && '\n' !in picked) find.query = TextFieldValue(picked.trim())
+        findOpen = true
+        findAgain++
+    }
+
+    fun closeFind() {
+        findOpen = false
+        // The keys of a desk keyboard go back to the pane.
+        keyboard?.pane?.takeIf { it.hardwareKeys }?.requestFocus()
+    }
 
     /** Puts what the clipboard holds into the program, where a key on the bar or the menu asks for it. */
     fun pasteClipboard() {
@@ -461,6 +483,13 @@ internal fun TermScreen(
                     onSelect = { blockId -> if (blockId != shown) onAct { focusBlock(blockId) } },
                     modifier = Modifier.align(Alignment.TopEnd),
                 )
+                // Find, over the pane's top rows rather than taking a row from it: the program keeps
+                // its size while the person looks through what it printed.
+                if (findOpen && focused != null) {
+                    key(findAgain) {
+                        FindBar(find, onClose = ::closeFind, modifier = Modifier.align(Alignment.TopCenter))
+                    }
+                }
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
@@ -597,6 +626,7 @@ internal fun TermScreen(
                 SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
                 SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
                 if (focused != null) {
+                    SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search) { openFind() }
                     SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Pane, focused.id, focused.label)
                     }
@@ -701,6 +731,9 @@ internal fun TermScreen(
                 }
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_top), icon = R.drawable.ic_arrow_up, keywords = "scroll top") { termSession?.scroll(-100_000) })
                 add(PaletteCommand(termGroup, stringResource(R.string.command_scroll_bottom), icon = R.drawable.ic_arrow_down, keywords = "scroll bottom") { termSession?.scrollToBottom() })
+                if (focused != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.find_title), icon = R.drawable.ic_search, keywords = "find search scrollback") { openFind() })
+                }
                 if (state.phase == Phase.Live) {
                     add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
                         if (state.owning) onAct { releasePane() } else onAct { takeOver() }

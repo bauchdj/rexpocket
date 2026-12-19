@@ -371,6 +371,7 @@ internal class TerminalView(context: Context) : View(context) {
         canvas.translate(0f, -hidden)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_BACKGROUND)
         for (row in firstRow until endRow) drawBackgrounds(canvas, frame, row, columns)
+        drawMatches(canvas, frame, firstRow, endRow)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_TEXT)
         for (row in firstRow until endRow) drawText(canvas, frame, row, columns)
         drawImages(canvas, frame, images, TerminalImage.LAYER_ABOVE_TEXT)
@@ -472,6 +473,35 @@ internal class TerminalView(context: Context) : View(context) {
             }
         }
         flush()
+    }
+
+    /**
+     * Find's matches on the rows [firstRow] until [endRow] in view, under the text: each in a soft
+     * amber, the one Find is on in a strong one with an outline, so it can be told apart without
+     * colour too.
+     */
+    private fun drawMatches(canvas: Canvas, frame: TerminalFrame, firstRow: Int, endRow: Int) {
+        val found = session?.highlights ?: return
+        if (found.matches.isEmpty()) return
+        // The scrollback row that frame row 0 is.
+        val top = frame.scrollOffset - found.firstRow
+        for ((index, match) in found.matches.withIndex()) {
+            if (match.endRow < top + firstRow || match.row >= top + endRow) continue
+            val current = index == found.current
+            for (r in maxOf(match.row, top + firstRow)..minOf(match.endRow, top + endRow - 1)) {
+                val span = match.columnsOn(r, frame.columns) ?: continue
+                val y = (r - top) * cellHeight
+                fill.color = if (current) MATCH_CURRENT else MATCH
+                canvas.drawRect(x(span.first), y, x(span.last + 1), y + cellHeight, fill)
+                if (current) {
+                    stroke.color = MATCH_CURRENT_EDGE
+                    stroke.strokeWidth = density.coerceAtLeast(1f)
+                    stroke.style = Paint.Style.STROKE
+                    canvas.drawRect(x(span.first), y, x(span.last + 1), y + cellHeight, stroke)
+                    stroke.style = Paint.Style.FILL
+                }
+            }
+        }
     }
 
     private fun paintFor(flags: Int): Paint = when {
@@ -905,6 +935,10 @@ internal class TerminalView(context: Context) : View(context) {
         const val WHEEL_LINES = 3
         const val FAINT_ALPHA = 150
         const val SCROLLBAR_MS = 900L
+        /** Find's highlights: amber for every match, a deep orange with an edge for the current one. */
+        const val MATCH = 0x66FFC107
+        const val MATCH_CURRENT = 0xB3FF6D00.toInt()
+        const val MATCH_CURRENT_EDGE = 0xFFE65100.toInt()
         const val COMBINING_ACCENT = Int.MIN_VALUE
         const val DELETE = 0x7f
     }

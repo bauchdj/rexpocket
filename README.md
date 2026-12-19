@@ -56,6 +56,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   away**, since it has every key on it. Paste and attach stay in the menu.
 - **Links.** Long-press a link a program printed, or one it set as a hyperlink, to open, copy or
   share it.
+- **Find.** Search a pane's scrollback from the menu or the command palette: every match is
+  highlighted, and next and previous move the pane from one to the next.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
@@ -137,7 +139,7 @@ reaches the server through the machine's own SSH daemon. How the transport works
    - The tabs button in the header opens the session's tab grid; the session name opens the list
      of sessions.
    - Swipe left or right, or use the bar under the pane, to move between the panes of a split.
-   - The menu holds Send a file, Paste, Split below, Rename session and End session. The `+` beside
+   - The menu holds Find, Send a file, Paste, Split below, Rename session and End session. The `+` beside
      the pane bar splits the pane you are on to its right; a long press on a pane pill renames or
      closes that pane.
 5. **On the home screen,** the eye keeps only the tabs with a program working or waiting, and

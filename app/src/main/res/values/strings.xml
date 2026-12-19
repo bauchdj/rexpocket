@@ -330,6 +330,16 @@
     <string name="command_scroll_bottom">Scroll to bottom</string>
     <string name="command_switch_session">Switch session</string>
     <string name="command_tabs_overview">Tabs overview</string>
+    <string name="find_title">Find</string>
+    <string name="find_hint">Find in scrollback</string>
+    <string name="find_count">%1$d of %2$d</string>
+    <string name="find_count_many">%1$d of %2$d+</string>
+    <string name="find_none">No matches</string>
+    <string name="find_loading">Loading history…</string>
+    <string name="find_next">Next match</string>
+    <string name="find_previous">Previous match</string>
+    <string name="find_case">Match case</string>
+    <string name="find_close">Close find</string>
     <string name="rename_restore_default_hint">Leave empty to restore the default.</string>
     <string name="host_already_saved">\"%1$s\" is already in your hosts.</string>
     <string name="level_tab">Tab</string>
