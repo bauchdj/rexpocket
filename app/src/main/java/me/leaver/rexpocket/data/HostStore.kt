@@ -3,6 +3,7 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -253,10 +254,31 @@ class HostStore(context: Context) {
         prefs.edit().putBoolean(KEY_KEY_BAR_ALT, on).apply()
     }
 
-    fun keyboardDoubleTap(): Boolean = prefs.getBoolean(KEY_KEYBOARD_DOUBLE_TAP, false)
+    /**
+     * What a tap, a double tap and a long press on the terminal do, and their times. The double tap
+     * was a switch for full screen, and the keyboard's a switch of its own, before they had choices;
+     * those switches decide them until one is made, and are left in place for an older build to read.
+     */
+    fun gestures(): GestureSettings = GestureSettings.fromStored(
+        tap = prefs.getString(KEY_GESTURE_TAP, null),
+        doubleTap = prefs.getString(KEY_GESTURE_DOUBLE_TAP, null),
+        longPress = prefs.getString(KEY_GESTURE_LONG_PRESS, null),
+        waitForDoubleTap = prefs.getBoolean(KEY_GESTURE_WAIT, false),
+        doubleTapMs = prefs.getInt(KEY_GESTURE_DOUBLE_TAP_MS, 0),
+        longPressMs = prefs.getInt(KEY_GESTURE_LONG_PRESS_MS, 0),
+        legacyDoubleTapFullScreen = if (prefs.contains(KEY_DOUBLE_TAP_FULL_SCREEN)) prefs.getBoolean(KEY_DOUBLE_TAP_FULL_SCREEN, true) else null,
+        legacyKeyboardDoubleTap = if (prefs.contains(KEY_KEYBOARD_DOUBLE_TAP)) prefs.getBoolean(KEY_KEYBOARD_DOUBLE_TAP, false) else null,
+    )
 
-    fun setKeyboardDoubleTap(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_KEYBOARD_DOUBLE_TAP, enabled).apply()
+    fun setGestures(gestures: GestureSettings) {
+        prefs.edit()
+            .putString(KEY_GESTURE_TAP, gestures.tap.pref)
+            .putString(KEY_GESTURE_DOUBLE_TAP, gestures.doubleTap.pref)
+            .putString(KEY_GESTURE_LONG_PRESS, gestures.longPress.pref)
+            .putBoolean(KEY_GESTURE_WAIT, gestures.waitForDoubleTap)
+            .putInt(KEY_GESTURE_DOUBLE_TAP_MS, gestures.doubleTapMs)
+            .putInt(KEY_GESTURE_LONG_PRESS_MS, gestures.longPressMs)
+            .apply()
     }
 
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
@@ -327,6 +349,13 @@ class HostStore(context: Context) {
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
+        private const val KEY_DOUBLE_TAP_FULL_SCREEN = "double_tap_full_screen"
+        private const val KEY_GESTURE_TAP = "gesture_tap"
+        private const val KEY_GESTURE_DOUBLE_TAP = "gesture_double_tap"
+        private const val KEY_GESTURE_LONG_PRESS = "gesture_long_press"
+        private const val KEY_GESTURE_WAIT = "gesture_wait_double_tap"
+        private const val KEY_GESTURE_DOUBLE_TAP_MS = "gesture_double_tap_ms"
+        private const val KEY_GESTURE_LONG_PRESS_MS = "gesture_long_press_ms"
         private const val KEY_TAILSCALE_MODE = "tailscale_mode"
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"

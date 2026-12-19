@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
@@ -322,7 +323,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val autocorrect = MutableStateFlow(store.autocorrect())
     val keyBarShift = MutableStateFlow(store.keyBarShift())
     val keyBarAlt = MutableStateFlow(store.keyBarAlt())
-    val keyboardDoubleTap = MutableStateFlow(store.keyboardDoubleTap())
+    val gestures = MutableStateFlow(store.gestures())
     private var foreground = true
     private var tailnetJob: Job? = null
     private val tailnetMutex = Mutex()
@@ -421,9 +422,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         keyBarAlt.value = on
     }
 
-    fun setKeyboardDoubleTap(enabled: Boolean) {
-        store.setKeyboardDoubleTap(enabled)
-        keyboardDoubleTap.value = enabled
+    fun setGestures(settings: GestureSettings) {
+        store.setGestures(settings)
+        gestures.value = settings
     }
 
     fun resizeTerminalOnKeyboard(hostId: String, sessionId: String, paneId: String): Boolean =
