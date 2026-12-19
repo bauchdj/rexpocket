@@ -153,7 +153,7 @@ internal fun SessionGridSheet(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
-    ) {
+    ) { AppTextScale {
         DialogEdgeToEdge()
         SystemBarAppearance(Colors.isDark)
         Column(
@@ -358,7 +358,7 @@ internal fun SessionGridSheet(
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable

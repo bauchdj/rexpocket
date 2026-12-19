@@ -832,7 +832,7 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
                 popupPositionProvider = placement,
                 onDismissRequest = { dismiss() },
                 properties = PopupProperties(focusable = false, dismissOnClickOutside = true),
-            ) {
+            ) { AppTextScale {
                 Column(
                     Modifier.width(CHORD_GRID_WIDTH).floating(RoundedCornerShape(Radius.card))
                         .padding(CHORD_PAD)
@@ -857,7 +857,7 @@ private fun CtrlKey(latch: Latch, modifier: Modifier, onTap: () -> Unit, onChord
                         }
                     }
                 }
-            }
+            } }
         }
     }
 }
@@ -982,9 +982,11 @@ private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
                 popupPositionProvider = placement,
                 onDismissRequest = { dismiss() },
                 properties = PopupProperties(focusable = false, dismissOnClickOutside = true),
-            ) {
+            ) { AppTextScale {
                 Row(
-                    Modifier.width(CHORD_GRID_WIDTH).floating(RoundedCornerShape(Radius.card))
+                    // C-S-Tab is seven characters: the popup grows with the text so the label is not clipped.
+                    Modifier.width(CHORD_GRID_WIDTH * LocalDensity.current.fontScale.coerceAtLeast(1f))
+                        .floating(RoundedCornerShape(Radius.card))
                         .padding(CHORD_PAD)
                         .semantics { contentDescription = chordsLabel },
                     horizontalArrangement = Arrangement.spacedBy(CHORD_GAP),
@@ -1005,7 +1007,7 @@ private fun TabKey(modifier: Modifier, onTab: (String) -> Unit) {
                         }
                     }
                 }
-            }
+            } }
         }
     }
 }

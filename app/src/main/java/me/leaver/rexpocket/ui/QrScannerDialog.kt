@@ -188,7 +188,7 @@ internal fun QrScannerDialog(onAddress: (String) -> Unit, onDismiss: () -> Unit)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
+    ) { AppTextScale {
         SystemBarAppearance(Colors.isDark)
         DialogEdgeToEdge()
         val topInsetPx = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
@@ -251,7 +251,7 @@ internal fun QrScannerDialog(onAddress: (String) -> Unit, onDismiss: () -> Unit)
                 size = 42.dp,
             )
         }
-    }
+    } }
 }
 
 /** The camera dimmed around a square window, with four rounded corners marking where to hold the code. */

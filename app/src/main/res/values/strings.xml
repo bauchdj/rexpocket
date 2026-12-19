@@ -315,6 +315,8 @@
     <string name="settings_keyboard">Keyboard</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_font_size">Font size</string>
+    <string name="settings_text_size">Text size</string>
+    <string name="settings_text_size_hint">The terminal keeps its own size</string>
     <string name="settings_search_hint">Search settings</string>
     <string name="theme_auto">Auto</string>
     <string name="theme_merino_light">Merino Light</string>
