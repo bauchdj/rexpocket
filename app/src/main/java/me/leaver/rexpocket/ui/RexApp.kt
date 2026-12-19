@@ -104,6 +104,7 @@ fun RexPocketApp(model: RexViewModel) {
     val updateChannel by model.updateChannel.collectAsState()
     val security by model.security.collectAsState()
     val authenticate = rememberDeviceAuthenticator()
+    val share by model.share.collectAsState()
     val context = LocalContext.current
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -338,6 +339,18 @@ fun RexPocketApp(model: RexViewModel) {
                     updateTapped(offered)
                 },
                 onLater = { offeredOnce = offeredOnce + offerKey },
+            )
+        }
+        share?.let { offer ->
+            ShareSheet(
+                offer = offer,
+                hosts = hosts,
+                states = hostStates,
+                onSend = model::sendShare,
+                onChoose = model::chooseShareTarget,
+                onPick = model::shareTo,
+                onConnect = model::shareConnect,
+                onCancel = model::cancelShare,
             )
         }
         if (fontSettingsOpen) {

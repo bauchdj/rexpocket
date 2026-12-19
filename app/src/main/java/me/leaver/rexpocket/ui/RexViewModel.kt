@@ -22,6 +22,7 @@ import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.HostLink
+import me.leaver.rexpocket.core.NotReadyException
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.update
 import me.leaver.rexpocket.core.TerminalFeed
 import me.leaver.rexpocket.core.UpdateChannel
+import me.leaver.rexpocket.core.UploadPhase
 import me.leaver.rexpocket.core.toProblem
 import me.leaver.rexpocket.data.CachedHome
 import me.leaver.rexpocket.data.ClipboardReadPolicy
@@ -76,6 +78,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -718,6 +721,92 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     /** An alert link this install cannot check: the home, which the activity's toast explains. */
     fun alertExpired() = showHome()
 
+    private val _share = MutableStateFlow<ShareOffer?>(null)
+
+    /** What another app shared, waiting for the person to send it to a pane or cancel. */
+    val share: StateFlow<ShareOffer?> = _share
+
+    /** Set once something shared came in, so the start-up resume does not jump past its sheet. */
+    private var openedFromShare = false
+
+    /**
+     * Holds what another app shared until it is sent with a tap: nothing goes to a pane on its own.
+     * It is offered for the pane the phone showed last, on the host it showed it on, which is
+     * connected now if it is not already; without one, the picker is open from the start.
+     */
+    fun offerShare(request: ShareRequest) {
+        openedFromShare = true
+        val saved = store.lastHost()?.let(store::find) ?: hosts.value.singleOrNull()
+        val sessionId = saved?.let { store.lastSession(it.id) }
+        val blockId = if (saved != null && sessionId != null) store.lastPane(saved.id, sessionId) else null
+        val target = if (saved != null && sessionId != null && blockId != null) ShareTarget(saved.id, sessionId, blockId) else null
+        _share.value = ShareOffer(request, target, choosing = target == null)
+        if (saved != null) connect(saved)
+    }
+
+    /** Opens or closes the pane picker of the shared item's sheet. */
+    fun chooseShareTarget(choosing: Boolean) {
+        _share.value = _share.value?.copy(choosing = choosing)
+    }
+
+    /** The picker's choice; a pane of another host connects to that host first. */
+    fun shareTo(target: ShareTarget) {
+        val offer = _share.value ?: return
+        _share.value = offer.copy(target = target, choosing = false)
+        store.find(target.hostId)?.let { connect(it) }
+    }
+
+    /** The picker's host row: connects to it, so its sessions can be listed. */
+    fun shareConnect(target: SavedHost) {
+        if (connections[target.id]?.state?.phase == Phase.Failed) retryNow(target.id) else connect(target)
+    }
+
+    fun cancelShare() {
+        _share.value = null
+    }
+
+    /**
+     * Sends what was shared to its pane, on the person's tap: text as a paste (never followed by
+     * Enter) and files through the upload pill, then shows the pane.
+     */
+    fun sendShare() {
+        val offer = _share.value ?: return
+        val target = offer.target ?: return
+        val saved = store.find(target.hostId) ?: return
+        if (!offer.canSend(connections[target.hostId]?.state)) return
+        _share.value = null
+        val text = offer.request.text
+        enterSession(saved, Opening.Existing(saved.id, target.sessionId, blockId = target.blockId)) {
+            openSession(target.sessionId, target.blockId)
+            if (shownPane(state.value) != (target.sessionId to target.blockId)) {
+                throw NotReadyException("The shared pane no longer exists")
+            }
+            if (!text.isNullOrEmpty()) paste(text)
+        }
+        if (offer.request.files.isNotEmpty()) uploadShared(target, offer.request.files)
+    }
+
+    /**
+     * Uploads shared files to [target] one after another once its terminal is on screen, as the
+     * pill does for a picked file. The first that fails stays on the pill, and the ones after it
+     * are not sent.
+     */
+    private fun uploadShared(target: ShareTarget, files: List<SharedFile>) {
+        viewModelScope.launch {
+            val pane = target.sessionId to target.blockId
+            val shown = withTimeoutOrNull(SHARE_OPEN_MS) {
+                terminalUi.first { it.route == Route.Term && it.hostId == target.hostId && it.pane == pane }
+            } ?: return@launch
+            val at = TerminalTarget(target.hostId, target.sessionId, target.blockId)
+            for (file in files) {
+                if (!isCurrentTarget(shown.epoch, at)) return@launch
+                uploadController.attach(shown.epoch, at, file.uri)
+                // The pill clears itself once a file is sent; a failure stays on it and ends the run.
+                val ended = upload.first { it == null || (!it.running && it.phase != UploadPhase.Done) }
+                if (ended != null) return@launch
+            }
+        }
+    }
     /** Cancel actions before releasing a pane; a late Take over must not reclaim it. */
     private fun queueTerminalCleanup(opening: Job? = null): Deferred<Unit> {
         val old = session
@@ -863,9 +952,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val wanted = connections.launchHosts(last?.id)
         wanted.forEach { connections.ensureConnected(it) }
         updateWatchNotification()
-        // An alert, a host link or a user tap may already have selected a terminal or asked for a
-        // dialog before this startup effect.
-        if (_selectedHostId.value != null || openedFromLink || !store.terminalWasOpen() ||
+        // An alert, a host link, a share or a user tap may already have selected a terminal, asked
+        // for a dialog, or be waiting on its sheet, before this startup effect.
+        if (_selectedHostId.value != null || openedFromLink || openedFromShare || !store.terminalWasOpen() ||
             last == null || wanted.none { it.id == last.id }) return
         resumeTerminal(last)
     }
@@ -1162,6 +1251,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
 /** How long an open terminal stream and pane claim stay warm after switching away from the app. */
 private const val BACKGROUND_TERMINAL_GRACE_MS = 60_000L
+
+/** How long a share waits for its pane to come on screen before its files are given up on. */
+private const val SHARE_OPEN_MS = 60_000L
 
 /** How long a sent file stays on screen as green before the pill clears itself. */
 
