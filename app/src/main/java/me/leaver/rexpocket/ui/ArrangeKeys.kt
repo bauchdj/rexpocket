@@ -247,8 +247,8 @@ private fun SheetScope.MainPage(
             }
         }
     }
-    PillRows(Pill.Left, arrangement.left, addAlways = false)
-    PillRows(Pill.Keys, arrangement.keys, addAlways = true)
+    PillRows(Pill.Left, arrangement.listed(Pill.Left), addAlways = false)
+    PillRows(Pill.Keys, arrangement.listed(Pill.Keys), addAlways = true)
     Group(stringResource(R.string.arrange_group_groups)) {
         for (group in arrangement.groupsInOrder()) {
             key(group.id) {
@@ -270,7 +270,7 @@ private fun SheetScope.MainPage(
             )
         }
     }
-    PillRows(Pill.Rest, arrangement.rest, addAlways = false)
+    PillRows(Pill.Rest, arrangement.listed(Pill.Rest), addAlways = false)
     Group {
         SheetItem(stringResource(R.string.arrange_reset), Colors.accent, icon = R.drawable.ic_restart, keepOpen = true) {
             // Groups the person made would go: ask first. A bar with only Fn resets at once.
@@ -289,7 +289,7 @@ private fun SheetScope.GroupPage(
     onDialog: (ArrangeDialog) -> Unit,
 ) {
     Group(stringResource(R.string.arrange_group_panel)) {
-        if (group.keys.isEmpty()) {
+        if (group.shown.isEmpty()) {
             Text(
                 stringResource(R.string.arrange_group_empty),
                 color = Colors.muted,
@@ -297,14 +297,14 @@ private fun SheetScope.GroupPage(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             )
         }
-        group.keys.forEachIndexed { index, barKey ->
+        group.shown.forEachIndexed { index, barKey ->
             key(barKey) {
                 ArrangeRow(
                     barKey = barKey,
                     name = keyName(barKey, arrangement),
                     supporting = if (arrangement.has(barKey)) stringResource(R.string.arrange_also_on_pill) else null,
                     first = index == 0,
-                    last = index == group.keys.lastIndex,
+                    last = index == group.shown.lastIndex,
                     onMove = { by -> change { it.moveInGroup(group.id, barKey, by) } },
                     onRemove = { change { it.removeFromGroup(group.id, barKey) } },
                 )
@@ -599,10 +599,10 @@ private fun ConfirmDialog(title: String, body: String, action: String, onDismiss
 /** "25 keys · on the key bar", or why its key is not drawn. */
 @Composable
 private fun groupSummary(group: KeyGroup, onBar: Boolean): String = when {
-    group.keys.isEmpty() -> stringResource(R.string.arrange_group_summary_empty)
+    group.shown.isEmpty() -> stringResource(R.string.arrange_group_summary_empty)
     else -> stringResource(
         if (onBar) R.string.arrange_group_summary_on else R.string.arrange_group_summary_off,
-        pluralStringResource(R.plurals.arrange_keys, group.keys.size, group.keys.size),
+        pluralStringResource(R.plurals.arrange_keys, group.shown.size, group.shown.size),
     )
 }
 
@@ -650,6 +650,10 @@ internal fun keyName(key: BarKey, arrangement: KeyArrangement? = null): String =
     BarKey.Arrows -> stringResource(R.string.key_arrows)
     BarKey.Keyboard -> stringResource(R.string.key_keyboard)
     BarKey.ResizeOnKeyboard -> stringResource(R.string.arrange_resize)
+    BarKey.InsertPath -> stringResource(R.string.insert_path)
+    BarKey.FullScreen -> stringResource(R.string.action_full_screen)
+    // Never listed, never offered: the name is only here to keep the `when` whole.
+    is BarKey.Unknown -> key.name
     is BarKey.Group -> arrangement?.group(key.id)?.name ?: key.id
     is BarKey.Desk -> deskLabel(key.key)
     is BarKey.Arrow -> stringResource(
