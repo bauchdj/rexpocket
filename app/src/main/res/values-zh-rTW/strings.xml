@@ -574,6 +574,44 @@
     <string name="tailnet_alert_failed">%1$s 已停止運作</string>
     <string name="tailnet_alert_failed_body">無法連到它上面的主機。輕觸以開啟 RexPocket 並重試。</string>
     <string name="host_parked_tailnet_off">%1$s 已關閉</string>
+    <string name="host_parked_other_account">在帳號 %1$s 上</string>
+    <string name="tailnet_group_accounts">帳號</string>
+    <string name="tailnet_account_in_use">使用中</string>
+    <string name="tailnet_account_add">新增帳號</string>
+    <string name="tailnet_account_add_action">新增並切換</string>
+    <string name="tailnet_account_sign_in_note">%1$s 會在新帳號上重新啟動，並請你登入。</string>
+    <string name="tailnet_account_key_note">%1$s 會在新帳號上重新啟動；請在 Tailnet 設定中用它的金鑰加入。</string>
+    <string name="tailnet_account_name">名稱</string>
+    <string name="tailnet_account_use">使用此帳號</string>
+    <string name="tailnet_account_switch_body">Tailnet 會在此帳號上重新啟動。</string>
+    <plurals name="tailnet_account_switch_hosts">
+        <item quantity="other">Tailnet 會在此帳號上重新啟動。%2$s 會中斷，除非它們屬於其他帳號，否則會在此帳號上重新連線。</item>
+    </plurals>
+    <string name="tailnet_account_remove">移除</string>
+    <string name="tailnet_account_remove_title">移除 %1$s？</string>
+    <string name="tailnet_account_remove_body">它在這支手機上的登入會被刪除。</string>
+    <plurals name="tailnet_account_remove_hosts">
+        <item quantity="other">%2$s 在這個帳號上，之後會跟隨使用中的帳號。</item>
+    </plurals>
+    <string name="tailnet_account_label">Tailnet 帳號</string>
+    <string name="tailnet_account_follow">使用中的帳號</string>
+    <string name="tailnet_account_remove_in_use">使用中：先切換到另一個帳號才能移除它。</string>
+    <string name="tailnet_account_remove_only">這是唯一的帳號：先新增另一個帳號才能移除它，或者離開 tailnet 並刪除登入。</string>
+    <string name="tailnet_leave_title">離開 %1$s？</string>
+    <string name="tailnet_leave_body">這支手機不再是它上面的裝置，在重新加入之前，它上面的主機都連不上。</string>
+    <plurals name="tailnet_leave_hosts">
+        <item quantity="other">%2$s 透過它連線，也會一起中斷。</item>
+    </plurals>
+    <string name="tailnet_leave_forget">刪除這支手機上的登入</string>
+    <string name="tailnet_leave_forget_body">再次加入 %1$s 時需要重新登入。</string>
+    <string name="tailnet_leave_and_forget">離開並刪除登入</string>
+    <string name="tailnet_left">已離開 %1$s</string>
+    <string name="tailnet_left_forgot">已離開 %1$s 並刪除了登入</string>
+    <string name="tailnet_rejoin">重新加入</string>
+    <string name="tailnet_switched_to">已把 %1$s 切換到 %2$s</string>
+    <plurals name="tailnet_switched_hosts">
+        <item quantity="other">%1$d 台主機已中斷</item>
+    </plurals>
     <string name="home_disconnected">已中斷 %1$s</string>
     <string name="action_reconnect">重新連線</string>
     <string name="bg_android_stopped">Android 停止了背景模式</string>

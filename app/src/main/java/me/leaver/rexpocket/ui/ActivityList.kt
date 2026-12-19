@@ -170,7 +170,7 @@ internal fun ActivityControls(prefs: ActivityPrefs, onPrefs: (ActivityPrefs) -> 
 }
 
 @Composable
-private fun chipColors() = FilterChipDefaults.filterChipColors(
+internal fun chipColors() = FilterChipDefaults.filterChipColors(
     containerColor = Colors.surface,
     labelColor = Colors.ink,
     selectedContainerColor = Colors.keyOn,
