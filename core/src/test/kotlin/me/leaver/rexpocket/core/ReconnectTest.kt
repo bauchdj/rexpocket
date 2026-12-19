@@ -46,6 +46,20 @@ class ReconnectTest {
         }
     }
 
+    /**
+     * Away from the screen the longest wait between attempts is a minute at first, then 5 minutes
+     * after about ten minutes of failures, 15 after about an hour. [ReconnectStateTest] runs the
+     * retry loop through them.
+     */
+    @Test
+    fun theAwayCapGrowsWithTheFailuresInARow() {
+        assertEquals(60_000L, awayBackoffCap(1))
+        assertEquals(60_000L, awayBackoffCap(17))
+        assertEquals(300_000L, awayBackoffCap(18))
+        assertEquals(900_000L, awayBackoffCap(28))
+        assertEquals(900_000L, awayBackoffCap(500))
+    }
+
     /** "Retry now" skips the rest of the backoff instead of waiting up to eight seconds. */
     @Test
     fun retryNowSkipsTheBackoff() = runBlocking {
