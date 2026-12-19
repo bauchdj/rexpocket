@@ -123,7 +123,7 @@ internal fun CommandPaletteSheet(
                     .background(Colors.line),
             )
         },
-    ) {
+    ) { AppTextScale {
         SystemBarAppearance(Colors.isDark)
         Column(
             Modifier
@@ -227,7 +227,7 @@ internal fun CommandPaletteSheet(
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable

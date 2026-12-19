@@ -3,31 +3,44 @@ package me.leaver.rexpocket.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TerminalThemePreset
+import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.terminal.TerminalTheme
 
 /**
@@ -336,11 +349,15 @@ object Colors {
  * Applies the selected appearance and keeps the system bars in step with it. The
  * Material theme under it carries the same colours, so the platform's own pieces - the ripple on a
  * press, a dialog, a menu - look like the rest of the app.
+ *
+ * [textSize] scales the app's text on top of the phone's font size, live as well: see
+ * [AppTextScale]. The terminal's text is drawn by its own view and does not follow.
  */
 @Composable
 fun RexTheme(
     designMode: DesignMode,
     themePreset: TerminalThemePreset = TerminalThemePreset.Auto,
+    textSize: TextSize = TextSize.System,
     content: @Composable () -> Unit,
 ) {
     val designDark = when (designMode) {
@@ -367,7 +384,75 @@ fun RexTheme(
     }
     SideEffect { Colors.use(dark, themePreset) }
     SystemBarAppearance(dark)
-    MaterialTheme(colorScheme = scheme, content = content)
+    val fontScale = textSize.fontScale(LocalDensity.current.fontScale)
+    CompositionLocalProvider(LocalTextScale provides fontScale) {
+        AppTextScale { MaterialTheme(colorScheme = scheme, content = content) }
+    }
+}
+
+/**
+ * The font scale the app's text is drawn at: the phone's times Settings > Themes > Text size, or
+ * null outside [RexTheme].
+ */
+private val LocalTextScale = staticCompositionLocalOf<Float?> { null }
+
+/**
+ * Draws [content]'s text at the app's font scale. [RexTheme] does it for the app's window; a dialog,
+ * a bottom sheet or a popup is a window of its own, whose density is the phone's again, so each of
+ * them does it once more inside its own. Doing it twice changes nothing. The density comes from a
+ * configuration with that font scale, so Android 14's non-linear scaling still keeps large text from
+ * growing as fast as small.
+ */
+@Composable
+internal fun AppTextScale(content: @Composable () -> Unit) {
+    val scale = LocalTextScale.current
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    // Always the same provider, whatever the scale, so a change does not throw away the state below.
+    val scaled = if (scale == null || scale == density.fontScale) density else remember(context, scale) {
+        Density(context.createConfigurationContext(Configuration(context.resources.configuration).apply { fontScale = scale }))
+    }
+    CompositionLocalProvider(LocalDensity provides scaled, content = content)
+}
+
+/**
+ * Material's alert dialog with the app's text size inside it (see [AppTextScale]); the screens call
+ * this one, in this package, rather than Material's.
+ */
+@Composable
+internal fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    shape: Shape = AlertDialogDefaults.shape,
+    containerColor: Color = AlertDialogDefaults.containerColor,
+    iconContentColor: Color = AlertDialogDefaults.iconContentColor,
+    titleContentColor: Color = AlertDialogDefaults.titleContentColor,
+    textContentColor: Color = AlertDialogDefaults.textContentColor,
+    tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
+    properties: DialogProperties = DialogProperties(),
+) {
+    fun scaled(slot: (@Composable () -> Unit)?): (@Composable () -> Unit)? = slot?.let { s -> @Composable { AppTextScale(s) } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = { AppTextScale(confirmButton) },
+        modifier = modifier,
+        dismissButton = scaled(dismissButton),
+        icon = scaled(icon),
+        title = scaled(title),
+        text = scaled(text),
+        shape = shape,
+        containerColor = containerColor,
+        iconContentColor = iconContentColor,
+        titleContentColor = titleContentColor,
+        textContentColor = textContentColor,
+        tonalElevation = tonalElevation,
+        properties = properties,
+    )
 }
 
 @Composable

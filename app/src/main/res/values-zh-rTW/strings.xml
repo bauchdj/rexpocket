@@ -311,6 +311,8 @@
     <string name="settings_keyboard">鍵盤</string>
     <string name="settings_developer">開發者與診斷</string>
     <string name="settings_font_size">字級</string>
+    <string name="settings_text_size">文字大小</string>
+    <string name="settings_text_size_hint">終端機保留自己的字級</string>
     <string name="settings_search_hint">搜尋設定</string>
     <string name="theme_auto">跟隨外觀</string>
     <string name="theme_merino_light">Merino 淺色</string>

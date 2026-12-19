@@ -46,6 +46,26 @@ data class TailscaleSettings(
 
 enum class DesignMode { System, Light, Dark }
 
+/**
+ * The size of the app's own text, a step on top of the phone's font size: [System] is Android's
+ * size as it is, the others multiply it by [scale]. The terminal keeps its own size (Terminal font
+ * size, a pinch on the pane).
+ */
+enum class TextSize(val scale: Float) {
+    System(1f), Percent85(0.85f), Percent115(1.15f), Percent130(1.3f), Percent150(1.5f);
+
+    /**
+     * The font scale the app draws at when the phone's own is [systemScale]. This setting takes it
+     * no further than [MAX_FONT_SCALE], as far as Android itself goes; a phone already past it stays.
+     */
+    fun fontScale(systemScale: Float): Float =
+        if (this == System) systemScale else (systemScale * scale).coerceAtMost(maxOf(systemScale, MAX_FONT_SCALE))
+
+    companion object {
+        const val MAX_FONT_SCALE = 2f
+    }
+}
+
 enum class TerminalThemePreset {
     Auto,
     MerinoLight,
@@ -223,6 +243,15 @@ class HostStore(context: Context) {
         prefs.edit().putString(KEY_DESIGN_MODE, mode.name).apply()
     }
 
+    fun textSize(): TextSize {
+        val saved = prefs.getString(KEY_TEXT_SIZE, null)
+        return TextSize.entries.firstOrNull { it.name == saved } ?: TextSize.System
+    }
+
+    fun setTextSize(size: TextSize) {
+        prefs.edit().putString(KEY_TEXT_SIZE, size.name).apply()
+    }
+
     fun terminalThemePreset(): TerminalThemePreset {
         val saved = prefs.getString(KEY_THEME_PRESET, null)
         return TerminalThemePreset.entries.firstOrNull { it.name == saved } ?: TerminalThemePreset.Auto
@@ -355,6 +384,7 @@ class HostStore(context: Context) {
         private const val KEY_ALERTS = "background_alerts"
         private const val KEY_ALERT_ON_FINISHED = "background_alerts_on_finished"
         private const val KEY_DESIGN_MODE = "design_mode"
+        private const val KEY_TEXT_SIZE = "text_size"
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_KEY_BAR = "key_bar_always"
         private const val KEY_APP_LOCK = "app_lock"

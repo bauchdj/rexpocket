@@ -43,7 +43,6 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.SavedHost
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
@@ -81,6 +80,7 @@ fun RexPocketApp(model: RexViewModel) {
     val alerts by model.alerts.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
     val designMode by model.designMode.collectAsState()
+    val textSize by model.textSize.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
     val clipboardReadPolicy by model.clipboardReadPolicy.collectAsState()
     val clipboardReadPrompt by model.clipboardReadPrompt.collectAsState()
@@ -149,7 +149,7 @@ fun RexPocketApp(model: RexViewModel) {
         if (authUrl.isBlank()) return@LaunchedEffect
         openLink(context, authUrl)
     }
-    RexTheme(designMode, terminalThemePreset) {
+    RexTheme(designMode, terminalThemePreset, textSize) {
         Box(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
@@ -366,6 +366,8 @@ fun RexPocketApp(model: RexViewModel) {
                 onDesignMode = model::setDesignMode,
                 terminalThemePreset = terminalThemePreset,
                 onTerminalThemePreset = model::setTerminalThemePreset,
+                textSize = textSize,
+                onTextSize = model::setTextSize,
                 fontScale = font,
                 onFontScale = model::setFont,
                 keyBarShift = keyBarShift,

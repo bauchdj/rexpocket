@@ -64,6 +64,7 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Themes.** Six terminal palettes - Auto, Merino Light, Slate Dark, Pure Black, Solarized Light
   and Tokyo Night - in Settings → Themes, each listed with the background and cursor it brings.
   Auto follows the design mode, so the pane turns with the rest of the app.
+  The same page sets the app's text size (System, 85% to 150%); the terminal keeps its own.
 - **A tab grid.** The tabs of a session open as a grid of cards: the program in front, the working
   directory, a line per pane with its programme and status, and what the tab is waiting for. A card
   at the end adds a tab, a long press opens the tab's own actions, and a long press on a pane in the
