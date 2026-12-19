@@ -216,8 +216,14 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
    sessions and tabs; Activity lists what the programs on connected hosts report, by priority or
    by session (Include idle tabs adds the quiet ones); Needs you keeps what is blocked, failed or
    done and not seen yet; Working keeps what is running. A row names its state in colour and in
-   words. Press and hold a tab for its sheet: Open, Mark as seen (undone from the message that
-   follows), and Status details, which you can copy. Search filters hosts, sessions and tabs.
+   words. Press and hold a tab for its sheet: Open, Rename, Mark as seen (undone from the message
+   that follows), Status details, which you can copy, Approve, Deny, Reply and Interrupt for a
+   program that waits or works, Move up and Move down in its session, and Close tab. Press and hold
+   a session for its own: Open, New tab, Rename, Collapse, Mark all as seen, Move up and Move down
+   in Rex's order, and End session. Rename has an Automatic name that gives back the name Rex
+   chose. Managing does not attach the session, so a desktop showing it keeps its sizes; an action
+   that fails says so with a Retry. The ⋮ beside the search and filter holds Expand all, Collapse
+   all, Mark all as seen, Connect all and Disconnect all. Search filters hosts, sessions and tabs.
 6. **Background alerts:** Settings › Background and notifications, and allow notifications. Its
    switches choose what to be told about, and its checklist shows what Android lets the app do in
    the background, with a Fix for each. A quiet notification shows while the app watches; its

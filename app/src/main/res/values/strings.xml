@@ -959,4 +959,25 @@
     <string name="action_move_up">Move up</string>
     <string name="action_move_down">Move down</string>
     <string name="order_place">%1$d of %2$d</string>
+    <string name="home_action_collapse">Collapse</string>
+    <string name="home_action_expand">Expand</string>
+    <string name="home_needs_connect">Connect first</string>
+    <string name="home_rename">Rename…</string>
+    <string name="home_end_session">End session…</string>
+    <string name="home_close_tab">Close tab…</string>
+    <string name="home_mark_all_seen">Mark all as seen</string>
+    <string name="home_menu">Home actions</string>
+    <string name="home_expand_all">Expand all</string>
+    <string name="home_collapse_all">Collapse all</string>
+    <string name="home_collapsed_all">Collapsed all</string>
+    <string name="home_expanded_all">Expanded all</string>
+    <string name="home_disconnect_all">Disconnect all</string>
+    <string name="home_disconnected_all">Disconnected all hosts</string>
+    <string name="home_failed_rename">Couldn\'t rename: %1$s</string>
+    <string name="home_failed_end">Couldn\'t end the session: %1$s</string>
+    <string name="home_failed_close">Couldn\'t close the tab: %1$s</string>
+    <string name="home_failed_move">Couldn\'t move it: %1$s</string>
+    <string name="rename_automatic">Automatic name</string>
+    <string name="rename_empty_hint">Empty, or Automatic name, gives it back the name Rex chose.</string>
+    <string name="action_reconnect">Reconnect</string>
 </resources>
