@@ -111,8 +111,8 @@ internal fun TerminalPane(
     onFullScreen: () -> Unit = {},
     /** A horizontal swipe across the pane: forward means towards the next pane. */
     onSwipe: ((forward: Boolean) -> Unit)? = null,
-    /** Ctrl+Shift+P from a keyboard: the key the screen takes for its command palette. */
-    onPalette: (() -> Unit)? = null,
+    /** A key from a keyboard, offered before the program gets it: true when the screen took it as its own shortcut. */
+    onShortcut: (android.view.KeyEvent) -> Boolean = { false },
     /** Reported when the lowest visible row with content or the cell height changes. */
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
     /** The grid the pane fits, in columns and rows, as it changes. */
@@ -138,7 +138,7 @@ internal fun TerminalPane(
     val currentCopyOutput = rememberUpdatedState(onCopyOutput)
     val currentResize = rememberUpdatedState(onResize)
     val currentSwipe = rememberUpdatedState(onSwipe)
-    val currentPalette = rememberUpdatedState(onPalette)
+    val currentShortcut = rememberUpdatedState(onShortcut)
     val currentContentBounds = rememberUpdatedState(onContentBounds)
     val currentGrid = rememberUpdatedState(onGrid)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
@@ -224,7 +224,7 @@ internal fun TerminalPane(
             // A horizontal swipe moves between the panes of a split, which is what the dots under
             // the card promise. Vertical drags stay the pane's own: history, or the program's wheel.
             view.onSwipe = { forward -> currentSwipe.value?.invoke(forward) }
-            view.onPalette = { currentPalette.value?.invoke() }
+            view.onShortcut = { currentShortcut.value(it) }
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }

@@ -95,6 +95,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+import me.leaver.rexpocket.core.AppShortcut
+import me.leaver.rexpocket.core.fieldKeeps
+import me.leaver.rexpocket.core.repeats
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.BlockInfo
@@ -200,6 +203,9 @@ internal sealed interface Sheet {
     data object CommandPalette : Sheet
     /** New tab: a blank tab, one of the host's launch templates, or Add template…. */
     data object NewTab : Sheet
+
+    /** What a keyboard on the desk can do here: the screen's own keys. */
+    data object Shortcuts : Sheet
     data class PaneActions(val blockId: String) : Sheet
 
     /** Insert path: the host's folders, from where the pane's program is. */
@@ -357,6 +363,57 @@ internal fun TermScreen(
             toast(context, context.getString(R.string.toast_clipboard_empty))
         }
     }
+
+    /** Next or previous tab of the session on screen, round the ends. */
+    fun stepTab(forward: Boolean) {
+        val windows = view?.windows ?: return
+        val at = windows.indexOfFirst { it.id == tab?.id }
+        if (windows.size < 2 || at < 0) return
+        val next = windows[(at + (if (forward) 1 else -1) + windows.size) % windows.size]
+        onAct { focusWindow(next.id) }
+    }
+
+    val shownTabTitle = if (view != null && tab != null) tabTitle(view, tab, state).text else ""
+
+    /** What the screen does for one of its own keys on a desk keyboard. */
+    fun runShortcut(shortcut: AppShortcut) {
+        when (shortcut) {
+            AppShortcut.Find -> openFind()
+            AppShortcut.Copy -> {
+                val text = termSession?.selectionText().orEmpty()
+                if (text.isEmpty()) {
+                    toast(context, context.getString(R.string.toast_nothing_selected))
+                } else {
+                    clipboardSet(context, text)
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(context, context.getString(R.string.toast_copied))
+                }
+            }
+            AppShortcut.Paste -> if (focused != null) pasteClipboard()
+            AppShortcut.NewTab -> if (view != null) onAct { newWindow() }
+            AppShortcut.NextTab -> stepTab(forward = true)
+            AppShortcut.PreviousTab -> stepTab(forward = false)
+            AppShortcut.CloseTab -> if (view != null && tab != null) confirm = Confirm(Level.Tab, tab.id, shownTabTitle)
+            AppShortcut.FontBigger -> setTabScale(TextScale.bigger(tabScale))
+            AppShortcut.FontSmaller -> setTabScale(TextScale.smaller(tabScale))
+            AppShortcut.FontReset -> resetTabScale()
+            AppShortcut.Palette -> sheet = Sheet.CommandPalette
+            AppShortcut.Home -> onBack()
+            AppShortcut.Help -> sheet = Sheet.Shortcuts
+        }
+    }
+
+    /** A key from a desk keyboard, offered before the program gets it: true when it was the screen's. */
+    fun onShortcutKey(event: android.view.KeyEvent, fromFind: Boolean = false): Boolean {
+        if (event.action != android.view.KeyEvent.ACTION_DOWN) return false
+        val shortcut = shortcutOf(event) ?: return false
+        // Copy and paste in Find's field are the field's own.
+        if (fromFind && shortcut.fieldKeeps) return false
+        // A held key does not open tab after tab; only the text size steps on.
+        if (event.repeatCount > 0 && !shortcut.repeats) return true
+        runShortcut(shortcut)
+        return true
+    }
+    TerminalShortcutsShown()
 
     /** The pane's whole output, screen and scrollback, on the clipboard: the menu's, the palette's and the selection's Copy output. */
     fun copyOutput() {
@@ -583,7 +640,7 @@ internal fun TermScreen(
                                 if (next != index) onAct { focusBlock(panes[next].id) }
                             }
                         },
-                        onPalette = { sheet = Sheet.CommandPalette },
+                        onShortcut = { event -> onShortcutKey(event) },
                         canReadClipboard = canReadClipboard,
                         onError = { onAct { note(it.toProblem()) } },
                         modifier = Modifier.fillMaxSize()
@@ -613,7 +670,12 @@ internal fun TermScreen(
                 // its size while the person looks through what it printed.
                 if (findOpen && focused != null) {
                     key(findAgain) {
-                        FindBar(find, onClose = ::closeFind, modifier = Modifier.align(Alignment.TopCenter))
+                        FindBar(
+                            find,
+                            onClose = ::closeFind,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            onShortcut = { onShortcutKey(it, fromFind = true) },
+                        )
                     }
                 }
                 // Once, over the foot of the pane: the gesture nothing on screen names.
@@ -816,6 +878,7 @@ internal fun TermScreen(
             }
             Group {
                 SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen) { toggleFullScreen() }
+                SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { sheet = Sheet.Shortcuts }
             }
             // The bar's keys are the only way to these while it is there; a hardware keyboard takes
             // the bar away for good, and then this card is that way.
@@ -914,6 +977,7 @@ internal fun TermScreen(
                 if (focused != null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.find_title), icon = R.drawable.ic_search, keywords = "find search scrollback") { openFind() })
                 }
+                add(PaletteCommand(termGroup, stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard, keywords = "keyboard shortcuts keys help hardware desk ctrl+shift+/") { sheet = Sheet.Shortcuts })
                 if (sizeKey != null) {
                     add(PaletteCommand(termGroup, stringResource(R.string.palette_font_bigger), icon = R.drawable.ic_add, keywords = "bigger larger increase text font size zoom") { setTabScale(TextScale.bigger(tabScale)) })
                     add(PaletteCommand(termGroup, stringResource(R.string.palette_font_smaller), icon = R.drawable.ic_remove, keywords = "smaller decrease text font size zoom") { setTabScale(TextScale.smaller(tabScale)) })
@@ -1014,6 +1078,7 @@ internal fun TermScreen(
                 onOpenActions = { sessionId -> gridSessionActionsId = sessionId },
             )
         }
+        Sheet.Shortcuts -> ShortcutsSheet(onDismiss = { sheet = null }, onRun = ::runShortcut)
         Sheet.InsertPath -> if (focused != null) {
             InsertPathSheet(
                 list = { path -> listFolder(path) },

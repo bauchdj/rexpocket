@@ -1,11 +1,9 @@
 package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The command palette's ranking and the key that opens it. */
+/** The command palette's ranking. */
 class PaletteTest {
     private fun e(label: String, group: String = "Pane", detail: String? = null) = PaletteEntry(label, group, detail, label)
 
@@ -64,22 +62,5 @@ class PaletteTest {
     fun sameScoresKeepTheOrderTheyWereGiven() {
         assertEquals(listOf("Split right", "Split below"), ranked("split"))
         assertEquals(listOf("Split below", "Split right"), rankPalette(rows.reversed(), "split").map { it.value })
-    }
-
-    @Test
-    fun controlShiftPAndMetaShiftPOpenThePalette() {
-        val p = 44
-        assertTrue(opensPalette(p, ctrl = true, shift = true, alt = false, meta = false))
-        assertTrue(opensPalette(p, ctrl = false, shift = true, alt = false, meta = true))
-    }
-
-    @Test
-    fun otherChordsStayTheProgramsOwn() {
-        val p = 44
-        assertFalse(opensPalette(p, ctrl = true, shift = false, alt = false, meta = false))
-        assertFalse(opensPalette(p, ctrl = false, shift = true, alt = false, meta = false))
-        assertFalse(opensPalette(p, ctrl = true, shift = true, alt = true, meta = false))
-        assertFalse(opensPalette(p, ctrl = true, shift = true, alt = false, meta = true))
-        assertFalse(opensPalette(34, ctrl = true, shift = true, alt = false, meta = false))
     }
 }
