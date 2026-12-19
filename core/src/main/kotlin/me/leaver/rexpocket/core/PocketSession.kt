@@ -161,6 +161,8 @@ data class ClosedPane(
  * a signal ended it) and Rex's words for a failure, such as `exit status 3`.
  */
 data class PaneExit(val code: Int, val error: String?)
+
+/**
  * A program in a pane calling for the person outside its status: its bell (`terminal.bell`), or a
  * desktop notification it asked for with OSC 9 or OSC 777 (`terminal.desktop_notification`; OSC 9
  * has no title, which Rex sends as ""). Both are as the program wrote them: untrusted text.
