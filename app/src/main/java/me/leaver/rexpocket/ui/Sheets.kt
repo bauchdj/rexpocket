@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -116,6 +117,9 @@ internal fun LinkSheet(
  */
 internal class SheetScope(val close: (() -> Unit) -> Unit)
 
+/** The content of an open sheet, for the screen tests. */
+internal const val ACTION_SHEET_TAG = "action-sheet"
+
 /**
  * A bottom sheet in the app's colours: rows grouped on cards over the dark background, the same
  * look as the host and session lists.
@@ -147,7 +151,7 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
         // A sheet is a window of its own: Help's spotlight for a control in it is drawn here.
         GuideLayer {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+                Modifier.fillMaxWidth().testTag(ACTION_SHEET_TAG).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             ) {
                 if (title != null) {

@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -204,7 +205,7 @@ internal fun KeyBar(
             if (keys.isEmpty()) Spacer(Modifier.weight(1f))
             // Center scrollable key capsule: clear Android/PC labels and common terminal symbols. It
             // takes what the right pill leaves, so together they always fill the bar.
-            if (keys.isNotEmpty()) Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill)) {
+            if (keys.isNotEmpty()) Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill).testTag(KEY_PILL_TAG)) {
                 Row(
                     Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
                     verticalAlignment = Alignment.CenterVertically,
@@ -246,7 +247,8 @@ internal fun KeyBar(
                 Modifier
                     .then(if (widths.restWhole) Modifier else Modifier.width(widths.rest.dp))
                     .height(BAR_HEIGHT)
-                    .floating(pill),
+                    .floating(pill)
+                    .testTag(REST_PILL_TAG),
             ) {
                 Row(
                     Modifier.fillMaxHeight().horizontalScroll(controls).padding(horizontal = PILL_PAD),
@@ -643,6 +645,14 @@ internal fun arrowFace(code: String): Pair<Int, Int> = when (code) {
     else -> R.drawable.ic_arrow_right to R.string.key_right
 }
 
+/** The tags of the bar's two pills, and of [group]'s key on the bar and its panel (Fn keeps the tags it had), for the screen tests. */
+internal const val KEY_PILL_TAG = "key-pill"
+internal const val REST_PILL_TAG = "rest-pill"
+internal const val MORE_KEYS_TAG = "more_keys"
+internal const val MORE_PANEL_TAG = "more_keys_panel"
+internal fun groupKeyTag(id: String): String = if (id == BarKey.FN_GROUP) MORE_KEYS_TAG else "group-key-$id"
+internal fun groupPanelTag(id: String): String = if (id == BarKey.FN_GROUP) MORE_PANEL_TAG else "group-panel-$id"
+
 /**
  * A group's key - Fn, or one the person made: a tap pins the group's panel above the bar, and a
  * second tap puts it away. The panel is not focusable, so the phone keyboard stays up under it, and
@@ -665,6 +675,7 @@ private fun GroupKey(group: KeyGroup, modifier: Modifier, open: Boolean, actions
             .background(if (open) Colors.keyOn else Colors.clear)
             .clickable(role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = label; stateDescription = state }
+            .testTag(groupKeyTag(group.id))
             .padding(horizontal = KEY_PAD),
         contentAlignment = Alignment.Center,
     ) {
@@ -685,7 +696,8 @@ private fun GroupPanel(group: KeyGroup, maxHeight: Dp, a: KeyActions) {
     Column(
         Modifier.width(PANEL_WIDTH).heightIn(max = maxHeight).floating(RoundedCornerShape(Radius.card))
             .verticalScroll(rememberScrollState())
-            .padding(PAD_INSET),
+            .padding(PAD_INSET)
+            .testTag(groupPanelTag(group.id)),
         verticalArrangement = Arrangement.spacedBy(CHORD_GAP),
     ) {
         for (row in panelRows(group.shown)) {

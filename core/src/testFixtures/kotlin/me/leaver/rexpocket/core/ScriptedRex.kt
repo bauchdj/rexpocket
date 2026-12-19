@@ -126,8 +126,22 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
 
+    /** A file Rex received with the native upload, for the pane named when it began. */
+    class Upload(val block: String, val name: String, val bytes: ByteArray)
+
+    /** Every finished upload, in order. */
+    val uploads = CopyOnWriteArrayList<Upload>()
+
     /** Every `paste` block event, as pane to text, in order. */
     val pastes = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /**
+     * What reached each pane as input, in order: `paste <block> <text>`, `key <block> <mods>+<key>`
+     * (`+enter` with no modifiers).
+     */
+    val inputs = CopyOnWriteArrayList<String>()
+    private val uploadTickets = ConcurrentHashMap<String, Pair<String, String>>()
+    private val uploading = ConcurrentHashMap<WebSocket, Triple<String, String, java.io.ByteArrayOutputStream>>()
 
     /** What [block] shows, as far as this Rex goes: what was written to it, which a shell echoes. */
     fun screenOf(block: String): String = synchronized(this) { screens[block]?.toString().orEmpty() }
@@ -264,6 +278,27 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
             if (code != 0) exited.put("error", "exit status $code")
             blockEvent(session.id, block, "child_exited", exited)
             closeBlock(session, block)
+        }
+    }
+
+    /**
+     * The program in [block] reports progress with OSC 9;4 [state] (0 removes, 1 sets [value], 2
+     * error, 3 indeterminate, 4 paused), which Rex forwards as `progress_report` with its own word for
+     * the state and the value, left out when the program gave none.
+     */
+    fun progress(block: String, state: Int, value: Int? = null) {
+        synchronized(this) {
+            val session = sessions.values.firstOrNull { it.tabOf(block) != null } ?: return
+            val word = when (state) {
+                0 -> "remove"
+                1 -> "set"
+                2 -> "error"
+                3 -> "indeterminate"
+                else -> "pause"
+            }
+            val payload = JSONObject().put("state", word)
+            if (value != null && state != 0) payload.put("progress", value)
+            blockEvent(session.id, block, "progress_report", payload)
         }
     }
 
@@ -656,18 +691,66 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 screens.getOrPut(block) { StringBuilder() }.append(data)
                 JSONObject().put("bytes_written", data.toByteArray().size)
             }
+            "block.method" -> answer(client, "com.superlogical.terminal." + payload.optString("method"), payload)
+            // The folders of the machine the test runs on, as Rex lists its own (preview.22's shape):
+            // the program's working directory is the home here.
+            "com.superlogical.terminal.list_dir" -> {
+                pane(client, payload)
+                val args = payload.optJSONObject("args") ?: JSONObject()
+                val home = java.io.File(System.getProperty("user.home")).absoluteFile
+                val asked = args.optString("path")
+                val dir = when {
+                    asked.isEmpty() || asked == "~" -> home
+                    asked.startsWith("~/") -> java.io.File(home, asked.removePrefix("~/"))
+                    asked.startsWith("/") -> java.io.File(asked)
+                    else -> java.io.File(home, asked)
+                }.normalize()
+                val files = args.optBoolean("files")
+                val prefix = args.optString("prefix")
+                val limit = args.optInt("limit").takeIf { it > 0 } ?: 2000
+                val status = when {
+                    !dir.exists() -> "missing"
+                    !dir.isDirectory -> "not_dir"
+                    !dir.canRead() -> "denied"
+                    else -> "ok"
+                }
+                val all = if (status == "ok") dir.listFiles().orEmpty().filter { it.exists() } else emptyList()
+                val matching = all.filter { files || it.isDirectory }.filter { it.name.startsWith(prefix, ignoreCase = true) }
+                val entries = JSONArray()
+                matching.take(limit).forEach { f ->
+                    val link = java.nio.file.Files.isSymbolicLink(f.toPath())
+                    entries.put(
+                        JSONObject().put("name", f.name).apply {
+                            if (link) put("symlink", true)
+                            if (files && !f.isDirectory) put("file", true)
+                        },
+                    )
+                }
+                JSONObject().put("path", dir.path).put("home", home.path).put("status", status)
+                    .put("entries", entries).put("truncated", matching.size > limit)
+            }
             "com.superlogical.terminal.resize", "block.event" -> {
                 val (_, block) = pane(client, payload)
                 val event = payload.optJSONObject("event")
                 if (method == "block.event" && event?.optString("type") == "paste") {
-                    pastes += block to event.optJSONObject("payload")?.optString("text").orEmpty()
+                    val text = event.optJSONObject("payload")?.optString("text").orEmpty()
+                    pastes += block to text
+                    inputs += "paste $block $text"
                 }
                 JSONObject()
             }
             // No Lua binding takes a key here, so each goes to the block, as Rex says with handled false.
             "client.key" -> {
-                pane(client, payload)
+                val (_, block) = pane(client, payload)
+                val key = payload.optJSONObject("key")
+                inputs += "key $block ${key?.optString("mods").orEmpty()}+${key?.optString("key")}"
                 JSONObject().put("handled", false)
+            }
+            FileUpload.UPLOAD_BEGIN -> {
+                val (_, block) = pane(client, payload)
+                val bytes = ByteArray(16).also { java.util.Random().nextBytes(it) }
+                uploadTickets[bytes.toByteString().hex()] = block to payload.optJSONObject("args")?.optString("name").orEmpty()
+                JSONObject().put("ticket", Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
             }
             "session.set_block_label" -> {
                 val s = reached(client, payload)
@@ -864,7 +947,30 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            // An upload's bytes, then an empty message: the file is complete, and Rex closes normally.
+            uploading[webSocket]?.let { (block, name, sink) ->
+                if (bytes.size == 0) {
+                    uploading.remove(webSocket)
+                    uploads += Upload(block, name, sink.toByteArray())
+                    webSocket.close(1000, "")
+                } else {
+                    sink.write(bytes.toByteArray())
+                }
+                return
+            }
             val hello = bytes.toByteArray()
+            val upload = if (hello.firstOrNull()?.toInt() == 0x01 && hello.size >= 17) {
+                uploadTickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
+            } else {
+                null
+            }
+            if (upload != null) {
+                uploading[webSocket] = Triple(upload.first, upload.second, java.io.ByteArrayOutputStream())
+                val out = ByteArray(32)
+                out[0] = 0x81.toByte()
+                webSocket.send(out.toByteString())
+                return
+            }
             when (hello.firstOrNull()?.toInt()) {
                 0x01 -> {
                     val (client, sid, block) = tickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
