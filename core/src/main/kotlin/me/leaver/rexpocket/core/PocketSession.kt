@@ -77,6 +77,13 @@ data class PocketState(
     val programs: Map<String, String> = emptyMap(),
     /** The title each pane's program set, such as `π - rexpocket`; absent until one is set. */
     val titles: Map<String, String> = emptyMap(),
+    /**
+     * Each pane's progress bar, as its program reported it with OSC 9;4 and Rex forwarded it
+     * (`progress_report`). Rex has no way to read one back, so a pane shows a bar only from the
+     * first report this connection hears; it goes when the program removes it, exits, the pane
+     * closes, or no report has come for [PROGRESS_STALE_MS].
+     */
+    val progress: Map<String, PaneProgress> = emptyMap(),
     /** True while Rex has the shown pane at this phone's size: this phone is the one controlling it. */
     val owning: Boolean = false,
     /** True after the pane was handed back to the desktop, so taking it again has to be asked for. */
@@ -115,6 +122,8 @@ class PocketSession(
     private val uploadClientFactory: () -> RexClient = { RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION) },
     /** Optional shared cap on simultaneous control handshakes across monitored hosts. */
     private val dialLimiter: Semaphore? = null,
+    /** How long a progress bar stays without a new report; see [PocketState.progress]. */
+    private val progressStaleMs: Long = PROGRESS_STALE_MS,
     private val clientFactory: () -> RexClient = { RexClient(httpFactory()) },
 ) {
     private val _state = MutableStateFlow(PocketState(sessions = cachedSessions))
@@ -185,6 +194,10 @@ class PocketSession(
     private val processHomes = mutableMapOf<String, String>()
     private val foregrounds = mutableMapOf<String, String>()
     private val titleOf = mutableMapOf<String, String>()
+
+    /** Each pane's progress bar with the count of the report it came from, which its stale timer checks. */
+    private val progressOf = mutableMapOf<String, Pair<PaneProgress, Long>>()
+    private var progressReports = 0L
     private val statusRead: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
@@ -974,9 +987,10 @@ class PocketSession(
                         val snapshotSequence = bootstrapped.await()
                         val eventSequence = event.sequence
                         // The server may deliver events before the bootstrap response. Its snapshot
-                        // already includes events at or below the response sequence.
+                        // already includes events at or below the response sequence, except a pane's
+                        // progress bar, which the snapshot does not hold and Rex cannot read back.
                         if (snapshotSequence != null && eventSequence != null &&
-                            eventSequence <= snapshotSequence) return@collect
+                            eventSequence <= snapshotSequence && !event.payload.isProgressEvent()) return@collect
                         try {
                             structure.withLock {
                                 requireCurrent(client)
@@ -1336,11 +1350,25 @@ class PocketSession(
         }
     }
 
+    /** Whether this control event puts a pane's progress bar up or takes it down. */
+    private fun JSONObject.isProgressEvent(): Boolean {
+        if (optString("type") != "session_event") return false
+        val inner = optJSONObject("payload")?.optJSONObject("event") ?: return false
+        if (inner.optString("type") != "block_event") return false
+        val name = inner.optJSONObject("payload")?.optString("name")
+        return name == "progress_report" || name == "child_exited"
+    }
+
     /** A pane's own news: a program's status, or the directory its shell moved to. */
     private fun onBlockEvent(event: JSONObject) {
         val block = event.optNullableString("block_id") ?: return
         val body = event.optJSONObject("payload") ?: return
         val name = event.optString("name")
+        when (name) {
+            "progress_report" -> return setProgress(block, parseProgressReport(body))
+            // A program that ended has no work left to show.
+            "child_exited" -> return setProgress(block, null)
+        }
         synchronized(statusLock) {
             val reported = reportedDuringRead[block]
             when (name) {
@@ -1373,6 +1401,32 @@ class PocketSession(
                 else -> return
             }
             reported?.events?.add(name)
+            publishStatus()
+        }
+    }
+
+    /**
+     * Puts [block]'s progress bar up, changes it, or takes it down ([progress] null). A bar that
+     * hears nothing for [progressStaleMs] goes, as Ghostty's does: Rex keeps no bar to read back,
+     * and a program that died mid-way would otherwise leave its bar for good.
+     */
+    private fun setProgress(block: String, progress: PaneProgress?) {
+        synchronized(statusLock) {
+            if (progress == null) {
+                if (progressOf.remove(block) == null) return
+            } else {
+                val count = ++progressReports
+                progressOf[block] = progress to count
+                runnerScope?.launch {
+                    delay(progressStaleMs)
+                    synchronized(statusLock) {
+                        if (progressOf[block]?.second == count) {
+                            progressOf -= block
+                            publishStatus()
+                        }
+                    }
+                }
+            }
             publishStatus()
         }
     }
@@ -1416,6 +1470,7 @@ class PocketSession(
                 directories = directories.filterKeys { it in visible },
                 programs = programs.filterKeys { it in visible },
                 titles = titleOf.filterKeys { it in visible },
+                progress = progressOf.filterKeys { it in visible }.mapValues { it.value.first },
                 statusKnown = statusRead.intersect(visible),
             )
         }
@@ -1432,6 +1487,7 @@ class PocketSession(
             processHomes -= block
             foregrounds -= block
             titleOf -= block
+            progressOf -= block
             reportedDuringRead -= block
             releasedBlocks -= block
             paneOwners.forget(block)
