@@ -83,6 +83,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -1260,6 +1261,19 @@ internal fun TermScreen(
 
     rename?.let { target ->
         var text by remember(target) { mutableStateOf(target.current) }
+        fun save() {
+            rename = null
+            val label = text.trim()
+            if (label == target.current) return
+            if (target.kind == Level.Session && label.isEmpty()) return
+            onAct {
+                when (target.kind) {
+                    Level.Tab -> renameWindow(label, target.id, sessionId = target.sessionId)
+                    Level.Pane -> renameBlock(label, target.id)
+                    Level.Session -> renameSession(label, sessionId = target.sessionId)
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { rename = null },
             containerColor = Colors.surface,
@@ -1275,7 +1289,8 @@ internal fun TermScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field(stringResource(R.string.field_name), text, autoFocus = true) { text = it }
+                    // Enter on the keyboard saves, as the button does.
+                    Field(stringResource(R.string.field_name), text, autoFocus = true, imeAction = ImeAction.Done, onDone = { save() }) { text = it }
                     if (target.kind != Level.Session) {
                         Text(
                             stringResource(R.string.rename_restore_default_hint),
@@ -1286,19 +1301,7 @@ internal fun TermScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    rename = null
-                    val label = text.trim()
-                    if (label == target.current) return@TextButton
-                    if (target.kind == Level.Session && label.isEmpty()) return@TextButton
-                    onAct {
-                        when (target.kind) {
-                            Level.Tab -> renameWindow(label, target.id, sessionId = target.sessionId)
-                            Level.Pane -> renameBlock(label, target.id)
-                            Level.Session -> renameSession(label, sessionId = target.sessionId)
-                        }
-                    }
-                }) { Text(stringResource(R.string.action_save), color = Colors.accent) }
+                TextButton(onClick = { save() }) { Text(stringResource(R.string.action_save), color = Colors.accent) }
             },
             dismissButton = {
                 TextButton(onClick = { rename = null }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
