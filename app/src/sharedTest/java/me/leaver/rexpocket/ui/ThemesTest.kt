@@ -17,7 +17,7 @@ class ThemesTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `picking a design from Settings is kept`() {
+    fun pickingADesignFromSettingsIsKept() {
         RexOnDesk().use { desk ->
             val app = freshApp()
             desk.saveFor(app)

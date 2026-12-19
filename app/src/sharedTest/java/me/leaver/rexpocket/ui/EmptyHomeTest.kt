@@ -16,7 +16,7 @@ class EmptyHomeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `a first run says there are no hosts and how to add one`() {
+    fun aFirstRunSaysThereAreNoHostsAndHowToAddOne() {
         val model = launchedModel(compose, freshApp())
         compose.setContent { RexPocketApp(model) }
         compose.onNodeWithText(compose.activity.getString(R.string.home_no_hosts)).assertIsDisplayed()

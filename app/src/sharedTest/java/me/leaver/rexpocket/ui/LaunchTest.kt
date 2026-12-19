@@ -5,11 +5,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.Phase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -21,7 +22,7 @@ class LaunchTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `a saved host connects on start and its sessions are on the home`() {
+    fun aSavedHostConnectsOnStartAndItsSessionsAreOnTheHome() {
         RexOnDesk().use { desk ->
             val app = freshApp()
             desk.saveFor(app)
@@ -36,7 +37,7 @@ class LaunchTest {
     }
 
     @Test
-    fun `a tab on the home opens its pane, and the phone takes it`() {
+    fun aTabOnTheHomeOpensItsPaneAndThePhoneTakesIt() {
         // The terminal pane is drawn by libghostty.
         assumeTrue("libghostty is not built for this computer", ghosttyLoads())
         RexOnDesk().use { desk ->
@@ -44,16 +45,16 @@ class LaunchTest {
             desk.saveFor(app)
             val model = desk.launch(compose, app)
             compose.setContent { RexPocketApp(model) }
-            val session = desk.ids.first()
-            compose.awaitLive(model, desk.host.id, session)
+            compose.awaitLive(model, desk.host.id, desk.ids.last())
 
-            val tab = desk.tabs(session).first()
-            compose.onNodeWithText(tab).performClick()
+            // The home names a tab by its place in its session: the first one listed is some session's first.
+            compose.onAllNodesWithText(compose.activity.getString(R.string.tab_number, 1)).onFirst().performClick()
             compose.awaitThat { model.terminalUi.value.route == Route.Term }
 
-            val pane = desk.paneOf(session, 0)
             compose.awaitThat { model.terminalUi.value.pocket.owning }
-            assertEquals(session, model.terminalUi.value.pocket.activeSessionId)
+            val session = model.terminalUi.value.pocket.activeSessionId
+            assertTrue(session in desk.ids)
+            val pane = desk.paneOf(session!!, 0)
             assertEquals(model.terminalUi.value.pocket.clientId, desk.rex.ownerOf(pane))
         }
     }

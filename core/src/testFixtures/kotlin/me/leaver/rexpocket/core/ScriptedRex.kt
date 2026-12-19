@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicLong
  * `/api/data` (HELLO with a ticket or RESUME, WELCOME, a `GHOSTSNP` snapshot, then output).
  *
  * What it sends and what it does follow a real Rex, 0.1.0-preview.22 (API revision 19, spoken to
- * at the revision the client asks for). In short:
+ * at the revision the client asks for); [RexShapeTest] runs one script against this and against
+ * the shapes recorded from that Rex, so the two cannot drift apart unnoticed. In short:
  *
  * - A client is its connection's, with an id. A connection that drops without a close frame leaves
  *   the client waiting: its panes pass at once to the next client in line (`block_owner_changed`,
@@ -92,6 +93,12 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
         val lost: MutableMap<String, String?> = HashMap()
 
         val seq = AtomicLong()
+
+        /** What it said about itself in its hello (`client`: kind, platform, name, version). */
+        @Volatile var info: JSONObject? = null
+
+        /** Actions declared by this connection's latest non-empty client.keymap request. */
+        @Volatile var actions: JSONArray? = null
     }
 
     private class Stream(val client: String, val block: String, val token: ByteString, val nonce: Long) {
@@ -122,6 +129,99 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     private val statuses = HashMap<String, LinkedHashMap<String, JSONObject>>()
     private val screens = HashMap<String, StringBuilder>()
     private val titles = ConcurrentHashMap<String, Pair<String, String>>()
+    private val copies = HashMap<String, Pair<Long, String>>()
+    private val blobs = HashMap<Long, String>()
+    private val blobIds = AtomicLong()
+
+    /** Rex's host list (`hosts.list`, `hosts.put`, `hosts.remove`), by id, sorted by label. */
+    private val hostList = LinkedHashMap<String, JSONObject>()
+
+    private fun hostsHash(): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(hostList.values.joinToString("\n").toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun hostsChanged() = announce(
+        Outgoing(null, block = false, JSONObject().put("type", "hosts_changed").put("payload", JSONObject().put("hash", hostsHash())), everyone = true),
+    )
+
+    private fun storeHost(given: JSONObject): JSONObject {
+        val label = given.optString("label")
+        if (label.isBlank() || label != label.trim() || label.length > 64) throw Refused("bad_request", 400, "host.label is not valid")
+        val endpoints = given.optJSONArray("endpoints")
+        if (endpoints == null || endpoints.length() == 0) throw Refused("bad_request", 400, "host.endpoints needs at least one endpoint")
+        val id = given.optString("id").ifEmpty { "host:" + java.util.UUID.randomUUID() }
+        hostList.values.firstOrNull { it.optString("id") != id && it.optString("label").equals(label, ignoreCase = true) }?.let {
+            throw Refused("conflict", 409, "the label \"$label\" is already used by another host")
+        }
+        val host = JSONObject(given.toString()).put("id", id).put("updated_at", Instant.ofEpochMilli(clock()).toString())
+        host.remove("source")
+        hostList[id] = host
+        val sorted = hostList.values.sortedWith(compareBy<JSONObject>({ it.optString("label").lowercase() }, { it.optString("id") }))
+        hostList.clear()
+        sorted.forEach { hostList[it.getString("id")] = it }
+        hostsChanged()
+        return host
+    }
+
+    /** [this] with the item whose id is [id] just before [before] (at the end when null); unchanged when either is not there. */
+    private fun <T> List<T>.movedBefore(id: String, before: String?, idOf: (T) -> String): List<T> {
+        val item = firstOrNull { idOf(it) == id } ?: return this
+        if (before == id) return this
+        val rest = filter { idOf(it) != id }
+        if (before == null) return rest + item
+        val at = rest.indexOfFirst { idOf(it) == before }
+        if (at < 0) return this
+        return rest.subList(0, at) + item + rest.subList(at, rest.size)
+    }
+
+    /** Files Rex hands out with the native download, by ticket. */
+    private val downloadTickets = ConcurrentHashMap<String, java.io.File>()
+
+    /** `client.perform` calls waiting for the receiving client's `client.reply`, by call id. */
+    private val performances = ConcurrentHashMap<String, Pair<Client, java.util.concurrent.CompletableFuture<JSONObject>>>()
+
+    /** A perform waits off the socket thread, so the receiving client can answer on that socket. */
+    private fun runPerform(requester: Client, id: String, payload: JSONObject): JSONObject {
+        val reply = JSONObject().put("type", "response").put("id", id).put("seq", requester.seq.get())
+        try {
+            val target = clients.values.firstOrNull { it.id == payload.optString("client_id") }
+                ?: throw Refused("not_found", 404, "client not found")
+            synchronized(target) {
+                val action = payload.optString("action")
+                val actions = target.actions
+                if (actions != null && (0 until actions.length()).none { actions.getJSONObject(it).optString("name") == action }) {
+                    throw Refused("not_supported", 400, "client does not offer $action")
+                }
+                val call = next("call")
+                val waiter = java.util.concurrent.CompletableFuture<JSONObject>()
+                performances[call] = target to waiter
+                val args = JSONObject(payload.toString()).put("call_id", call)
+                    .put("origin", payload.optString("origin").ifEmpty { "api" })
+                    .put("requester", JSONObject().put("client_id", requester.id))
+                args.remove("client_id")
+                args.remove("timeout_ms")
+                val event = JSONObject().put("type", "client_perform_requested").put("payload", args)
+                try {
+                    target.socket?.send(JSONObject().put("type", "event").put("seq", target.seq.incrementAndGet()).put("payload", event).toString())
+                    val result = waiter.get(payload.optLong("timeout_ms", 10_000).coerceIn(0, 30_000), TimeUnit.MILLISECONDS)
+                    if (result.has("error")) {
+                        reply.put("error", result.getJSONObject("error"))
+                    } else {
+                        reply.put(
+                            "payload",
+                            JSONObject().put("performed_by", target.id).apply { if (!result.isNull("result")) put("result", result.get("result")) },
+                        )
+                    }
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    throw Refused("timeout", 408, "client did not answer")
+                } finally {
+                    performances.remove(call)
+                }
+            }
+        } catch (e: Refused) {
+            reply.put("error", JSONObject().put("code", e.code).put("status", e.status).put("message", e.message))
+        }
+        return reply
+    }
 
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
@@ -268,6 +368,44 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     }
 
     /**
+     * The program in [block] copies [text] with OSC 52: Rex keeps the copy for `clipboard_read` and
+     * tells every client that may see the pane with `clipboard_written`, the text in it unless
+     * [inline] is false (Rex leaves out a copy too large for an event).
+     */
+    fun copy(block: String, text: String, inline: Boolean = true) {
+        synchronized(this) {
+            val session = sessions.values.firstOrNull { it.tabOf(block) != null } ?: return
+            val id = blobIds.incrementAndGet()
+            copies[block] = id to text
+            val event = JSONObject().put("id", id)
+            if (text.isNotEmpty()) {
+                event.put("bytes", text.toByteArray().size)
+                if (inline) event.put("text", text)
+            }
+            blockEvent(session.id, block, "clipboard_written", event)
+        }
+    }
+
+    /** The program in [block] rings the bell (BEL): `bell`, with an empty payload, as Rex sends it. */
+    fun bell(block: String) {
+        synchronized(this) {
+            val session = sessions.values.firstOrNull { it.tabOf(block) != null } ?: return
+            blockEvent(session.id, block, "bell", JSONObject())
+        }
+    }
+
+    /**
+     * The program in [block] asks for a desktop notification: OSC 777 `notify` with a [title], or
+     * OSC 9 with a body only, whose title Rex sends as "".
+     */
+    fun notify(block: String, title: String, body: String) {
+        synchronized(this) {
+            val session = sessions.values.firstOrNull { it.tabOf(block) != null } ?: return
+            blockEvent(session.id, block, "desktop_notification", JSONObject().put("title", title).put("body", body))
+        }
+    }
+
+    /**
      * Rex ends [block]'s streams with 1013 `data reconnect required`: more output piled up while
      * their client was away than it could keep, so each must start over with a new ticket.
      */
@@ -346,8 +484,8 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
 
     private class Refused(val code: String, val status: Int, message: String) : Exception(message)
 
-    /** Who may see an event: a session's, or one about the whole server. */
-    private class Outgoing(val session: String?, val block: Boolean, val event: JSONObject)
+    /** Who may see an event: a session's, or one about the whole server; [everyone] even a client that has not bootstrapped. */
+    private class Outgoing(val session: String?, val block: Boolean, val event: JSONObject, val everyone: Boolean = false)
 
     /** The events an answer causes, sent after it. */
     private val pending = ThreadLocal<MutableList<Outgoing>>()
@@ -379,6 +517,7 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     }
 
     private fun mayHear(client: Client, out: Outgoing): Boolean {
+        if (out.everyone) return true
         val sid = out.session ?: return client.scope != null
         if (sid in client.attached) return true
         return client.scope == "all" || (client.scope == "session" && !out.block)
@@ -471,6 +610,7 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
         claims -= block
         statuses -= block
         screens -= block
+        copies -= block
         titles -= block
         streams.filter { it.block == block }.forEach { stream ->
             stream.socket?.close(4000, "block closed")
@@ -656,6 +796,80 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 screens.getOrPut(block) { StringBuilder() }.append(data)
                 JSONObject().put("bytes_written", data.toByteArray().size)
             }
+            "block.method" -> answer(client, "com.superlogical.terminal." + payload.optString("method"), payload)
+            "com.superlogical.terminal.clear", "com.superlogical.terminal.reset" -> {
+                val (_, block) = pane(client, payload)
+                screens -= block
+                JSONObject()
+            }
+            // The folders of the machine the test runs on, as Rex lists its own (preview.22's shape):
+            // the program's working directory is the home here.
+            "com.superlogical.terminal.list_dir" -> {
+                pane(client, payload)
+                val args = payload.optJSONObject("args") ?: JSONObject()
+                val home = java.io.File(System.getProperty("user.home")).absoluteFile
+                val asked = args.optString("path")
+                val dir = when {
+                    asked.isEmpty() || asked == "~" -> home
+                    asked.startsWith("~/") -> java.io.File(home, asked.removePrefix("~/"))
+                    asked.startsWith("/") -> java.io.File(asked)
+                    else -> java.io.File(home, asked)
+                }.normalize()
+                val files = args.optBoolean("files")
+                val prefix = args.optString("prefix")
+                val limit = args.optInt("limit").takeIf { it > 0 } ?: 2000
+                val status = when {
+                    !dir.exists() -> "missing"
+                    !dir.isDirectory -> "not_dir"
+                    !dir.canRead() -> "denied"
+                    else -> "ok"
+                }
+                val all = if (status == "ok") dir.listFiles().orEmpty().filter { it.exists() } else emptyList()
+                val matching = all.filter { files || it.isDirectory }.filter { it.name.startsWith(prefix, ignoreCase = true) }
+                val entries = JSONArray()
+                matching.take(limit).forEach { f ->
+                    val link = java.nio.file.Files.isSymbolicLink(f.toPath())
+                    entries.put(
+                        JSONObject().put("name", f.name).apply {
+                            if (link) put("symlink", true)
+                            if (files && !f.isDirectory) put("file", true)
+                        },
+                    )
+                }
+                JSONObject().put("path", dir.path).put("home", home.path).put("status", status)
+                    .put("entries", entries).put("truncated", matching.size > limit)
+            }
+            "com.superlogical.terminal.format" -> {
+                val (_, block) = pane(client, payload)
+                val args = payload.optJSONObject("args") ?: JSONObject()
+                var text = screens[block]?.toString().orEmpty()
+                if (args.optBoolean("trim")) text = text.lines().joinToString("\n") { it.trimEnd() }
+                val max = args.optInt("max_bytes")
+                val bytes = text.toByteArray()
+                if (max <= 0 || bytes.size <= max) {
+                    JSONObject().put("content", text).apply { if (max > 0) put("total", bytes.size).put("eof", true) }
+                } else {
+                    val id = blobIds.incrementAndGet()
+                    blobs[id] = text
+                    JSONObject().put("content", String(bytes, 0, max)).put("id", id).put("total", bytes.size)
+                }
+            }
+            "com.superlogical.terminal.blob_read", "com.superlogical.terminal.clipboard_read" -> {
+                val (_, block) = pane(client, payload)
+                val args = payload.optJSONObject("args") ?: JSONObject()
+                val copy = method.endsWith("clipboard_read")
+                val asked = args.optLong("id")
+                val (id, text) = when {
+                    copy && asked == 0L -> copies[block]
+                    copy -> copies[block]?.takeIf { it.first == asked }
+                    else -> blobs[asked]?.let { asked to it }
+                } ?: throw Refused("not_found", 404, "not found")
+                val bytes = text.toByteArray()
+                val offset = args.optInt("offset").coerceIn(0, bytes.size)
+                val max = args.optInt("max_bytes").takeIf { it > 0 } ?: 49_152
+                val end = minOf(bytes.size, offset + max)
+                JSONObject().put("id", id).put("data", String(bytes, offset, end - offset)).put("total", bytes.size).put("eof", end == bytes.size)
+            }
             "com.superlogical.terminal.resize", "block.event" -> {
                 val (_, block) = pane(client, payload)
                 val event = payload.optJSONObject("event")
@@ -721,7 +935,87 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 changed(s)
                 JSONObject().put("revision", s.revision)
             }
-            "client.keymap" -> JSONObject().put("bindings", JSONArray()).put("diagnostics", JSONArray()).put("actions", JSONArray())
+            "session.move" -> {
+                val id = payload.optString("session_id")
+                val s = sessions[id] ?: throw Refused("session_not_found", 404, "session $id not found")
+                if (client.scope == null && s.id !in client.attached) throw notAttached(s)
+                val before = payload.optNullableString("before_session_id")
+                if (before == s.id) throw Refused("bad_request", 400, "before_session_id must identify a different session")
+                if (before != null && before !in sessions) throw Refused("session_not_found", 404, "before session $before not found")
+                val order = sessions.values.toList().movedBefore(s.id, before) { it.id }
+                if (order != sessions.values.toList()) {
+                    sessions.clear()
+                    order.forEach { sessions[it.id] = it }
+                    val moved = JSONObject().put("session_id", s.id)
+                    if (before != null) moved.put("before_session_id", before)
+                    announce(Outgoing(null, block = false, JSONObject().put("type", "session_moved").put("payload", moved)))
+                }
+                JSONObject()
+            }
+            "session.move_window" -> {
+                val s = reached(client, payload)
+                val window = payload.optString("window_id")
+                val before = payload.optNullableString("before_window_id")
+                for (id in listOfNotNull(window, before)) {
+                    if (s.tabs.none { it.id == id }) throw Refused("not_found", 404, "window $id not found")
+                }
+                if (before == window) throw Refused("bad_request", 400, "input: validating: before_window_id must identify a different window")
+                val order = s.tabs.movedBefore(window, before) { it.id }
+                if (order != s.tabs) {
+                    s.tabs.clear()
+                    s.tabs += order
+                    changed(s)
+                }
+                JSONObject().put("revision", s.revision)
+            }
+            "hosts.list" -> JSONObject().put("hosts", JSONArray(hostList.values.map { JSONObject(it.toString()) })).put("hash", hostsHash())
+            "hosts.put" -> {
+                val host = storeHost(payload.optJSONObject("host") ?: throw Refused("bad_request", 400, "host is required"))
+                JSONObject().put("host", JSONObject(host.toString())).put("hash", hostsHash())
+            }
+            "hosts.remove" -> {
+                val removed = hostList.remove(payload.optString("id")) != null
+                if (removed) hostsChanged()
+                JSONObject().put("removed", removed).put("hash", hostsHash())
+            }
+            "com.superlogical.terminal.download_begin" -> {
+                pane(client, payload)
+                val path = payload.getJSONObject("args").getString("path")
+                val file = java.io.File(path)
+                if (!file.isFile) throw Refused("not_found", 404, "not a regular file")
+                val ref = payload.getJSONObject("args").getString("ref")
+                if (!ref.matches(Regex("download:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
+                    throw Refused("bad_request", 400, "invalid download reference")
+                }
+                val ticket = ByteArray(16).also { java.util.Random().nextBytes(it) }
+                downloadTickets[ticket.toByteString().hex()] = file
+                JSONObject().put("ticket", Base64.getUrlEncoder().withoutPadding().encodeToString(ticket))
+                    .put("expires_in_ms", 60_000).put("path", file.absolutePath).put("name", file.name)
+                    .put("size", file.length()).put("modified_at", Instant.ofEpochMilli(file.lastModified()).toString())
+            }
+            // As Rex: what a client said about itself, never what it shows.
+            "client.inspect" -> {
+                val id = payload.optString("client_id")
+                val known = (clients.values + tokens.values).firstOrNull { it.id == id } ?: throw Refused("not_found", 404, "client $id not found")
+                val record = JSONObject().put("client_id", known.id).put("connected_at", "2026-01-01T00:00:00Z")
+                known.info?.let { record.put("info", JSONObject(it.toString())) }
+                JSONObject().put("client", record).apply { known.actions?.let { put("actions", it) } }
+            }
+            // Rex keeps the last non-empty `actions` a connection gave, for `client.inspect` and `client.perform`.
+            "client.keymap" -> {
+                val given = payload.optJSONArray("actions")
+                if (given != null && given.length() > 0) client.actions = JSONArray(given.toString())
+                JSONObject().put("bindings", JSONArray()).put("diagnostics", JSONArray()).put("actions", JSONArray())
+            }
+            "client.reply" -> {
+                val call = payload.optString("call_id")
+                val performed = performances[call] ?: throw Refused("not_found", 404, "no call $call")
+                if (performed.first !== client) throw Refused("not_found", 404, "call belongs to another client")
+                if (payload.has("result") == payload.has("error")) throw Refused("bad_request", 400, "set result or error")
+                performances.remove(call)
+                performed.second.complete(JSONObject(payload.toString()))
+                JSONObject()
+            }
             else -> JSONObject()
         }
     }
@@ -731,6 +1025,11 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
         val client = clients.remove(webSocket) ?: return
         synchronized(this) {
             if (client.socket === webSocket) client.socket = null
+            performances.entries.filter { it.value.first === client }.forEach { (call, waiting) ->
+                if (performances.remove(call, waiting)) {
+                    waiting.second.complete(JSONObject().put("error", JSONObject().put("code", "client_unavailable").put("message", "client disconnected")))
+                }
+            }
             val held = owners.filterValues { it == client.id }.keys.toList()
             if (clean) claims.values.forEach { line -> line.removeAll { it.first == client.id } }
             for (block in held) {
@@ -777,6 +1076,7 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                     val resumed = previous != null
                     val client = previous ?: Client(next("client"))
                     client.socket = webSocket
+                    client.info = message.optJSONObject("client")
                     client.seq.set(0)
                     val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also { java.util.Random().nextBytes(it) })
                     tokens[token] = client
@@ -827,6 +1127,12 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
 
         private fun request(webSocket: WebSocket, client: Client, id: String, method: String, payload: JSONObject) {
             calls += "$method ${payload.optString("block_id").ifEmpty { payload.optJSONArray("block_ids")?.optString(0) ?: payload.optString("session_id") }}"
+            // A perform waits on the receiving client's answer, which comes on that client's socket.
+            if (method == "client.perform") {
+                Thread({ webSocket.send(runPerform(client, id, payload).toString()) }, "ScriptedRex client.perform")
+                    .apply { isDaemon = true }.start()
+                return
+            }
             val events = mutableListOf<Outgoing>()
             pending.set(events)
             val reply = JSONObject().put("type", "response").put("id", id).put("seq", client.seq.get())
@@ -865,6 +1171,27 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             val hello = bytes.toByteArray()
+            // A download's ticket: Rex welcomes, sends the file in pieces, an empty message, and closes normally.
+            val download = if (hello.firstOrNull()?.toInt() == 0x01 && hello.size == 17) {
+                downloadTickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
+            } else {
+                null
+            }
+            if (download != null) {
+                val welcome = ByteArray(32).apply { this[0] = 0x81.toByte(); this[24] = 1 }
+                webSocket.send(welcome.toByteString())
+                download.inputStream().use { input ->
+                    val buffer = ByteArray(16_384)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (!webSocket.send(buffer.toByteString(0, count))) return
+                    }
+                }
+                webSocket.send(ByteString.EMPTY)
+                webSocket.close(1000, "")
+                return
+            }
             when (hello.firstOrNull()?.toInt()) {
                 0x01 -> {
                     val (client, sid, block) = tickets.remove(hello.copyOfRange(1, 17).toByteString().hex())
