@@ -252,8 +252,7 @@ internal class Connections private constructor(private val app: Application) {
     fun wanted(hostId: String): Boolean = hostId in store.connectedHosts(store.list().map { it.id })
 
     /** The saved hosts to connect when the app starts with a screen, in order: see [BackgroundHosts.atLaunch]. */
-    fun launchHosts(last: String?): List<SavedHost> {
-        val saved = store.list()
+    fun launchHosts(last: String?, saved: List<SavedHost> = store.list()): List<SavedHost> {
         val ids = saved.map { it.id }
         return background.value.atLaunch(last, store.connectedHosts(ids), ids).mapNotNull { id -> saved.firstOrNull { it.id == id } }
     }

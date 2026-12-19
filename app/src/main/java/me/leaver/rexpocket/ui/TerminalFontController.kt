@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Typeface
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,7 @@ import me.leaver.rexpocket.data.SYSTEM_FONT
 import me.leaver.rexpocket.data.TerminalFontAction
 import me.leaver.rexpocket.data.TerminalFontError
 import me.leaver.rexpocket.data.TerminalFontState
+import me.leaver.rexpocket.data.installedFonts
 import me.leaver.rexpocket.data.downloadedTypeface
 import java.io.File
 
@@ -40,21 +42,30 @@ internal class TerminalFontController(
     val terminalTypeface = MutableStateFlow(Typeface.MONOSPACE)
     val terminalFont = MutableStateFlow(TerminalFontState())
 
+    /** Done once the chosen font's face is known at start; see [restore]. */
+    val checked = CompletableDeferred<Unit>()
+
     fun restore() {
         scope.launch {
             val saved = store.terminalFont()
             val (restored, face) = withContext(Dispatchers.IO) {
-                val available = fontFiles.filterValues { it.available() }.keys.toSet()
                 val imported = importedFonts.list()
                 val savedImport = imported.firstOrNull { it.id == saved }
                 val font = FontCatalog.find(saved)
-                val face = runCatching {
-                    when {
-                        savedImport != null -> importedFonts.load(savedImport)
-                        font != null && saved in available -> downloadedTypeface(fontFiles.getValue(saved).directory, font)
-                        else -> null
-                    }
-                }.getOrNull()
+                var face: Typeface? = null
+                // The chosen family is checked and its face published before the others are read, so
+                // a pane that opens at launch is measured in it, not in monospace and then again.
+                val available = installedFonts(saved, fontFiles.keys, { fontFiles.getValue(it).available() }) { chosen ->
+                    face = runCatching {
+                        when {
+                            savedImport != null -> importedFonts.load(savedImport)
+                            font != null && chosen -> downloadedTypeface(fontFiles.getValue(saved).directory, font)
+                            else -> null
+                        }
+                    }.getOrNull()
+                    face?.let { terminalTypeface.value = it }
+                    checked.complete(Unit)
+                }
                 val error = when {
                     saved == SYSTEM_FONT || face != null -> null
                     saved.startsWith(IMPORTED_FONT_PREFIX) -> TerminalFontError.Unreadable

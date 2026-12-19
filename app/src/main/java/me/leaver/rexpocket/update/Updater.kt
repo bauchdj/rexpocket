@@ -84,12 +84,16 @@ class Updater(context: Context) {
     private val current: AppVersion? = AppVersion.parse(BuildConfig.VERSION_NAME)
     // The one asset of a release this build installs: see EMBEDDED_NETBIRD in app/build.gradle.kts.
     private val apkName = ForkRelease.apkName(BuildConfig.EMBEDDED_NETBIRD)
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        // Refuse HTTPS-to-HTTP downgrade redirects even though the manifest allows cleartext for LAN Rex hosts.
-        .followSslRedirects(false)
-        .build()
+    // Built at the first check or download, on its IO thread: the process's first OkHttpClient sets
+    // up TLS, which the view model's constructor on the main thread should not wait for.
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            // Refuse HTTPS-to-HTTP downgrade redirects even though the manifest allows cleartext for LAN Rex hosts.
+            .followSslRedirects(false)
+            .build()
+    }
 
     /** The release the last check offered, kept so that downloading it needs no second look. */
     private var offered: AppRelease? = null
