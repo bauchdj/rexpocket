@@ -1075,7 +1075,7 @@ class PocketSession(
     suspend fun paste(text: String) {
         if (text.isEmpty()) return
         val (sid, block) = requireBlock()
-        enqueueInput("block.event", pastePayload(sid, block, text)).await()
+        pasteInPieces(sid, block, text)
     }
 
     /**
@@ -1164,7 +1164,7 @@ class PocketSession(
      */
     suspend fun replyTo(sessionId: String, blockId: String, text: String, enter: Boolean = true): Boolean =
         sendToPane("reply") {
-            if (text.isNotEmpty()) enqueueInput("block.event", pastePayload(sessionId, blockId, text)).await()
+            if (text.isNotEmpty()) pasteInPieces(sessionId, blockId, text)
             if (enter) enqueueInput("client.key", keyPayload(sessionId, blockId, "enter", "", "", 0, "")).await()
         }
 
@@ -1209,6 +1209,20 @@ class PocketSession(
         trace("notification $what failed: ${e.message}")
         false
     }
+
+    /**
+     * [text] as paste events whose requests each fit the connection's message limit, sent in order.
+     * Rex ends the whole connection on a larger one (1009), so a big paste took every pane down
+     * with it and was lost; in pieces, the program gets all of it.
+     */
+    private suspend fun pasteInPieces(sid: String, block: String, text: String) {
+        requestPieces(text, messageLimit()).map { enqueueInput("block.event", pastePayload(sid, block, it)) }
+            .forEach { it.await() }
+    }
+
+    /** The largest message the connection in use takes, as its welcome said; Rex's floor without one. */
+    private fun messageLimit(): Int =
+        (clientRef.get()?.welcome?.maxMessageBytes ?: MIN_MESSAGE_BYTES).coerceAtLeast(MIN_MESSAGE_BYTES)
 
     private fun pastePayload(sid: String, block: String, text: String) = JSONObject()
         .put("session_id", sid)
@@ -2278,7 +2292,8 @@ class PocketSession(
                             sizeLoop(sid, blockId)
                         }
                     }
-                    val stream = TerminalStream({ endpoint }, httpFactory, trace) { ticket(sid, blockId) }
+                    // Let go after a minute with the app away, and taken up again on its return.
+                    val stream = TerminalStream({ endpoint }, httpFactory, trace, visible = active) { ticket(sid, blockId) }
                     streams += stream
                     try {
                         stream.feeds().collect { emit(it) }

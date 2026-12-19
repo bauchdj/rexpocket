@@ -126,6 +126,9 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     /** Every request that reached this Rex, as `method block-or-session`, in order. */
     val calls = CopyOnWriteArrayList<String>()
 
+    /** Every `paste` block event, as pane to text, in order. */
+    val pastes = CopyOnWriteArrayList<Pair<String, String>>()
+
     /** What [block] shows, as far as this Rex goes: what was written to it, which a shell echoes. */
     fun screenOf(block: String): String = synchronized(this) { screens[block]?.toString().orEmpty() }
 
@@ -277,6 +280,11 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
 
     /** Streams open for [block] now. */
     fun openStreams(block: String): Int = streams.count { it.block == block && it.socket != null }
+
+    /** The program in [block] writes [bytes]: sent on each open stream of the pane, as its output. */
+    fun output(block: String, bytes: ByteArray) {
+        streams.filter { it.block == block && it.socket != null }.forEach { it.send(bytes) }
+    }
 
     /** An id the way Rex writes them: `kind:` and a UUID that is new every time. */
     private fun next(kind: String): String {
@@ -649,7 +657,11 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 JSONObject().put("bytes_written", data.toByteArray().size)
             }
             "com.superlogical.terminal.resize", "block.event" -> {
-                pane(client, payload)
+                val (_, block) = pane(client, payload)
+                val event = payload.optJSONObject("event")
+                if (method == "block.event" && event?.optString("type") == "paste") {
+                    pastes += block to event.optJSONObject("payload")?.optString("text").orEmpty()
+                }
                 JSONObject()
             }
             // No Lua binding takes a key here, so each goes to the block, as Rex says with handled false.
