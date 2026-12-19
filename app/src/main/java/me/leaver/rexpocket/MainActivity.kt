@@ -113,10 +113,10 @@ class MainActivity : ComponentActivity() {
         activityOwners.current?.accept(intent)
     }
 
-    // What `rex open` sends is opened only while this screen is in front.
+    // What `rex open` sends is opened only while this screen is in front and the app lock is open.
     override fun onResume() {
         super.onResume()
-        if (activityOwners.current === this) Connections.of(application).clientOpener.resumed(this)
+        if (activityOwners.current === this) Connections.of(application).clientOpener.resumed(this) { !model.locked.value }
     }
 
     override fun onPause() {
