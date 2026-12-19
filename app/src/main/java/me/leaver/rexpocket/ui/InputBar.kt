@@ -138,6 +138,9 @@ internal fun KeyBar(
     onResizeOnKeyboardToggle: () -> Unit = {},
     onCommandPalette: () -> Unit = {},
     onComposeToggle: () -> Unit = {},
+    /** Null where the screen cannot go full screen: the full screen key is then not drawn. */
+    onFullScreen: (() -> Unit)? = null,
+    onInsertPath: () -> Unit = {},
     onMod: (Mod) -> Unit,
     onKey: (key: KeyPress, own: String) -> Unit,
     onDeskKey: (DeskKey) -> Unit,
@@ -155,12 +158,13 @@ internal fun KeyBar(
     val pill = RoundedCornerShape(50)
     val left = arrangement.shown(Pill.Left)
     val keys = arrangement.shown(Pill.Keys)
-    val restKeys = arrangement.shown(Pill.Rest)
+    // The full screen key is drawn only where the screen can go full screen.
+    val restKeys = arrangement.shown(Pill.Rest).filter { it != BarKey.FullScreen || onFullScreen != null }
     // One group's panel at a time; it goes when its key leaves the bar.
     // Kept across a rotation, as the screen's other state is.
     var pinned by rememberSaveable { mutableStateOf<String?>(null) }
     val openGroup = pinned?.takeIf { id -> keys.any { it is BarKey.Group && it.id == id } }
-    val actions = KeyActions(mods, busy, ctrlC, onMod, onKey, onDeskKey, onNewLine, onPaste, onAttach, attachReady)
+    val actions = KeyActions(mods, busy, ctrlC, onMod, onKey, onDeskKey, onNewLine, onPaste, onAttach, attachReady, onInsertPath)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
         // How many keys each pill has decides how the wide pill and the right one share what the
         // left pill leaves, so both show their hint and the right pill's last key shows whole where it fits.
@@ -263,6 +267,11 @@ internal fun KeyBar(
                             plateShape = RoundedCornerShape(50),
                             icon = R.drawable.ic_keyboard_resize,
                         ) { onResizeOnKeyboardToggle() }
+                        BarKey.FullScreen -> Key(
+                            stringResource(R.string.action_full_screen),
+                            Modifier.size(KEY_SIZE),
+                            icon = R.drawable.ic_fullscreen,
+                        ) { onFullScreen?.invoke() }
                         else -> Unit
                     }
                 }
@@ -511,6 +520,7 @@ private class KeyActions(
     val onPaste: () -> Unit,
     val onAttach: () -> Unit,
     val attachReady: Boolean,
+    val onInsertPath: () -> Unit,
 )
 
 /**
@@ -573,6 +583,7 @@ private fun BarKeyFace(barKey: BarKey, modifier: Modifier, plate: Color, a: KeyA
             ) { a.onMod(mod) }
         }
         BarKey.Paste -> Key(stringResource(R.string.key_paste), modifier, plate = plate, icon = R.drawable.ic_paste) { a.onPaste() }
+        BarKey.InsertPath -> Key(stringResource(R.string.insert_path), modifier, plate = plate, icon = R.drawable.ic_folder) { a.onInsertPath() }
         BarKey.Attach -> Key(
             stringResource(R.string.upload_attach),
             modifier,
@@ -599,7 +610,10 @@ private fun BarKeyFace(barKey: BarKey, modifier: Modifier, plate: Color, a: KeyA
                 description = if (c == ' ') stringResource(R.string.key_space) else null,
             ) { typedPress(c)?.let { a.onKey(it, "") } }
         }
-        is BarKey.Group, BarKey.CommandPalette, BarKey.ComposeInput, BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard -> Unit
+        // Full screen sits on the right pill only, and a key this build does not know is never drawn.
+        is BarKey.Group, BarKey.CommandPalette, BarKey.ComposeInput, BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard,
+        BarKey.FullScreen, is BarKey.Unknown,
+        -> Unit
     }
 }
 
@@ -671,7 +685,7 @@ private fun GroupPanel(group: KeyGroup, maxHeight: Dp, a: KeyActions) {
             .padding(PAD_INSET),
         verticalArrangement = Arrangement.spacedBy(CHORD_GAP),
     ) {
-        for (row in panelRows(group.keys)) {
+        for (row in panelRows(group.shown)) {
             Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(CHORD_GAP)) {
                 for (k in row.keys) BarKeyFace(k, Modifier.weight(1f).fillMaxHeight(), Colors.key, a)
                 repeat(row.slots - row.keys.size) { Spacer(Modifier.weight(1f)) }
