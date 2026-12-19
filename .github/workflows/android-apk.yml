@@ -1,12 +1,13 @@
 name: android-apk
 
 # Builds the APKs for testing on a phone, all signed with the permanent fork key:
-#   rexpocket.apk          the app
-#   rexpocket-netbird.apk  the app with Netbird embedded; it replaces rexpocket.apk
-#   rexpocket-debug.apk    rexpocket.apk as a debug build, for a debugger or Layout Inspector
+#   rexpocket.apk                 the app, with Netbird through the add-on
+#   rexpocket-netbird-addon.apk   the Netbird add-on, a separate app (me.leaver.rexpocket.netbird)
+#   rexpocket-netbird.apk         the app with Netbird embedded; it replaces rexpocket.apk
+#   rexpocket-debug.apk           rexpocket.apk as a debug build, for a debugger or Layout Inspector
 # rexpocket.apk and rexpocket-netbird.apk are the `optimized` build type: the release build (R8,
 # shrunk resources, baseline profile, not debuggable) signed with that key, so each installs over
-# the last one as an update. See docs/design/r8.md. Download them from the run's rexpocket-apks
+# the last one as an update. See docs/design/r8.md and docs/design/netbird-addon.md. Download them from the run's rexpocket-apks
 # artifact; R8's mapping.txt for each optimized APK is in rexpocket-mapping, for retracing a stack
 # trace from Diagnostics.
 #
@@ -180,18 +181,52 @@ jobs:
           # The Netbird build's Platform implementation is called from Go by name (proguard-rules.pro).
           grep -qE 'me\.leaver\.rexpocket\.net\.NetbirdBox\$platform\$[0-9]+: void log\(' app/build/outputs/mapping/optimized/seeds.txt
 
+      # The Netbird add-on (docs/design/netbird-addon.md): its own library, Netbird alone, then the app.
+      - name: Build the Netbird add-on's library
+        run: REXPOCKET_NETBIRD=addon sh tools/build-tailnet.sh
+
+      # The add-on's own tests (its interface's transaction codes and its accounts), which need the
+      # library above for the module to build at all. The app's tests run in ci.yml.
+      - name: Test the Netbird add-on
+        run: ./gradlew :netbirdaddon-api:testDebugUnitTest :netbirdaddon:testDebugUnitTest --stacktrace
+
+      - name: Build the Netbird add-on
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: |
+          ./gradlew -Prexpocket.debugKeystore="$RUNNER_TEMP/rexpocket-signing/rexpocket-fork.jks" $REXPOCKET_VERSION_ARGS :netbirdaddon:assembleDebug --stacktrace
+          cp netbirdaddon/build/outputs/apk/debug/netbirdaddon-debug.apk out/rexpocket-netbird-addon.apk
+
       # Further APKs of the same run slot in here: build each, copy it to out/ under its release
       # name (and its mapping.txt to mapping/), then add it to the lists in the checks below and
       # in the release job.
 
       - name: Check the APKs carry the permanent key
         run: |
-          for apk in out/rexpocket.apk out/rexpocket-debug.apk out/rexpocket-netbird.apk; do
+          for apk in out/rexpocket.apk out/rexpocket-debug.apk out/rexpocket-netbird-addon.apk out/rexpocket-netbird.apk; do
             CERTS=$("$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk")
             GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
             echo "$apk $GOT"
             [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "APK does not have exactly the permanent signer"; exit 1; }
           done
+
+      # The default app asks for the add-on's permission; the embedded one has nothing of the add-on.
+      - name: Check which APK offers the add-on
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/36.1.0/aapt2"
+          for apk in out/rexpocket.apk out/rexpocket-debug.apk; do
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" | grep -q 'me.leaver.rexpocket.netbird.permission.NODE' || {
+              echo "$apk does not ask for the add-on's permission"; exit 1
+            }
+          done
+          if "$AAPT2" dump xmltree --file AndroidManifest.xml out/rexpocket-netbird.apk | grep -q 'me.leaver.rexpocket.netbird'; then
+            echo "rexpocket-netbird.apk offers the add-on"; exit 1
+          fi
+          [ "$("$AAPT2" dump packagename out/rexpocket-netbird-addon.apk)" = me.leaver.rexpocket.netbird ] || {
+            echo "the add-on's package is not me.leaver.rexpocket.netbird"; exit 1
+          }
 
       - name: Check the APKs are what they claim to be
         run: |
@@ -212,8 +247,8 @@ jobs:
           done | sort -u)
           echo "$versions"
           [ "$(printf '%s\n' "$versions" | wc -l)" = 1 ] || { echo "the app's APKs differ in package or version"; exit 1; }
-          # Every APK carries this run's version: the updater compares names, Android codes.
-          for apk in out/rexpocket.apk out/rexpocket-debug.apk out/rexpocket-netbird.apk; do
+          # Every APK, the add-on too, carries this run's version: the updater compares names, Android codes.
+          for apk in out/rexpocket.apk out/rexpocket-debug.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk; do
             "$AAPT2" dump badging "$apk" > badging.txt
             head -1 badging.txt | grep -q "versionCode='$REXPOCKET_VERSION_CODE' versionName='$REXPOCKET_VERSION_NAME'" || {
               echo "$apk is not version $REXPOCKET_VERSION_NAME ($REXPOCKET_VERSION_CODE)"; exit 1
@@ -291,7 +326,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "build-tools;36.1.0" >/dev/null
           APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
-          for apk in out/rexpocket.apk out/rexpocket-netbird.apk; do
+          for apk in out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk; do
             CERTS=$("$APKSIGNER" verify --print-certs "$apk")
             GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
             echo "$apk $GOT"
@@ -314,7 +349,8 @@ jobs:
             echo "Built from $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
             echo "Every APK is signed with the permanent fork key, certificate SHA-256 \`$REXPOCKET_SIGNER_SHA256\`."
             echo
-            echo "- \`rexpocket.apk\`: the app, which the in-app updater installs."
+            echo "- \`rexpocket.apk\`: the app, which the in-app updater installs. Netbird through the add-on."
+            echo "- \`rexpocket-netbird-addon.apk\`: the Netbird add-on, a separate app."
             echo "- \`rexpocket-netbird.apk\`: the app with Netbird embedded; it replaces rexpocket.apk."
           } > notes.md
           if [ "$PRERELEASE" = true ]; then
@@ -333,7 +369,7 @@ jobs:
             KIND=(--latest --verify-tag)
           fi
           # A draft until every asset is attached, so the updater never sees a release half uploaded.
-          gh release create "$TAG" out/rexpocket.apk out/rexpocket-netbird.apk \
+          gh release create "$TAG" out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk \
             --draft --title "RexPocket $NAME" --notes-file notes.md "${KIND[@]}"
           gh release edit "$TAG" --draft=false
           echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
