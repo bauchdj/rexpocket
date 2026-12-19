@@ -184,7 +184,7 @@ internal fun SettingsSheet(
         if (page == SettingsPage.Root && query.isNotEmpty()) {
             // Instant filtered search results across all settings
             val matches = buildList<@Composable SheetScope.() -> Unit> {
-                val tailscaleLabel = stringResource(R.string.tailscale_title)
+                val tailscaleLabel = tailnetTitle(tailscale.mode, tailscale.backend)
                 if (tailscaleLabel.lowercase().contains(query)) {
                     add {
                         SheetItem(tailscaleLabel, icon = R.drawable.ic_tailnet, detail = tailscaleDetail, onClick = onTailscale)
@@ -391,7 +391,7 @@ internal fun SettingsSheet(
                 SettingsPage.General -> {
                     Group(stringResource(R.string.settings_group_connection)) {
                         SheetItem(
-                            label = stringResource(R.string.tailscale_title),
+                            label = tailnetTitle(tailscale.mode, tailscale.backend),
                             icon = R.drawable.ic_tailnet,
                             detail = tailscaleDetail,
                             onClick = onTailscale,

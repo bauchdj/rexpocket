@@ -80,11 +80,7 @@ interface TailnetNode {
     fun stopAsync()
 }
 
-/**
- * One backend the app can run: its [node], and whether this build has it. A backend whose library
- * was left out of the build is still listed, so a choice stored by another build has a node to
- * stop, but it is not offered.
- */
+/** One backend the app can run: its [node], and whether this build can run it. */
 class TailnetEntry(
     val backend: TailnetBackend,
     val node: TailnetNode,
@@ -117,7 +113,7 @@ class TailnetNodes(entries: List<TailnetEntry>) {
 
     companion object {
         fun of(context: Context): TailnetNodes = TailnetNodes(
-            listOf(TailnetEntry(TailnetBackend.Tailscale, TailscaleBox(context))),
+            listOf(TailnetEntry(TailnetBackend.Tailscale, TailscaleBox(context))) + netbirdEntries(context),
         )
     }
 }

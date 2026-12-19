@@ -40,7 +40,8 @@ fun parseTailnetState(json: String): TailnetSnapshot {
 
 /**
  * Reads one ping result: `{"latencyMs", "endpoint", "peerRelay", "derpRegionId", "derpRegionCode",
- * "error"}`.
+ * "relayServer", "error"}`. A node that cannot tell a path leaves the fields it has no answer for
+ * empty.
  */
 fun parseTailnetPath(json: String): TailnetPath {
     val o = JSONObject(json)
@@ -51,5 +52,6 @@ fun parseTailnetPath(json: String): TailnetPath {
         o.optLong("derpRegionId").toInt(),
         o.optString("derpRegionCode"),
         o.optString("error"),
+        relayServer = o.optString("relayServer"),
     )
 }

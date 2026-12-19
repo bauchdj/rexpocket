@@ -168,6 +168,7 @@ fun RexPocketApp(model: RexViewModel) {
                         selectedHostId = selectedHostId,
                         hostStates = hostStates,
                         tailnetPaths = tailnetPaths,
+                        tailnetName = tailscale.backend.displayName,
                         opening = opening,
                         cachedHome = model::cachedHome,
                         onBrowse = model::browseHome,
@@ -411,9 +412,10 @@ fun RexPocketApp(model: RexViewModel) {
                 initial = tailscale,
                 status = tailscaleStatus,
                 error = tailnetError,
+                backends = model.tailnetBackends,
                 onDismiss = { tailscaleOpen = false },
-                onJoin = { name, controlUrl ->
-                    model.joinTailnet(name, controlUrl)
+                onJoin = { backend, name, controlUrl, managementUrl, setupKey ->
+                    model.joinTailnet(backend, name, controlUrl, managementUrl, setupKey)
                     tailscaleOpen = false
                 },
                 onUseExternal = {

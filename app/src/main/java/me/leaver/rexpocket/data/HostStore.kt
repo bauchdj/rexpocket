@@ -3,6 +3,7 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailscaleMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,12 +28,18 @@ data class SavedHost(
     val viaSsh: Boolean get() = sshUser.isNotBlank()
 }
 
-/** Settings for reaching tailnet hosts: built-in tsnet node (and its name) or the phone's Tailscale app. */
+/**
+ * Settings for reaching tailnet hosts: the built-in node (which [backend], and its name) or the
+ * phone's Tailscale app. [controlUrl] is a Tailscale control server and [managementUrl] a Netbird
+ * management server; each is blank for the service's own.
+ */
 data class TailscaleSettings(
     val mode: TailscaleMode = TailscaleMode.BuiltIn,
     val enabled: Boolean = false,
     val hostname: String = "",
     val controlUrl: String = "",
+    val backend: TailnetBackend = TailnetBackend.Tailscale,
+    val managementUrl: String = "",
 )
 
 enum class DesignMode { System, Light, Dark }
@@ -175,6 +182,8 @@ class HostStore(context: Context) {
             enabled = prefs.getBoolean(KEY_TAILSCALE_ENABLED, false),
             hostname = prefs.getString(KEY_TAILSCALE_HOSTNAME, "").orEmpty(),
             controlUrl = prefs.getString(KEY_TAILSCALE_CONTROL_URL, "").orEmpty(),
+            backend = TailnetBackend.fromStorage(prefs.getString(KEY_TAILNET_BACKEND, null)),
+            managementUrl = prefs.getString(KEY_NETBIRD_MANAGEMENT_URL, "").orEmpty(),
         )
     }
 
@@ -184,6 +193,8 @@ class HostStore(context: Context) {
             .putBoolean(KEY_TAILSCALE_ENABLED, settings.enabled)
             .putString(KEY_TAILSCALE_HOSTNAME, settings.hostname.trim())
             .putString(KEY_TAILSCALE_CONTROL_URL, settings.controlUrl)
+            .putString(KEY_TAILNET_BACKEND, settings.backend.storageKey)
+            .putString(KEY_NETBIRD_MANAGEMENT_URL, settings.managementUrl.trim())
             .apply()
     }
 
@@ -331,6 +342,8 @@ class HostStore(context: Context) {
         private const val KEY_TAILSCALE_ENABLED = "tailscale_enabled"
         private const val KEY_TAILSCALE_HOSTNAME = "tailscale_hostname"
         private const val KEY_TAILSCALE_CONTROL_URL = "tailscale_control_url"
+        private const val KEY_TAILNET_BACKEND = "tailnet_backend"
+        private const val KEY_NETBIRD_MANAGEMENT_URL = "netbird_management_url"
         private const val KEY_CLIPBOARD_READ = "clipboard_read_policy"
         fun newId(): String = UUID.randomUUID().toString()
         private fun lastKey(id: String) = "last:$id"

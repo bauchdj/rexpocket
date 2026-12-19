@@ -29,6 +29,32 @@ class TailnetNodesTest {
         assertEquals(listOf<TailnetNode>(tailscale), nodes.all)
     }
 
+    @Test
+    fun everyBackendThisBuildCanRunIsOffered() {
+        val tailscale = NoNode()
+        val netbird = NoNode()
+        val nodes = TailnetNodes(
+            listOf(
+                TailnetEntry(TailnetBackend.Tailscale, tailscale),
+                TailnetEntry(TailnetBackend.Netbird, netbird),
+            ),
+        )
+        assertEquals(listOf(TailnetBackend.Tailscale, TailnetBackend.Netbird), nodes.available)
+        assertSame(netbird, nodes[TailnetBackend.Netbird])
+        assertEquals(listOf<TailnetNode>(tailscale, netbird), nodes.all)
+    }
+
+    @Test
+    fun aBackendWhoseLibraryIsMissingIsNotOffered() {
+        val nodes = TailnetNodes(
+            listOf(
+                TailnetEntry(TailnetBackend.Tailscale, NoNode()),
+                TailnetEntry(TailnetBackend.Netbird, NoNode()) { false },
+            ),
+        )
+        assertEquals(listOf(TailnetBackend.Tailscale), nodes.available)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun tailscaleIsAlwaysRegistered() {
         TailnetNodes(emptyList())
