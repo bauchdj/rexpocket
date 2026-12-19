@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.PocketState
+import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.data.ClipboardReadPolicy
@@ -61,6 +62,7 @@ private enum class SettingsPage {
     Themes,
     Terminal,
     Keyboard,
+    Security,
     About,
 }
 
@@ -109,10 +111,43 @@ internal fun SettingsSheet(
     onUpdate: () -> Unit,
     channel: UpdateChannel,
     onChannel: (UpdateChannel) -> Unit,
+    security: SecurityPrefs,
+    onSecurity: (SecurityPrefs) -> Unit,
+    authenticate: Authenticate,
+    /** Why the app lock cannot be turned on now, in words for the person; null when it can. Asked at each tap. */
+    lockProblem: () -> String?,
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var search by remember { mutableStateOf("") }
+    // What the last tap on Lock RexPocket could not do, said under the row until the next one.
+    var lockSaid by remember { mutableStateOf<String?>(null) }
+    val firstLockProblem = remember { lockProblem() }
+    fun say(text: String) {
+        lockSaid = text
+        toast(context, text)
+    }
+    // Turning the lock on asks the phone first, so a person who cannot answer it is never locked
+    // out; a tap that cannot go ahead says why.
+    fun toggleLock() {
+        if (security.lock) {
+            lockSaid = null
+            onSecurity(security.copy(lock = false))
+            return
+        }
+        val why = lockProblem()
+        if (why != null) return say(why)
+        authenticate.ask { result ->
+            when (result) {
+                AuthResult.Confirmed -> {
+                    lockSaid = null
+                    onSecurity(security.copy(lock = true))
+                }
+                AuthResult.Cancelled -> say(context.getString(R.string.security_lock_not_confirmed))
+                is AuthResult.Failed -> say(context.getString(R.string.security_lock_failed, result.reason))
+            }
+        }
+    }
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
@@ -138,6 +173,7 @@ internal fun SettingsSheet(
         SettingsPage.Themes -> stringResource(R.string.settings_themes)
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
+        SettingsPage.Security -> stringResource(R.string.security_title)
         SettingsPage.About -> stringResource(R.string.settings_group_about)
     }
 
@@ -301,6 +337,19 @@ internal fun SettingsSheet(
                         )
                     }
                 }
+                val securityLabel = stringResource(R.string.security_title)
+                val lockLabel = stringResource(R.string.security_lock)
+                val screenshotsLabel = stringResource(R.string.security_block_screenshots)
+                if (listOf(securityLabel, lockLabel, screenshotsLabel).any { it.lowercase().contains(query) }) {
+                    add {
+                        CategoryNavRow(
+                            label = securityLabel,
+                            icon = R.drawable.ic_lock,
+                            detail = securityDetail(security),
+                            onClick = { page = SettingsPage.Security; search = "" },
+                        )
+                    }
+                }
                 val diagLabel = stringResource(R.string.diagnostics)
                 if (diagLabel.lowercase().contains(query)) {
                     add {
@@ -348,6 +397,12 @@ internal fun SettingsSheet(
                             icon = R.drawable.ic_host,
                             count = hosts.size,
                             onClick = { page = SettingsPage.RemoteHosts },
+                        )
+                        CategoryNavRow(
+                            label = stringResource(R.string.security_title),
+                            icon = R.drawable.ic_lock,
+                            detail = securityDetail(security),
+                            onClick = { page = SettingsPage.Security },
                         )
                     }
                     Group {
@@ -585,6 +640,62 @@ internal fun SettingsSheet(
                     }
                 }
 
+                SettingsPage.Security -> {
+                    Group {
+                        SheetItem(
+                            label = stringResource(R.string.security_lock),
+                            icon = R.drawable.ic_lock,
+                            detail = stringResource(if (security.lock) R.string.filter_on else R.string.filter_off),
+                            keepOpen = true,
+                            onClick = ::toggleLock,
+                        )
+                    }
+                    Text(
+                        lockSaid ?: firstLockProblem?.takeIf { !security.lock } ?: stringResource(R.string.security_lock_body),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    Group(stringResource(R.string.security_lock_after), icons = false) {
+                        for (seconds in SecurityPrefs.LOCK_AFTER) {
+                            SheetItem(
+                                label = stringResource(lockAfterLabel(seconds)),
+                                marked = seconds == security.lockAfterSeconds,
+                                enabled = security.lock,
+                                keepOpen = true,
+                                onClick = { onSecurity(security.copy(lockAfterSeconds = seconds)) },
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.security_wait_hint),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    Group {
+                        SheetItem(
+                            label = stringResource(R.string.security_block_screenshots),
+                            icon = R.drawable.ic_block,
+                            detail = stringResource(if (security.blockScreenshots) R.string.filter_on else R.string.filter_off),
+                            keepOpen = true,
+                            onClick = { onSecurity(security.copy(blockScreenshots = !security.blockScreenshots)) },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.security_block_screenshots_body),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        stringResource(R.string.security_note),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+
                 SettingsPage.About -> {
                     if (BuildConfig.SELF_UPDATE) {
                         Group(stringResource(R.string.settings_group_version)) {
@@ -771,6 +882,21 @@ private val ClipboardReadPolicy.label: Int
         ClipboardReadPolicy.Ask -> R.string.clipboard_read_ask
         ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }
+
+private fun lockAfterLabel(seconds: Int): Int = when (seconds) {
+    0 -> R.string.security_wait_now
+    60 -> R.string.security_wait_1m
+    300 -> R.string.security_wait_5m
+    900 -> R.string.security_wait_15m
+    else -> R.string.security_wait_1h
+}
+
+/** The Security row's detail: what guards the app, each part named, so a screenshot block is not hidden behind the lock. */
+@Composable
+private fun securityDetail(prefs: SecurityPrefs): String = listOfNotNull(
+    R.string.security_detail_locked.takeIf { prefs.lock },
+    R.string.security_detail_screenshots.takeIf { prefs.blockScreenshots },
+).ifEmpty { listOf(R.string.security_detail_off) }.map { stringResource(it) }.joinToString(" · ")
 
 private val VOICE_TYPING_KEYWORDS = listOf("gboard", "voice", "mic", "microphone", "dictation")
 private val AUTOCORRECT_KEYWORDS = listOf("autocorrect", "auto", "correct", "correction", "suggest", "suggestions", "keyboard")
