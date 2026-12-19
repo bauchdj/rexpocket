@@ -93,7 +93,8 @@ internal class RexOnDesk(
 
 /**
  * A view model as Android makes one on a fresh start: the one the activity's store keeps, which is
- * cleared with the activity, or the one in [store].
+ * cleared with the activity, or the one in [store]; restored as MainActivity restores it, which
+ * connects the hosts that were connected.
  */
 internal fun launchedModel(
     compose: AppRule,
@@ -106,6 +107,7 @@ internal fun launchedModel(
         // was given for the whole JVM, and Robolectric makes a new one for each test, so a later
         // test's model would read and write an earlier test's preferences.
         model = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[RexViewModel::class.java]
+        model.restore()
     }
     return model
 }

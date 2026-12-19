@@ -8,6 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +41,17 @@ import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.AlertMove
 import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundKeep
-import me.leaver.rexpocket.core.BellMove
+import me.leaver.rexpocket.core.CheckFailure
+import me.leaver.rexpocket.core.CheckRoute
+import me.leaver.rexpocket.core.CheckRouteException
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.ClientOpen
 import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.ConnectStep
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.NotReadyException
+import me.leaver.rexpocket.core.BellMove
 import me.leaver.rexpocket.core.HostBackground
 import me.leaver.rexpocket.core.PaneSignal
 import me.leaver.rexpocket.core.Phase
@@ -476,6 +483,35 @@ internal class Connections private constructor(private val app: Application) {
         port
     }
 
+    /**
+     * The tailnet route for the host dialog's Test connection: the built-in node, started as a
+     * connection starts it, and its SOCKS port. It changes no setting; the node stays up, as it
+     * would for the host's own connection.
+     */
+    suspend fun checkRoute(host: String): CheckRoute {
+        val settings = tailscale.value
+        if (settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
+            throw CheckRouteException(CheckFailure.TailnetNotJoined, null)
+        }
+        val port = try {
+            ensureTailnet(settings)
+        } catch (e: CancellationException) {
+            // The settings changed under the test: that is the node failing it, unless the test itself was stopped.
+            currentCoroutineContext().ensureActive()
+            throw CheckRouteException(CheckFailure.TailnetDown, e.message)
+        } catch (e: Exception) {
+            throw CheckRouteException(CheckFailure.TailnetDown, e.message)
+        }
+        val node = nodeFor(settings)
+        val settled = withTimeoutOrNull(NODE_READY_MS) {
+            node.status.first { it.backendState in setOf("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped") }
+        }?.backendState ?: node.status.value.backendState
+        if (settled != "Running") throw CheckRouteException(CheckFailure.TailnetDown, settled.ifBlank { null })
+        // A name the netmap does not list yet fails in the node's DNS; a connection waits as long.
+        node.awaitPeer(host, PEER_READY_MS)
+        return CheckRoute(socksPort = port)
+    }
+
     fun stopTailnet(settings: TailscaleSettings) {
         tailnetJob?.cancel()
         tailnetStarted.value = null
@@ -566,15 +602,27 @@ internal class Connections private constructor(private val app: Application) {
             // The SSH tunnel is per host and outlives a reconnect attempt: only the channels under it
             // come and go. Every Rex connection of this host goes through the same route.
             val ssh = if (target.viaSsh) {
+                // The secrets are opened here, off the main thread, now that a connection asks for them.
+                val opened = withContext(Dispatchers.IO) { store.withSecrets(target) }
+                if (opened.secretsUnreadable) {
+                    // Dialing without the secret would only be refused: say what is wrong. A retry asks the keystore again.
+                    Diagnostics.event(CONN_TAG, "a saved SSH secret could not be opened from the keystore")
+                    registry.publish(c, PocketState(
+                        phase = Phase.Failed, endpointLabel = endpoint.label(), sessions = cached,
+                        problem = Problem(Trouble.SshSecretUnreadable, null),
+                    ))
+                    c.ready.completeExceptionally(NotReadyException("A saved SSH secret could not be opened from the keystore"))
+                    return@launch
+                }
                 SshTunnel(
                     SshSettings(
                         host = target.host,
                         port = target.port,
                         user = target.sshUser,
                         credentials = SshCredentials(
-                            password = target.sshPassword.takeIf { it.isNotEmpty() },
-                            privateKey = target.sshPrivateKey.takeIf { it.isNotEmpty() },
-                            passphrase = target.sshPassphrase.takeIf { it.isNotEmpty() },
+                            password = opened.sshPassword.takeIf { it.isNotEmpty() },
+                            privateKey = opened.sshPrivateKey.takeIf { it.isNotEmpty() },
+                            passphrase = opened.sshPassphrase.takeIf { it.isNotEmpty() },
                         ),
                         hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
                         socksPort = socksPort,
@@ -860,11 +908,29 @@ internal class Connections private constructor(private val app: Application) {
         }
     }
 
+    /** Stops everything this holds: for a test's new Application, and nothing else. */
+    private fun close() {
+        registry.keys.toList().forEach(::stop)
+        network.stop()
+        Alerts.mute = null
+        Alerts.actions = null
+        scope.cancel()
+    }
+
     companion object {
         @Volatile private var instance: Connections? = null
 
+        /**
+         * The process's connections. A process has one Application, so this makes them once; only
+         * a test, where Robolectric makes an Application per test, gets a new set for its own.
+         */
         @Synchronized
-        fun of(app: Application): Connections = instance ?: Connections(app).also { instance = it }
+        fun of(app: Application): Connections {
+            val existing = instance
+            if (existing != null && existing.app === app) return existing
+            existing?.close()
+            return Connections(app).also { instance = it }
+        }
     }
 }
 
