@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 
 
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -142,11 +145,19 @@ internal fun Field(
     minLines: Int = 1,
     /** What an empty field says inside the box, so it is clear what belongs in it. */
     placeholder: String? = null,
+    /** The keyboard's action key: [ImeAction.Next] moves on, [ImeAction.Done] runs [onDone]. */
+    imeAction: ImeAction = ImeAction.Default,
+    onDone: (() -> Unit)? = null,
+    /** This field, for another field's [next]. */
+    focusRequester: FocusRequester? = null,
+    /** Where [ImeAction.Next] goes when it is not the next thing that takes focus, such as past a row of buttons. */
+    next: FocusRequester? = null,
     onChange: (String) -> Unit,
 ) {
     // With autoFocus the field opens focused with its text selected, so a rename can be typed over.
     var field by remember { mutableStateOf(TextFieldValue(value, if (autoFocus) TextRange(0, value.length) else TextRange(value.length))) }
-    val focus = remember { FocusRequester() }
+    val focus = focusRequester ?: remember { FocusRequester() }
+    val currentDone = rememberUpdatedState(onDone)
     val keyboard = LocalSoftwareKeyboardController.current
     if (autoFocus) {
         LaunchedEffect(Unit) {
@@ -182,7 +193,16 @@ internal fun Field(
                 singleLine = singleLine,
                 minLines = minLines,
                 visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Text),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+                    imeAction = imeAction,
+                ),
+                keyboardActions = KeyboardActions(
+                    // The field keeps the actions it was first given, so Done calls the newest onDone:
+                    // a dialog's save reads what was typed since.
+                    onDone = if (onDone != null) { { currentDone.value?.invoke() } } else null,
+                    onNext = next?.let { target -> { target.requestFocus() } },
+                ),
                 modifier = Modifier.fillMaxWidth().border(1.dp, Colors.line, RoundedCornerShape(Radius.chip))
                     .padding(horizontal = 12.dp, vertical = 12.dp)
                     .focusRequester(focus),
@@ -249,6 +269,7 @@ internal fun problemText(problem: Problem, endpoint: String): String = when (pro
     Trouble.SshHostKeyChanged -> stringResource(R.string.problem_ssh_host_key_changed)
     Trouble.SshAuth -> stringResource(R.string.problem_ssh_auth, problem.detail.orEmpty())
     Trouble.SshCommand -> stringResource(R.string.problem_ssh_command, problem.detail.orEmpty())
+    Trouble.SshSecretUnreadable -> stringResource(R.string.problem_ssh_secret_unreadable)
     Trouble.Other -> problem.detail ?: stringResource(R.string.error_operation_failed)
 }
 

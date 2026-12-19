@@ -48,6 +48,15 @@ ssh://my-mac.tail1234.ts.net # tailnet 地址
 
 界面会在保存前检查账号和凭据是否齐全。密码和私钥不会同时保存：切换登录方式后，另一种凭据在保存时清空。
 
+选择 Private key 时还有两个按钮（`SshKeyActions`）：
+
+- **Generate key**：用 `SshKeys.generate` 在手机上生成新的 Ed25519 密钥（注释 `rexpocket:<主机名>`），填入私钥字段并显示公钥。已有私钥时先确认再替换；保存前不写入任何东西。
+- **Show public key**：显示当前私钥的公钥（`SshKeys.publicKeyOf`，经 JSch 读取 OpenSSH、PEM 等格式；加密的私钥需要填好 passphrase）。
+
+公钥显示为一行 `# 主机名`，下一行公钥，可直接追加到 `authorized_keys`；有 Copy 和 Share。私钥从不显示、复制或分享。测试：`SshKeysTest`。
+
+已保存的主机固定了主机密钥时，主机对话框有 **Forget host key**：确认后保存会清掉固定的密钥，下一次连接像第一次那样显示机器的密钥并询问是否信任。主机对话框里 Enter 会跳到下一个字段，在最后一个字段上等同于 Save。
+
 ### 2.3 主机密钥
 
 第一次连接时，App 显示机器 SSH 主机密钥的 SHA-256 指纹（OpenSSH 的 `SHA256:...` 格式），由用户和电脑上的密钥核对后确认。确认后指纹按主机保存。
@@ -66,8 +75,10 @@ App 不会自动接受未知主机密钥，也不会静默接受变化后的密�
 因此：
 
 - SharedPreferences 或 Android 备份中只有密文；
-- Keystore 密钥不会随备份迁移；换机恢复后密文无法解开，App 将其视为“尚未填写凭据”，要求重新输入；
-- 解密失败不会被当作空密码继续连接，而是让用户重新填写。
+- Keystore 密钥不会随备份迁移；换机恢复后密文无法解开，App 不会把它当作“尚未填写凭据”；
+- 解密失败不会被当作空密码继续连接：连接停下并说明是本机 Keystore 打不开已保存的密码或密钥（`Trouble.SshSecretUnreadable`），下一次连接会再向 Keystore 要一次密钥（`SecretBox` 不会把一次失败记到进程结束）；
+- 打不开的密文原样保留：`HostStore` 写回主机列表时，没有改动的密码、私钥、passphrase 一律写回读到的那段密文，不重新加密，所以 Keystore 一时失败、之后保存任何主机（改名、信任主机密钥）都不会用空值覆盖已保存的凭据。只有用户真的改了（或清空了已解开的）凭据才重新加密；在主机对话框里填入新的密码或私钥会替换全部已保存的凭据，只改名则保持原样；
+- 主机列表（`HostStore.list()`、`find()`、每次保存）不碰 Keystore：凭据保持密文（`SavedHost.stored`），只在需要时打开一台主机的（`HostStore.withSecrets`）——连接时在 IO 线程上、主机对话框打开时。主页和每次保存因此没有主线程上的 Keystore 调用。
 
 ## 3. 连接模型
 
