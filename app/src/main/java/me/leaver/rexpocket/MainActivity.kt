@@ -9,7 +9,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import me.leaver.rexpocket.alerts.AlertLink
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.HomeWidget
+import me.leaver.rexpocket.alerts.WatchService
 import me.leaver.rexpocket.diagnostics.Diagnostics
+import me.leaver.rexpocket.ui.Connections
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
 
@@ -37,10 +40,12 @@ class MainActivity : ComponentActivity() {
 
     /**
      * A tapped notification: its pane, or its host's group. An alert link the app cannot check (one
-     * from before a reinstall) opens the home and says it expired.
+     * from before a reinstall) opens the home and says it expired. The widget's tap opens the home
+     * on Activity, where its counts come from.
      */
     private fun acceptAlert(intent: Intent) {
         if (activityOwners.current !== this || isFinishing || isDestroyed) return
+        if (intent.action == HomeWidget.ACTION_OPEN_ACTIVITY) return model.openActivity()
         when (val link = Alerts.linkOf(this, intent)) {
             is AlertLink.Pane -> model.openAlert(link.target)
             is AlertLink.Host -> model.openHostAlerts(link.hostId)
@@ -66,7 +71,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (activityOwners.current === this) Diagnostics.event(LIFECYCLE_TAG, "background")
+        if (activityOwners.current === this) {
+            Diagnostics.event(LIFECYCLE_TAG, "background")
+            // The widget's counts as the app leaves: the background watch keeps them fresh from
+            // here, when it runs; without it they say when they were read.
+            runCatching { HomeWidget.update(this, Connections.of(application), background = WatchService.running) }
+        }
         super.onStop()
     }
 

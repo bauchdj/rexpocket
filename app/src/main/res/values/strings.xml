@@ -392,6 +392,17 @@
     <string name="bg_oem">If your phone still stops it</string>
     <string name="bg_oem_body">Some phones stop apps on their own, beyond Android\'s settings. dontkillmyapp.com says what to change on yours.</string>
 
+    <string name="widget_name">RexPocket activity</string>
+    <string name="widget_description">What is blocked, failed, done and working, per host.</string>
+    <string name="widget_blocked">%1$d blocked</string>
+    <string name="widget_failed">%1$d failed</string>
+    <string name="widget_done">%1$d done</string>
+    <string name="widget_working">%1$d working</string>
+    <string name="widget_updated">Updated %1$s</string>
+    <string name="widget_stale">Background off · counts may be stale · %1$s</string>
+    <string name="widget_never">Open RexPocket to see your hosts here</string>
+    <string name="widget_no_hosts">No host connected</string>
+
     <string name="update_title">Updates</string>
     <string name="update_channel">Update channel</string>
     <string name="update_channel_stable">Stable</string>

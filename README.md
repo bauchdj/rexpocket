@@ -71,6 +71,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   pane has one notification, which **Reply** answers and **Interrupt** stops without opening the
   app, and **Mute tab** silences the pane's tab until you unmute it from the tab's ⋮ menu. Each kind
   of alert has its own switch. Tap the alert to open that pane.
+- **Home screen widget.** Per connected host, how many tabs are blocked, failed, done and working,
+  counted as the Activity view counts them, with when they were read. Tap it to open Activity. With
+  background alerts on the counts follow the programs; with them off they are the ones from when the
+  app left the screen, and the widget says so.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is

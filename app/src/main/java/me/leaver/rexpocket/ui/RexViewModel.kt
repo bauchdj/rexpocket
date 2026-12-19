@@ -574,6 +574,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         showHome()
     }
 
+    /** The home widget's tap: the home, on Activity, where the widget's counts come from. */
+    fun openActivity() {
+        setHomeFilter(HomeFilter.Activity)
+        showHome()
+    }
+
     /** An alert of a host that was removed since: it says so and its notifications go. */
     private fun hostGone(hostId: String) {
         val app = getApplication<Application>()

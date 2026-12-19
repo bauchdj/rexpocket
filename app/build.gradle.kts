@@ -173,6 +173,8 @@ dependencies {
     // What the window is wide enough for: one column, or a list beside its pane.
     implementation("androidx.compose.material3.adaptive:adaptive")
     implementation("androidx.activity:activity-compose:1.9.3")
+    // The home screen widget: what needs the person, what is done and what works, per host.
+    implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
