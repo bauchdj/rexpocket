@@ -723,8 +723,17 @@ class PocketSession(
      * still exists; otherwise on the pane Rex has focused. With [windowId] it opens on that tab
      * instead, on its remembered or focused pane. The pane is focused before the view is published,
      * so the terminal never shows another pane first, and one focus call moves the tab and the pane.
+     *
+     * With [trustBootstrap], a session that `session.bootstrap` chose on this connection is not
+     * attached again: the bootstrap attached it and sent its view, which events have kept current
+     * since. That saves a round trip when the app goes back to the last tab at launch.
      */
-    suspend fun openSession(sessionId: String, rememberedBlock: String? = null, windowId: String? = null) {
+    suspend fun openSession(
+        sessionId: String,
+        rememberedBlock: String? = null,
+        windowId: String? = null,
+        trustBootstrap: Boolean = false,
+    ) {
         val client = liveClient()
         ownership.withLock {
             requireCurrent(client)
@@ -732,23 +741,30 @@ class PocketSession(
         }
         structure.withLock {
             requireCurrent(client)
-            val reply = mutationCall(client, "session.attach", JSONObject().put("session_id", sessionId))
+            val bootstrapped = state.value.takeIf {
+                trustBootstrap && it.activeSessionId == sessionId && sessionId in attachedSessions && sessionId in it.viewsRefreshed
+            }?.views?.get(sessionId)
+            val reply = if (bootstrapped == null) mutationCall(client, "session.attach", JSONObject().put("session_id", sessionId)) else null
             requireCurrent(client)
-            val fromRex = parseView(reply.payload.getJSONObject("view"))
-            if (fromRex.sessionId != sessionId) throw NotReadyException("Rex returned a different session")
+            val fromRex = reply?.let { parseView(it.payload.getJSONObject("view")) }
+            if (fromRex != null && fromRex.sessionId != sessionId) throw NotReadyException("Rex returned a different session")
             val previous = state.value.views[sessionId]
             val refreshed = sessionId in _state.value.viewsRefreshed
             // Do not force an older attach view back over a newer accepted view.
-            val older = reply.sequence?.let { seq -> attachSequences[sessionId]?.let { seq < it } } == true
-            val view = if (refreshed && previous != null && (older || fromRex.revision < previous.revision)) previous else fromRex
+            val older = reply?.sequence?.let { seq -> attachSequences[sessionId]?.let { seq < it } } == true
+            val view = when {
+                fromRex == null -> bootstrapped!!
+                refreshed && previous != null && (older || fromRex.revision < previous.revision) -> previous
+                else -> fromRex
+            }
             if (older && previous == null) throw NotReadyException("Session changed while attaching")
             val pane = view.paneToShow(rememberedBlock ?: places[sessionId], windowId)
             if (pane != null) places[sessionId] = pane.id
             val placed = view.placedAt(places[sessionId])
             val removed = previous?.allBlocks()?.map { it.id }.orEmpty()
-            rememberAttachSequence(sessionId, reply.sequence)
+            if (reply != null) rememberAttachSequence(sessionId, reply.sequence)
             attachedSessions += sessionId
-            if (view === fromRex) noteRexFocus(fromRex)
+            if (fromRex != null && view === fromRex) noteRexFocus(fromRex)
             preferred = sessionId
             _state.update {
                 it.copy(
@@ -2250,8 +2266,16 @@ class PocketSession(
         }
     }
 
-    /** Applies the phone's size to the pane whenever it changes, while this phone owns it. */
-    private suspend fun sizeLoop(sid: String, blockId: String) {
+    /**
+     * Applies the phone's size to the pane whenever it changes, while this phone owns it. The loop
+     * waits for news - a new size, or the pane becoming sizeable (owned, shown) - instead of polling.
+     */
+    private suspend fun sizeLoop(sid: String, blockId: String) = coroutineScope {
+        launch {
+            _state.map { Triple(it.owning, it.activeSessionId, it.view?.focusedBlock()?.id) }
+                .distinctUntilChanged()
+                .collect { sizeSync.wake() }
+        }
         sizeSync.run(
             attached = attached,
             canResize = {
