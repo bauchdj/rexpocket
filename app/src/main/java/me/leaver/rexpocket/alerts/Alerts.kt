@@ -44,6 +44,7 @@ import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.AlertSigner
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.plainText
+import me.leaver.rexpocket.data.BackgroundStore
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.Connections
 import java.io.File
@@ -134,8 +135,8 @@ object Alerts {
     @Volatile var actions: (suspend (AlertTarget, AlertAction) -> AlertOutcome)? = null
 
     /**
-     * What mutes a tab from a notification's Mute: whatever keeps the tab's choice sets it. Null while
-     * there is none, and then a notification offers no Mute.
+     * What mutes a tab from a notification's Mute: the connections set it, and keep the tab's choice.
+     * Null while there is none, and then a notification offers no Mute.
      */
     @Volatile var mute: ((hostId: String, windowId: String) -> Unit)? = null
 
@@ -175,6 +176,24 @@ object Alerts {
         val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         return granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** Whether the person turned [kind]'s channel off in Android's settings. */
+    fun channelBlocked(context: Context, kind: AlertKind): Boolean {
+        channels(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.getNotificationChannel(channelOf(kind))?.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Android's page for the app's notifications, or for one [kind]'s channel: sound, vibration, lock screen. */
+    fun systemSettings(context: Context, kind: AlertKind? = null): Intent {
+        channels(context)
+        val intent = if (kind == null) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channelOf(kind))
+        }
+        return intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     /** True when Android is not throttling background CPU and network for battery saving. */
@@ -532,6 +551,21 @@ object Alerts {
         windowId = intent.getStringExtra(EXTRA_WINDOW),
     )
 
+    /**
+     * Tab [windowId] of [hostId] muted from a notification: through the connections when there are
+     * some, else straight into the stored choices, which the next start reads.
+     */
+    internal fun muteTab(context: Context, hostId: String, windowId: String) {
+        val handler = mute
+        if (handler != null) {
+            handler(hostId, windowId)
+        } else {
+            val store = BackgroundStore(context)
+            val all = store.hosts()
+            store.setHosts(all.with(hostId, all.of(hostId).withMuted(windowId, true)))
+        }
+    }
+
     internal fun channelOf(kind: AlertKind) = when (kind) {
         AlertKind.Waiting -> CHANNEL_ATTENTION
         AlertKind.Failed -> CHANNEL_FAILED
@@ -665,8 +699,7 @@ class AlertActionReceiver : BroadcastReceiver() {
         val fallback = Alerts.alertOf(intent, target)
         if (intent.action == Alerts.ACTION_MUTE) {
             val window = intent.getStringExtra(Alerts.EXTRA_WINDOW) ?: return
-            val mute = Alerts.mute ?: return
-            mute(target.hostId, window)
+            Alerts.muteTab(app, target.hostId, window)
             Alerts.confirm(app, target, app.getString(R.string.alerts_muted), fallback)
             return
         }

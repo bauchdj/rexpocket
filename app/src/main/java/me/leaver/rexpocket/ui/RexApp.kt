@@ -84,6 +84,7 @@ fun RexPocketApp(model: RexViewModel) {
     val seenMarks by model.seenMarks.collectAsState()
     val alerts by model.alerts.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
+    val alertPrefs by model.alertPrefs.collectAsState()
     val background by model.background.collectAsState()
     val designMode by model.designMode.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
@@ -270,6 +271,8 @@ fun RexPocketApp(model: RexViewModel) {
                     onDismissUpload = { model.dismissUpload(epoch, target) },
                     onRetryUpload = { model.retryUpload(epoch, target) },
                     onOpenSettings = { settingsOpen = true },
+                    tabMuted = { window -> terminalHostId?.let { background.of(it).mutes(window) } == true },
+                    onMuteTab = { window, muted -> terminalHostId?.let { model.muteTab(it, window, muted) } },
                     canReadClipboard = {
                         if (target == null) {
                             false
@@ -373,6 +376,8 @@ fun RexPocketApp(model: RexViewModel) {
                 onAlerts = toggleAlerts,
                 alertOnFinished = alertOnFinished,
                 onAlertOnFinished = model::setAlertOnFinished,
+                alertPrefs = alertPrefs,
+                onAlertPrefs = model::setAlertPrefs,
                 batteryUnrestricted = batteryUnrestricted,
                 onBatteryOptimization = {
                     Alerts.requestBatteryUnrestricted(context)

@@ -223,6 +223,9 @@ internal fun TermScreen(
     onOpenSettings: (() -> Unit)? = null,
     /** Evaluates whether a program-initiated clipboard read is currently allowed for this pane. */
     canReadClipboard: () -> Boolean = { false },
+    /** Whether the notifications of tab [windowId] are muted. */
+    tabMuted: (windowId: String) -> Boolean = { false },
+    onMuteTab: (windowId: String, muted: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val ime = LocalSoftwareKeyboardController.current
@@ -614,6 +617,12 @@ internal fun TermScreen(
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Tab, tab.id, tab.label)
                     }
+                    // Its panes' notifications off, or on again.
+                    val muted = tabMuted(tab.id)
+                    SheetItem(
+                        stringResource(if (muted) R.string.menu_unmute_tab else R.string.menu_mute_tab),
+                        icon = if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off,
+                    ) { onMuteTab(tab.id, !muted) }
                     SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
                         confirm = Confirm(Level.Tab, tab.id, activeTabTitle)
                     }

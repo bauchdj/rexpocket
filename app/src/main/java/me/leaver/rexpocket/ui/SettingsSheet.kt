@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.ui
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,9 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,8 +41,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.BackgroundChecks
+import me.leaver.rexpocket.core.AlertKind
+import me.leaver.rexpocket.core.AlertPrefs
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.PocketState
@@ -60,6 +69,7 @@ private enum class SettingsPage {
     Root,
     General,
     RemoteHosts,
+    Notifications,
     Background,
     Themes,
     Terminal,
@@ -82,6 +92,8 @@ internal fun SettingsSheet(
     onAlerts: () -> Unit,
     alertOnFinished: Boolean,
     onAlertOnFinished: (Boolean) -> Unit,
+    alertPrefs: AlertPrefs,
+    onAlertPrefs: (AlertPrefs) -> Unit,
     batteryUnrestricted: Boolean,
     onBatteryOptimization: () -> Unit,
     /** When Android last stopped background mode and could not start it again, or null. */
@@ -120,6 +132,7 @@ internal fun SettingsSheet(
     val context = LocalContext.current
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var search by remember { mutableStateOf("") }
+    var confirmReset by remember { mutableStateOf(false) }
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
@@ -142,6 +155,7 @@ internal fun SettingsSheet(
         SettingsPage.Root -> stringResource(R.string.settings)
         SettingsPage.General -> stringResource(R.string.settings_group_general)
         SettingsPage.RemoteHosts -> stringResource(R.string.settings_remote_hosts)
+        SettingsPage.Notifications -> stringResource(R.string.notifications_title)
         SettingsPage.Background -> stringResource(R.string.bg_title)
         SettingsPage.Themes -> stringResource(R.string.settings_themes)
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
@@ -196,6 +210,17 @@ internal fun SettingsSheet(
                 if (tailscaleLabel.lowercase().contains(query)) {
                     add {
                         SheetItem(tailscaleLabel, icon = R.drawable.ic_tailnet, detail = tailscaleDetail, onClick = onTailscale)
+                    }
+                }
+                val notificationsLabel = stringResource(R.string.notifications_title)
+                if (notificationsLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = notificationsLabel,
+                            icon = R.drawable.ic_notifications,
+                            detail = stringResource(if (alerts) R.string.alerts_on else R.string.alerts_off),
+                            onClick = { page = SettingsPage.Notifications; search = "" },
+                        )
                     }
                 }
                 val alertsLabel = stringResource(R.string.alerts_title)
@@ -357,6 +382,12 @@ internal fun SettingsSheet(
                             count = hosts.size,
                             onClick = { page = SettingsPage.RemoteHosts },
                         )
+                        CategoryNavRow(
+                            label = stringResource(R.string.notifications_title),
+                            icon = R.drawable.ic_notifications,
+                            detail = stringResource(if (alerts) R.string.alerts_on else R.string.alerts_off),
+                            onClick = { page = SettingsPage.Notifications },
+                        )
                     }
                     Group {
                         CategoryNavRow(
@@ -404,32 +435,6 @@ internal fun SettingsSheet(
                             detail = tailscaleDetail,
                             onClick = onTailscale,
                         )
-                        SheetItem(
-                            label = stringResource(R.string.alerts_title),
-                            icon = R.drawable.ic_notifications,
-                            detail = stringResource(if (alerts) R.string.alerts_on else R.string.alerts_off),
-                            keepOpen = true,
-                            onClick = onAlerts,
-                        )
-                        if (alerts) {
-                            SheetItem(
-                                label = stringResource(R.string.alerts_on_finished_title),
-                                icon = R.drawable.ic_check,
-                                detail = stringResource(if (alertOnFinished) R.string.alerts_on else R.string.alerts_off),
-                                keepOpen = true,
-                                onClick = { onAlertOnFinished(!alertOnFinished) },
-                            )
-                            SheetItem(
-                                label = stringResource(R.string.alerts_battery_title),
-                                icon = R.drawable.ic_bolt,
-                                detail = stringResource(
-                                    if (batteryUnrestricted) R.string.alerts_battery_unrestricted else R.string.alerts_battery_restricted,
-                                ),
-                                color = if (batteryUnrestricted) Colors.ink else Colors.accent,
-                                keepOpen = true,
-                                onClick = onBatteryOptimization,
-                            )
-                        }
                         if (hosts.isNotEmpty()) {
                             SheetItem(
                                 label = stringResource(R.string.bg_title),
@@ -437,29 +442,6 @@ internal fun SettingsSheet(
                                 onClick = { page = SettingsPage.Background },
                             )
                         }
-                        if (androidStop != null) {
-                            SheetItem(
-                                label = stringResource(R.string.bg_android_stopped),
-                                icon = R.drawable.ic_bolt,
-                                detail = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
-                                    .format(java.util.Date(androidStop)),
-                                color = Colors.danger,
-                                keepOpen = true,
-                                onClick = onBatteryOptimization,
-                            )
-                        }
-                    }
-                    if (androidStop != null) {
-                        Text(
-                            stringResource(
-                                R.string.bg_android_stopped_body,
-                                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
-                                    .format(java.util.Date(androidStop)),
-                            ),
-                            color = Colors.muted,
-                            fontSize = TextStyles.label,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
                     }
                 }
 
@@ -485,6 +467,177 @@ internal fun SettingsSheet(
                             onClick = onAddHost,
                         )
                     }
+                }
+
+                SettingsPage.Notifications -> {
+                    // Read again whenever the app comes back: the person may have changed them in Android's settings.
+                    var resumed by remember { mutableIntStateOf(0) }
+                    LifecycleResumeEffect(Unit) {
+                        resumed++
+                        onPauseOrDispose { }
+                    }
+                    val checks = remember(resumed, alerts) { BackgroundChecks.read(context) }
+                    val blocked = remember(resumed) { AlertKind.entries.associateWith { Alerts.channelBlocked(context, it) } }
+                    val on = stringResource(R.string.alerts_on)
+                    val off = stringResource(R.string.alerts_off)
+                    val fix = stringResource(R.string.bg_fix)
+                    Group {
+                        SheetItem(
+                            label = stringResource(R.string.alerts_title),
+                            icon = R.drawable.ic_notifications,
+                            detail = if (alerts) on else off,
+                            keepOpen = true,
+                            onClick = onAlerts,
+                        )
+                        if (alerts) {
+                            SheetItem(
+                                label = stringResource(R.string.alerts_on_finished_title),
+                                icon = R.drawable.ic_check,
+                                detail = if (alertOnFinished) on else off,
+                                keepOpen = true,
+                                onClick = { onAlertOnFinished(!alertOnFinished) },
+                            )
+                        }
+                        if (androidStop != null) {
+                            SheetItem(
+                                label = stringResource(R.string.bg_android_stopped),
+                                icon = R.drawable.ic_bolt,
+                                detail = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(androidStop)),
+                                color = Colors.danger,
+                                keepOpen = true,
+                                onClick = onBatteryOptimization,
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.notifications_background_body),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    if (androidStop != null) {
+                        Text(
+                            stringResource(
+                                R.string.bg_android_stopped_body,
+                                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                                    .format(java.util.Date(androidStop)),
+                            ),
+                            color = Colors.muted,
+                            fontSize = TextStyles.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    // What to be told about comes first: the checks below are set once, these are what
+                    // people come here to change. Each switch stays usable with alerts off; the choice is
+                    // kept for when they come on.
+                    Group(stringResource(R.string.notifications_group_when), icons = false) {
+                        for (kind in ALERT_SWITCHES) {
+                            val value = kind.get(alertPrefs)
+                            SheetItem(
+                                label = stringResource(kind.label),
+                                detail = if (value) on else off,
+                                keepOpen = true,
+                                onClick = { onAlertPrefs(kind.set(alertPrefs, !value)) },
+                            )
+                        }
+                    }
+                    Group(stringResource(R.string.notifications_group_screen), icons = false) {
+                        SheetItem(
+                            label = stringResource(R.string.notifications_vibrate),
+                            detail = if (alertPrefs.vibrate) on else off,
+                            keepOpen = true,
+                            onClick = { onAlertPrefs(alertPrefs.copy(vibrate = !alertPrefs.vibrate)) },
+                        )
+                    }
+                    // What Android lets background mode do, and a Fix for each that is not as it should be.
+                    Group(stringResource(R.string.bg_group_checks)) {
+                        SheetItem(
+                            label = stringResource(R.string.notifications_android),
+                            icon = R.drawable.ic_notifications,
+                            detail = if (checks.notifications) stringResource(R.string.notifications_allowed) else fix,
+                            keepOpen = true,
+                            onClick = { context.startActivity(Alerts.systemSettings(context)) },
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.alerts_battery_title),
+                            icon = R.drawable.ic_bolt,
+                            detail = stringResource(
+                                if (batteryUnrestricted) R.string.alerts_battery_unrestricted else R.string.alerts_battery_restricted,
+                            ),
+                            color = if (batteryUnrestricted) Colors.ink else Colors.accent,
+                            keepOpen = true,
+                            onClick = onBatteryOptimization,
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.bg_restricted),
+                            icon = R.drawable.ic_stop,
+                            detail = if (checks.restricted) fix else stringResource(R.string.bg_allowed),
+                            keepOpen = true,
+                            onClick = { BackgroundChecks.open(context, BackgroundChecks.appDetails(context)) },
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.bg_data),
+                            icon = R.drawable.ic_swap,
+                            detail = if (checks.dataSaver) fix else stringResource(R.string.bg_allowed),
+                            keepOpen = true,
+                            onClick = { BackgroundChecks.openDataSaver(context) },
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.bg_oem),
+                            icon = R.drawable.ic_open_in_new,
+                            keepOpen = true,
+                            onClick = { BackgroundChecks.open(context, BackgroundChecks.oemTips()) },
+                        )
+                    }
+                    // Each check says what is wrong while it is; the last line is always there.
+                    val notes = listOfNotNull(
+                        R.string.notifications_not_allowed_body.takeIf { !checks.notifications },
+                        R.string.bg_battery_body.takeIf { !batteryUnrestricted },
+                        R.string.bg_restricted_body.takeIf { checks.restricted },
+                        R.string.bg_data_body.takeIf { checks.dataSaver },
+                        R.string.bg_oem_body,
+                    ).map { stringResource(it) }
+                    Text(
+                        notes.joinToString("\n\n"),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    // Sound, vibration, the lock screen and Do Not Disturb are Android's, per channel.
+                    Group(stringResource(R.string.notifications_group_channels), icons = false) {
+                        for ((kind, label) in listOf(
+                            AlertKind.Waiting to R.string.alerts_channel_attention,
+                            AlertKind.Failed to R.string.alerts_channel_failed,
+                            AlertKind.Done to R.string.alerts_channel_done,
+                            AlertKind.Message to R.string.alerts_channel_messages,
+                        )) {
+                            SheetItem(
+                                label = stringResource(label),
+                                detail = if (blocked[kind] == true) stringResource(R.string.notifications_channel_off) else null,
+                                keepOpen = true,
+                                onClick = { context.startActivity(Alerts.systemSettings(context, kind)) },
+                            )
+                        }
+                    }
+                    // The switches above as the app comes, after a confirm. Background mode, each host's
+                    // choices and Android's own settings are not this page's to reset.
+                    val reset = alertPrefs.reset()
+                    Group(icons = false) {
+                        SheetItem(
+                            label = stringResource(R.string.notifications_reset),
+                            color = if (alertPrefs == reset) Colors.muted else Colors.accent,
+                            enabled = alertPrefs != reset,
+                            keepOpen = true,
+                            onClick = { confirmReset = true },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.notifications_reset_body),
+                        color = Colors.muted,
+                        fontSize = TextStyles.label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
 
                 SettingsPage.Background -> {
@@ -752,7 +905,42 @@ internal fun SettingsSheet(
             }
         }
     }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            containerColor = Colors.surface,
+            title = { Text(stringResource(R.string.notifications_reset_title), color = Colors.ink) },
+            text = { Text(stringResource(R.string.notifications_reset_confirm_body), color = Colors.muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    onAlertPrefs(alertPrefs.reset())
+                }) { Text(stringResource(R.string.notifications_reset_confirm), color = Colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+            },
+        )
+    }
 }
+
+/** One of the page's switches: its label, and how it reads and sets [AlertPrefs]. */
+private class AlertSwitch(
+    @StringRes val label: Int,
+    val get: (AlertPrefs) -> Boolean,
+    val set: (AlertPrefs, Boolean) -> AlertPrefs,
+)
+
+private val ALERT_SWITCHES = listOf(
+    AlertSwitch(R.string.notifications_waiting, { it.waiting }, { p, on -> p.copy(waiting = on) }),
+    AlertSwitch(R.string.notifications_failed, { it.failed }, { p, on -> p.copy(failed = on) }),
+    AlertSwitch(R.string.notifications_done, { it.done }, { p, on -> p.copy(done = on) }),
+    AlertSwitch(R.string.notifications_messages, { it.messages }, { p, on -> p.copy(messages = on) }),
+    AlertSwitch(R.string.notifications_bells, { it.bells }, { p, on -> p.copy(bells = on) }),
+)
+
+/** The page's switches as the app comes. The progress bar's is not among them: another page has it. */
+private fun AlertPrefs.reset(): AlertPrefs = AlertPrefs(progress = progress)
 
 @Composable
 private fun CategoryNavRow(

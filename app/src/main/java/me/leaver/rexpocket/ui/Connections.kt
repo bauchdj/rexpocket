@@ -40,6 +40,7 @@ import me.leaver.rexpocket.core.BellMove
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.HostBackground
 import me.leaver.rexpocket.core.PaneSignal
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
@@ -195,6 +196,8 @@ internal class Connections private constructor(private val app: Application) {
 
     init {
         Alerts.actions = { target, action -> onAlertAction(target, action) }
+        // An alert's Mute may come on any thread: the choice changes on the main one.
+        Alerts.mute = { hostId, windowId -> scope.launch { muteTab(hostId, windowId, true) } }
         Alerts.enabled.value = store.alerts()
         // The watch notification's Stop turns alerts off from outside the app; the setting follows.
         scope.launch {
@@ -265,14 +268,36 @@ internal class Connections private constructor(private val app: Application) {
      * from here on, whatever a Disconnect said.
      */
     fun setBackground(hostId: String, keep: BackgroundKeep) {
-        val next = background.value.with(hostId, background.value.of(hostId).withKeep(keep))
-        if (next == background.value) return
-        backgroundStore.setHosts(next)
-        background.value = next
+        if (!save(hostId, background.value.of(hostId).withKeep(keep))) return
         if (keep == BackgroundKeep.Always && registry[hostId] == null) {
             store.find(hostId)?.let { ensureConnected(it) }
             updateWatchNotification()
         }
+    }
+
+    /**
+     * Mutes or unmutes tab [windowId] of [hostId] (the tab's ⋮ menu, an alert's Mute): a muted
+     * tab's panes alert no more, and what they have up goes now.
+     */
+    fun muteTab(hostId: String, windowId: String, muted: Boolean) {
+        save(hostId, background.value.of(hostId).withMuted(windowId, muted))
+        if (!muted) return
+        val st = registry[hostId]?.session?.state?.value ?: return
+        st.views.values.flatMap { it.windows }.filter { it.id == windowId }.flatMap { it.blocks }.forEach { Alerts.settle(app, hostId, it.id) }
+    }
+
+    /** A deleted host's background choices, its muted tabs too, go with it. */
+    fun forgetBackground(hostId: String) {
+        save(hostId, HostBackground())
+    }
+
+    /** Keeps [choices] as [hostId]'s background choices; false when they already were. */
+    private fun save(hostId: String, choices: HostBackground): Boolean {
+        val next = background.value.with(hostId, choices)
+        if (next == background.value) return false
+        backgroundStore.setHosts(next)
+        background.value = next
+        return true
     }
 
     /** The host stays disconnected, across restarts too, until the person connects it again. */
@@ -616,7 +641,10 @@ internal class Connections private constructor(private val app: Application) {
     private fun apply(st: PocketState, target: SavedHost, move: AlertMove, message: String? = null) {
         when (move) {
             is AlertMove.Cancel -> Alerts.settle(app, target.id, move.block)
-            is AlertMove.Post -> alertFor(st, target, move, message)?.let { Alerts.raise(app, it) }
+            // A muted tab's panes say nothing, however they are told: the tab's ⋮ menu, an alert's Mute.
+            is AlertMove.Post -> if (!background.value.of(target.id).silences(move, st.views.values)) {
+                alertFor(st, target, move, message)?.let { Alerts.raise(app, it) }
+            }
         }
     }
 

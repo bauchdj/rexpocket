@@ -3,6 +3,7 @@ package me.leaver.rexpocket.data
 import android.content.Context
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.HostBackground
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -31,14 +32,15 @@ internal fun decodeBackground(raw: String?): BackgroundHosts {
     val hosts = buildMap {
         for (id in root.keys()) {
             val h = root.optJSONObject(id) ?: continue
-            put(id, HostBackground(stay = h.optBoolean("stay", true), always = h.optBoolean("always", false)))
+            val muted = h.optJSONArray("muted")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotEmpty) }.toSet() }.orEmpty()
+            put(id, HostBackground(stay = h.optBoolean("stay", true), always = h.optBoolean("always", false), muted = muted))
         }
     }
     return BackgroundHosts(hosts.filterValues { !it.isDefault })
 }
 
 /**
- * [raw] with the stay and always choices of [next] written into it. What else an entry holds is left
+ * [raw] with the stay, always and muted choices of [next] written into it. What else an entry holds is left
  * as it is, so a build that keeps more per host than this one does not lose it here.
  */
 internal fun encodeBackground(raw: String?, next: BackgroundHosts): String {
@@ -52,12 +54,14 @@ internal fun encodeBackground(raw: String?, next: BackgroundHosts): String {
         if (id !in next.hosts) {
             entry.remove("stay")
             entry.remove("always")
+            entry.remove("muted")
         }
         if (entry.length() == 0) root.remove(id)
     }
     for ((id, choices) in next.hosts) {
         val entry = root.optJSONObject(id) ?: JSONObject().also { root.put(id, it) }
         entry.put("stay", choices.stay).put("always", choices.always)
+        if (choices.muted.isEmpty()) entry.remove("muted") else entry.put("muted", JSONArray(choices.muted.toList()))
     }
     return root.toString()
 }

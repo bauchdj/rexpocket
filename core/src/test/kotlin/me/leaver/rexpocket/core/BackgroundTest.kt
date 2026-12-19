@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,5 +60,42 @@ class BackgroundTest {
     fun defaultsAreNotStored() {
         val bg = BackgroundHosts().with("a", HostBackground(stay = false)).with("a", HostBackground())
         assertTrue(bg.hosts.isEmpty())
+    }
+
+    @Test
+    fun aMutedTabIsQuietAndOnlyThatTab() {
+        val bg = HostBackground().withMuted("w1", true)
+        assertTrue(bg.mutes("w1"))
+        assertFalse(bg.mutes("w2"))
+        // A pane Rex did not place in a tab is never muted.
+        assertFalse(bg.mutes(null))
+        assertFalse(bg.withMuted("w1", false).mutes("w1"))
+    }
+
+    @Test
+    fun theOldestMutesGoPastTheLimitAndMutingAgainMakesATabTheNewest() {
+        var bg = HostBackground()
+        for (i in 1..HostBackground.MAX_MUTED) bg = bg.withMuted("w$i", true)
+        assertEquals(HostBackground.MAX_MUTED, bg.muted.size)
+        // w1 is the oldest, but muting it again makes it the newest: w2 goes first.
+        bg = bg.withMuted("w1", true).withMuted("new", true)
+        assertEquals(HostBackground.MAX_MUTED, bg.muted.size)
+        assertTrue(bg.mutes("w1"))
+        assertFalse(bg.mutes("w2"))
+        assertTrue(bg.mutes("new"))
+    }
+
+    @Test
+    fun aHostWithMutedTabsIsNotTheDefaultAndKeepsItsChoicesApartFromThem() {
+        val muted = HostBackground().withMuted("w1", true)
+        val bg = BackgroundHosts().with("a", muted)
+        assertEquals(setOf("a"), bg.hosts.keys)
+        // Changing the background choice leaves the mutes, and unmuting the last one is the default again.
+        assertEquals(setOf("w1"), muted.withKeep(BackgroundKeep.Always).muted)
+        assertTrue(muted.withMuted("w1", false).isDefault)
+        assertTrue(bg.with("a", muted.withMuted("w1", false)).hosts.isEmpty())
+        // A deleted host's mutes go with it.
+        assertTrue(bg.keep(saved = listOf("b")).hosts.isEmpty())
+        assertEquals(muted, bg.keep(saved = listOf("a")).of("a"))
     }
 }
