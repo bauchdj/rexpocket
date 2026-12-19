@@ -77,6 +77,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   The host key is shown and pinned on the first connection; a changed one stops the connection
   until you confirm it. A tailnet address is still dialed through the built-in node. The host
   dialog can generate a key on the phone and show its public half for `authorized_keys`.
+- **Hosts from a link.** `rexpocket://add?addr=<address>&name=<name>`, tapped in a message or read
+  from a QR code by the phone's camera app, opens Add host filled in. The link holds an address and
+  a name, never a password or a key, and nothing is saved until you tap Save. `tools/host-link.sh`
+  prints one, and its QR code when `qrencode` is installed.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:

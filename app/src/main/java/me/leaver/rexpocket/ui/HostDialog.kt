@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.HostAddress
 import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.tailnetRoute
@@ -56,6 +57,8 @@ internal fun HostDialog(
     initial: SavedHost?,
     tailscale: TailscaleSettings,
     existingHosts: List<SavedHost> = emptyList(),
+    /** Filled in from a `rexpocket://add` link: the dialog says to check it before saving. */
+    fromLink: HostLink.Read.Ok? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
     onSave: (SavedHost) -> Unit,
@@ -63,7 +66,7 @@ internal fun HostDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var label by remember { mutableStateOf(initial?.label ?: "") }
+    var label by remember { mutableStateOf(initial?.label ?: fromLink?.name.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var address by remember {
@@ -75,7 +78,7 @@ internal fun HostDialog(
                     val scheme = if (host.plaintext) "ws" else "wss"
                     "$scheme://${host.host}:${host.port}"
                 }
-            } ?: "",
+            } ?: fromLink?.address.orEmpty(),
         )
     }
     var sshUser by remember { mutableStateOf(initial?.sshUser.orEmpty()) }
@@ -182,6 +185,9 @@ internal fun HostDialog(
                 Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (fromLink != null && initial == null) {
+                    Text(stringResource(R.string.host_link_check), color = Colors.amber, fontSize = TextStyles.label, lineHeight = labelLeading)
+                }
                 Field(
                     stringResource(R.string.field_name),
                     label,

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.SavedHost
@@ -99,6 +100,17 @@ fun RexPocketApp(model: RexViewModel) {
     var settingsOpen by remember { mutableStateOf(false) }
     var creatingHost by remember { mutableStateOf(false) }
     var editingHost by remember { mutableStateOf<SavedHost?>(null) }
+    // The Add host dialog filled in from a rexpocket://add link; null for one typed in.
+    var linkedHost by remember { mutableStateOf<HostLink.Read.Ok?>(null) }
+    val hostLink by model.hostLink.collectAsState()
+    LaunchedEffect(hostLink) {
+        val link = hostLink ?: return@LaunchedEffect
+        settingsOpen = false
+        editingHost = null
+        linkedHost = link
+        creatingHost = true
+        model.hostLinkShown()
+    }
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
@@ -318,23 +330,29 @@ fun RexPocketApp(model: RexViewModel) {
         if (creatingHost || editingHost != null) {
             // The list's hosts keep their secrets sealed; the dialog opens the one it edits.
             val editing = remember(editingHost) { editingHost?.let(model::hostWithSecrets) }
-            HostDialog(
-                initial = editing,
-                tailscale = tailscale,
-                existingHosts = hosts,
-                onDismiss = { creatingHost = false; editingHost = null },
-                onDelete = editingHost?.let { host -> { model.deleteHost(host.id); creatingHost = false; editingHost = null } },
-                onSave = {
-                    model.saveHost(it)
-                    creatingHost = false
-                    editingHost = null
-                },
-                onJoinTailnet = {
-                    creatingHost = false
-                    editingHost = null
-                    tailscaleOpen = true
-                },
-            )
+            // A link that comes while the dialog is open starts it again with what the link says.
+            key(linkedHost) {
+                HostDialog(
+                    initial = editing,
+                    tailscale = tailscale,
+                    existingHosts = hosts,
+                    fromLink = linkedHost,
+                    onDismiss = { creatingHost = false; editingHost = null; linkedHost = null },
+                    onDelete = editingHost?.let { host -> { model.deleteHost(host.id); creatingHost = false; editingHost = null } },
+                    onSave = {
+                        model.saveHost(it)
+                        creatingHost = false
+                        editingHost = null
+                        linkedHost = null
+                    },
+                    onJoinTailnet = {
+                        creatingHost = false
+                        editingHost = null
+                        linkedHost = null
+                        tailscaleOpen = true
+                    },
+                )
+            }
         }
         if (settingsOpen) {
             SettingsSheet(

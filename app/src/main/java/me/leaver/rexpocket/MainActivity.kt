@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
@@ -19,7 +20,7 @@ class MainActivity : ComponentActivity() {
         // singleTask covers normal launches; the process gate also guards exceptional intent
         // flags/task recreation. Do not even instantiate a second RexViewModel.
         if (!activityOwners.claim(this)) {
-            if (savedInstanceState == null) activityOwners.current?.acceptAlert(intent)
+            if (savedInstanceState == null) activityOwners.current?.accept(intent)
             finish()
             return
         }
@@ -28,21 +29,27 @@ class MainActivity : ComponentActivity() {
         // bug that kills the app is the one worth recording), and the crash handler that writes a
         // failure into it before the app goes.
         Diagnostics.install(this)
-        // A tapped alert opens its pane; a recreated activity has already acted on its intent.
-        if (savedInstanceState == null) acceptAlert(intent)
+        // A tapped alert opens its pane, and a host link opens Add host; a recreated activity has
+        // already acted on its intent.
+        if (savedInstanceState == null) accept(intent)
         setContent { RexPocketApp(model) }
     }
 
-    private fun acceptAlert(intent: Intent) {
+    private fun accept(intent: Intent) {
         if (activityOwners.current === this && !isFinishing && !isDestroyed) {
             Alerts.consume(intent)?.let(model::openAlert)
+            // A launch from Recents carries the intent the task started with: not a new link.
+            val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+            if (!fromHistory && intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
+                model.openHostLink(intent.dataString.orEmpty())
+            }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        activityOwners.current?.acceptAlert(intent)
+        activityOwners.current?.accept(intent)
     }
 
     // Leaving the app is the usual trigger for a tunnel that has to find its way back, so the

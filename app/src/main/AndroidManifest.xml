@@ -34,6 +34,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A host to add: rexpocket://add?addr=...&name=..., tapped as a link or read from a QR
+                 code by the phone's camera app. It opens Add host filled in; only Save saves. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rexpocket" android:host="add" />
+            </intent-filter>
         </activity>
         <!-- The diagnostics report is written to the cache and handed out one file at a time. -->
         <provider

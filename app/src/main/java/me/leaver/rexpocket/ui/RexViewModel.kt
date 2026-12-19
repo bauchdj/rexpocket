@@ -17,6 +17,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.NotReadyException
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
@@ -809,6 +810,36 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _hostLink = MutableStateFlow<HostLink.Read.Ok?>(null)
+
+    /** A `rexpocket://add` link waiting for Add host to open filled in; [hostLinkShown] clears it. */
+    val hostLink: StateFlow<HostLink.Read.Ok?> = _hostLink
+
+    /** Set once a host link opened the app, so the start-up resume does not bring a tab over its dialog. */
+    private var openedFromLink = false
+
+    /**
+     * A `rexpocket://add` link, tapped or read from a QR code: Add host opens filled in, for the
+     * person to check and save. Nothing is saved from the link alone; a bad link says so.
+     */
+    fun openHostLink(uri: String) {
+        openedFromLink = true
+        when (val link = HostLink.parse(uri)) {
+            is HostLink.Read.Ok -> {
+                Diagnostics.event(CONN_TAG, "host link opened")
+                _hostLink.value = link
+            }
+            is HostLink.Read.Refused -> {
+                Diagnostics.event(CONN_TAG, "host link refused: ${link.why}")
+                toast(getApplication(), getApplication<Application>().getString(R.string.host_link_refused))
+            }
+        }
+    }
+
+    fun hostLinkShown() {
+        _hostLink.value = null
+    }
+
     private fun shownPane(st: PocketState): Pair<String, String>? {
         val sid = st.activeSessionId ?: return null
         val block = st.view?.takeIf { it.sessionId == sid }?.focusedBlock()?.id ?: return null
@@ -963,8 +994,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val last = store.lastHost()?.let(store::find)
         hosts.value.filter { store.monitoringEnabled(it.id) }.forEach { ensureConnected(it) }
         updateWatchNotification()
-        // An alert or a user tap may already have selected a terminal before this startup effect.
-        if (_selectedHostId.value != null || !store.terminalWasOpen() ||
+        // An alert, a host link or a user tap may already have selected a terminal or asked for a
+        // dialog before this startup effect.
+        if (_selectedHostId.value != null || openedFromLink || !store.terminalWasOpen() ||
             last == null || !store.monitoringEnabled(last.id)) return
         resumeTerminal(last)
     }
