@@ -27,6 +27,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.Alert
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.ClientInfo
 import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
@@ -44,6 +45,7 @@ import me.leaver.rexpocket.core.TailnetRoute
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.tailnetRoute
+import me.leaver.rexpocket.data.BackgroundStore
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
@@ -148,7 +150,15 @@ internal class Connections private constructor(private val app: Application) {
     val retirements = TerminalRetirements(scope)
 
     private var networkJob: Job? = null
-    private var watchLabel: String? = null
+    private var screenSeen = false
+
+    /** What each host does while the app is away. */
+    private val backgroundStore = BackgroundStore(app)
+    val background = MutableStateFlow(backgroundStore.hosts().keep(store.list().map { it.id }))
+
+    /** The hosts let go while the app was away, which connect again when it comes back. */
+    private val parked = linkedSetOf<String>()
+    private var parkJob: Job? = null
 
     /** Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die. */
     private val network = NetworkWatcher(app) {
@@ -172,7 +182,6 @@ internal class Connections private constructor(private val app: Application) {
                 store.setAlerts(on)
                 registry.values.forEach { it.session?.setWatching(on) }
                 if (!on) {
-                    watchLabel = null
                     Alerts.clearAll(app)
                     Alerts.unwatch(app)
                     // Stopped from the notification with no screen: nothing wants the connections now.
@@ -198,6 +207,8 @@ internal class Connections private constructor(private val app: Application) {
 
     /** Lets go of every connection and the tailnet node; the hosts stay remembered as connected. */
     private fun closeWithScreen() {
+        parkJob?.cancel()
+        parked.clear()
         registry.keys.forEach(::stop)
         nodeGate.close(registry.pendingTeardowns()) { nodes.all.forEach { it.stop() } }
         Alerts.unwatch(app)
@@ -206,14 +217,46 @@ internal class Connections private constructor(private val app: Application) {
     /** Whether [hostId] is one the person has connected and not disconnected. */
     fun wanted(hostId: String): Boolean = hostId in store.connectedHosts(store.list().map { it.id })
 
-    /** The saved hosts to connect when the app starts, in order. */
-    fun launchHosts(): List<SavedHost> {
+    /** The saved hosts to connect when the app starts with a screen, in order: see [BackgroundHosts.atLaunch]. */
+    fun launchHosts(last: String?): List<SavedHost> {
         val saved = store.list()
-        return store.connectedHosts(saved.map { it.id }).mapNotNull { id -> saved.firstOrNull { it.id == id } }
+        val ids = saved.map { it.id }
+        return background.value.atLaunch(last, store.connectedHosts(ids), ids).mapNotNull { id -> saved.firstOrNull { it.id == id } }
+    }
+
+    /**
+     * Android started the process again for the watch, with no screen: connects the hosts that stay
+     * in the background (see [BackgroundHosts.inBackground]) and says how many connections there are.
+     */
+    fun restoreBackground(): Int {
+        // No screen has said it is showing: the process is away.
+        if (!screenSeen) foreground.value = false
+        val saved = store.list()
+        val ids = saved.map { it.id }
+        for (id in background.value.inBackground(Alerts.enabled.value, store.connectedHosts(ids), ids)) {
+            saved.firstOrNull { it.id == id }?.let { ensureConnected(it) }
+        }
+        return registry.keys.size
+    }
+
+    /**
+     * What [hostId] does while the app is away. With Always it connects now too, and at every start
+     * from here on, whatever a Disconnect said.
+     */
+    fun setBackground(hostId: String, keep: BackgroundKeep) {
+        val next = background.value.with(hostId, background.value.of(hostId).withKeep(keep))
+        if (next == background.value) return
+        backgroundStore.setHosts(next)
+        background.value = next
+        if (keep == BackgroundKeep.Always && registry[hostId] == null) {
+            store.find(hostId)?.let { ensureConnected(it) }
+            updateWatchNotification()
+        }
     }
 
     /** The host stays disconnected, across restarts too, until the person connects it again. */
     fun disconnect(hostId: String) {
+        parked.remove(hostId)
         stop(hostId)
         remember(hostId, connected = false)
     }
@@ -253,17 +296,15 @@ internal class Connections private constructor(private val app: Application) {
         }
     }
 
-    /** Keeps the watch service running while there is anything to watch, and says what. */
+    /** The hosts' names as the watch notification says them. */
+    fun watchLabel(): String = registry.values.joinToString(", ") { it.target.label }
+
+    /** Keeps the watch service running while there is anything to watch. */
     fun updateWatchNotification() {
         if (!foreground.value || !Alerts.enabled.value) return
-        val label = registry.values.joinToString(", ") { it.target.label }
-        if (label == watchLabel) return
         try {
-            if (label.isEmpty()) Alerts.unwatch(app)
-            else Alerts.watch(app, label)
-            watchLabel = label
+            if (registry.values.isEmpty()) Alerts.unwatch(app) else Alerts.watch(app)
         } catch (e: Exception) {
-            watchLabel = null
             Diagnostics.event(CONN_TAG, "watch service start failed: ${e.message}")
         }
     }
@@ -273,16 +314,41 @@ internal class Connections private constructor(private val app: Application) {
      * connection, because Android may have cut it while the app was away. The node's own paths are
      * redone only if the network changed in the meantime: they are not what Android cuts, and
      * redoing them on every return made each app switch wait for them to be found again.
+     *
+     * With background alerts on, a host that does not stay in the background is let go once the
+     * app has been away for [PARK_MS], and connected again when it comes back.
      */
     fun setForeground(visible: Boolean) {
         val returning = visible && !foreground.value
         val leaving = !visible && foreground.value
         foreground.value = visible
+        screenSeen = true
         val builtInTailnet = registry.values.any { usesBuiltInTailscale(it.target) }
         if (leaving && builtInTailnet) nodeFor(tailscale.value).leave()
         if (returning && builtInTailnet) scope.launch(Dispatchers.IO) { nodeFor(tailscale.value).returned() }
         registry.values.forEach { it.session?.setActive(visible) }
+        parkJob?.cancel()
+        parkJob = null
+        if (visible) unpark()
+        else if (Alerts.enabled.value) parkJob = scope.launch { delay(PARK_MS); park() }
         if (visible) updateWatchNotification()
+    }
+
+    private fun park() {
+        val ids = background.value.toPark(registry.keys, shownHost.value)
+        if (ids.isEmpty()) return
+        Diagnostics.event(CONN_TAG, "away: letting go of ${ids.size} host(s) not kept in the background")
+        for (id in ids) {
+            parked += id
+            stop(id)
+        }
+        if (registry.keys.isEmpty()) Alerts.unwatch(app)
+    }
+
+    private fun unpark() {
+        val ids = parked.toList()
+        parked.clear()
+        for (id in ids) store.find(id)?.let { ensureConnected(it) }
     }
 
     /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
@@ -342,6 +408,7 @@ internal class Connections private constructor(private val app: Application) {
         registry[target.id]?.let { return it }
         val cached = store.cachedHome(target.id).sessions
         val c = registry.add(target, cached)
+        parked.remove(target.id)
         remember(target.id, connected = true)
         val previousSession = store.lastSession(target.id)
         val settings = storedTailscale()
@@ -543,6 +610,9 @@ internal val teardown = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /** How long after a connection goes live the path is measured: Tailscale needs a moment to go direct. */
 private const val PATH_SETTLE_MS = 3_000L
+
+/** How long the app is away before the hosts that do not stay in the background are let go. */
+private const val PARK_MS = 60_000L
 
 /** How long a connection waits for the tailnet node to come up before dialing anyway. */
 internal const val NODE_READY_MS = 30_000L

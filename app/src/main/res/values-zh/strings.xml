@@ -279,6 +279,18 @@
     <string name="alerts_watching">正在监听 %1$s 上需要你处理的程序</string>
     <string name="alerts_stop">停止</string>
     <string name="alerts_failed">出错了</string>
+    <string name="bg_title">后台连接</string>
+    <string name="bg_keep_host_follow">保持连接</string>
+    <string name="bg_keep_host_follow_body">如果离开时已连接，就在后台保持连接。</string>
+    <string name="bg_always">始终连接</string>
+    <string name="bg_always_body">RexPocket 每次启动时都会连接，包括重启后或断开连接后，并在后台保持连接。</string>
+    <string name="bg_keep_host_off">放开</string>
+    <string name="bg_keep_host_off_body">RexPocket 离开屏幕一分钟后会断开这台主机，回来时再重新连接。</string>
+    <string name="bg_keep_mode_off">后台提醒已关闭，RexPocket 关闭时一切都会停止。</string>
+    <string name="bg_android_stopped">Android 停止了后台模式</string>
+    <string name="bg_android_stopped_body">%1$s 时它无法重新启动。请允许不受限制的电池用量，然后打开 RexPocket 重新连接。</string>
+    <string name="bg_stopped_title">后台提醒已停止</string>
+    <string name="bg_stopped_body">Android 没有让 RexPocket 在后台重新启动。打开它即可重新连接，并在设置中允许不受限制的电池用量。</string>
 
     <string name="update_title">更新</string>
     <string name="update_channel">更新通道</string>

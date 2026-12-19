@@ -147,8 +147,11 @@ reaches the server through the machine's own SSH daemon. How the transport works
 5. **On the home screen,** the eye keeps only the tabs with a program working or waiting, and
    search filters hosts, sessions and tabs.
 6. **Background alerts:** Settings › General › Background alerts, and allow notifications. A quiet
-   notification shows while the app watches; its **Stop** turns alerts off. The app does not start
-   on its own after a reboot, and Android's battery saving can delay an alert.
+   notification shows while the app watches; its **Stop** turns alerts off. Alerts stay on after the
+   app is swiped away, and come back, with the hosts that were connected, after Android restarts
+   the app or the phone reboots. Settings › General › Background connections sets each host to
+   stay connected, to be always connected, or to be let go a minute after you leave. Android's
+   battery saving can delay an alert; when it stops background mode, Settings says so.
 
 ## Reporting a problem
 
