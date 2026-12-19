@@ -1,0 +1,558 @@
+package me.leaver.rexpocket.ui
+
+import android.app.Application
+import android.util.Log
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import me.leaver.rexpocket.BuildConfig
+import me.leaver.rexpocket.R
+import me.leaver.rexpocket.alerts.Alert
+import me.leaver.rexpocket.alerts.AlertTarget
+import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.core.ClientInfo
+import me.leaver.rexpocket.core.Endpoint
+import me.leaver.rexpocket.core.FileUpload
+import me.leaver.rexpocket.core.Phase
+import me.leaver.rexpocket.core.PocketSession
+import me.leaver.rexpocket.core.PocketState
+import me.leaver.rexpocket.core.Problem
+import me.leaver.rexpocket.core.RexClient
+import me.leaver.rexpocket.core.SshCredentials
+import me.leaver.rexpocket.core.SshSettings
+import me.leaver.rexpocket.core.SshTunnel
+import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetRoute
+import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.Trouble
+import me.leaver.rexpocket.core.tailnetRoute
+import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.data.TailscaleSettings
+import me.leaver.rexpocket.diagnostics.Diagnostics
+import me.leaver.rexpocket.net.NetbirdConfig
+import me.leaver.rexpocket.net.NetworkWatcher
+import me.leaver.rexpocket.net.TailnetConfig
+import me.leaver.rexpocket.net.TailnetNode
+import me.leaver.rexpocket.net.TailnetNodes
+import me.leaver.rexpocket.net.TailscaleConfig
+import me.leaver.rexpocket.net.TailscaleStatus
+import okhttp3.OkHttpClient
+
+/** What the screen gives up when a connection goes. */
+internal interface ConnectionScreen {
+    /**
+     * The terminal of [hostId] is about to lose its connection: ends the screen's use of it. The
+     * retirement of its pane is registered in [Connections.retirements] as it is queued.
+     */
+    fun release(hostId: String)
+}
+
+/**
+ * The connections of the process: one control connection per connected host, kept for as long as
+ * the process wants them, not as long as a screen is showing. The view model is only the screen's
+ * watcher of them, so recreating the activity does not redial anything; with background alerts on,
+ * leaving the app does not drop them either.
+ *
+ * The one instance lives in the application and runs on the main thread, like the view model did.
+ */
+internal class Connections private constructor(private val app: Application) {
+    /** The one store: it caches the sessions each host last showed, so a second one would not see them. */
+    val store = HostStore(app)
+    private val nodes = TailnetNodes.of(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val registry = HostConnectionManager(scope, teardown)
+
+    val states: StateFlow<Map<String, PocketState>> = registry.states
+    val paths: StateFlow<Map<String, TailnetPath>> = registry.paths
+    val values: List<HostConnection> get() = registry.values
+    val keys: List<String> get() = registry.keys
+    operator fun get(id: String?): HostConnection? = registry[id]
+    fun isCurrent(c: HostConnection): Boolean = registry.isCurrent(c)
+    fun publish(c: HostConnection, state: PocketState): Boolean = registry.publish(c, state)
+
+    /** The screen watching the connections, if one is up. */
+    private var screen: ConnectionScreen? = null
+
+    /** Whether the screen is showing. The process starts as if it were: the first screen says otherwise. */
+    val foreground = MutableStateFlow(true)
+
+    /** The host whose terminal is on screen; its alerts are settled by being looked at. */
+    val shownHost = MutableStateFlow<String?>(null)
+
+    /** Opt-in: also raise a background alert when an actively working pane enters done or idle. */
+    val alertOnFinished = MutableStateFlow(store.alertOnFinished())
+
+    /** The networks this build can join, for the dialog to offer; one means there is nothing to choose. */
+    val tailnetBackends: List<TailnetBackend> by lazy { nodes.available }
+
+    /**
+     * The settings as stored. A backend this build lacks - the choice of another build, such as one
+     * with Netbird, which this one was installed over - reads as Tailscale, which is what runs.
+     */
+    fun storedTailscale(): TailscaleSettings = store.tailscale().let {
+        if (it.backend == TailnetBackend.Tailscale || it.backend in tailnetBackends) it else it.copy(backend = TailnetBackend.Tailscale)
+    }
+
+    val tailscale = MutableStateFlow(storedTailscale())
+
+    private fun nodeFor(settings: TailscaleSettings): TailnetNode = nodes[settings.backend]
+
+    private fun configFor(settings: TailscaleSettings, setupKey: String): TailnetConfig = when (settings.backend) {
+        TailnetBackend.Tailscale ->
+            TailscaleConfig(authKey = "", hostname = settings.hostname, controlUrl = settings.controlUrl)
+        TailnetBackend.Netbird ->
+            NetbirdConfig(setupKey = setupKey, hostname = settings.hostname, managementUrl = settings.managementUrl)
+    }
+
+    /** The settings the running node was started for; null while it is stopped or being replaced. */
+    private val tailnetStarted = MutableStateFlow<TailscaleSettings?>(null)
+
+    /** The node's status while it runs for the current settings, so a replaced node's login link never shows. */
+    val tailscaleStatus: StateFlow<TailscaleStatus> =
+        combine(
+            combine(nodes.registered.map { backend -> nodes[backend].status.map { backend to it } }) { it.toMap() },
+            tailscale,
+            tailnetStarted,
+        ) { statuses, settings, started ->
+            if (settings.mode == TailscaleMode.BuiltIn && settings.enabled && started == settings) {
+                statuses.getValue(settings.backend)
+            } else {
+                TailscaleStatus()
+            }
+        }.stateIn(scope, SharingStarted.Eagerly, TailscaleStatus())
+    private var tailnetJob: Job? = null
+    private val nodeGate = TailnetNodeGate(teardown)
+    private val _tailnetError = MutableStateFlow<String?>(null)
+    val tailnetError: StateFlow<String?> = _tailnetError
+
+    /** The terminals of the screens that went, still being let go; see [TerminalRetirements]. */
+    val retirements = TerminalRetirements(scope)
+
+    private var networkJob: Job? = null
+    private var watchLabel: String? = null
+
+    /** Wi-Fi to mobile data and back: redial at once instead of waiting for the old socket to die. */
+    private val network = NetworkWatcher(app) {
+        scope.launch {
+            networkJob?.cancel()
+            networkJob = scope.launch {
+                for ((index, c) in registry.values.withIndex()) {
+                    if (index > 0) delay(150)
+                    if (registry.isCurrent(c)) c.session?.reconnectNow()
+                }
+            }
+        }
+    }.also { it.start() }
+
+    init {
+        Alerts.enabled.value = store.alerts()
+        // The watch notification's Stop turns alerts off from outside the app; the setting follows.
+        scope.launch {
+            Alerts.enabled.collect { on ->
+                Diagnostics.event(CONN_TAG, "alerts ${if (on) "on" else "off"}")
+                store.setAlerts(on)
+                registry.values.forEach { it.session?.setWatching(on) }
+                if (!on) {
+                    watchLabel = null
+                    Alerts.clearAll(app)
+                    Alerts.unwatch(app)
+                    // Stopped from the notification with no screen: nothing wants the connections now.
+                    if (screen == null && registry.keys.isNotEmpty()) closeWithScreen()
+                }
+            }
+        }
+    }
+
+    fun attach(screen: ConnectionScreen) {
+        this.screen = screen
+    }
+
+    /**
+     * The screen is gone for good (its activity finished). With background alerts off the connections
+     * go with it; with them on they stay, for the watch to keep.
+     */
+    fun detach(screen: ConnectionScreen) {
+        if (this.screen !== screen) return
+        this.screen = null
+        if (!Alerts.enabled.value) closeWithScreen()
+    }
+
+    /** Lets go of every connection and the tailnet node; the hosts stay remembered as connected. */
+    private fun closeWithScreen() {
+        registry.keys.forEach(::stop)
+        nodeGate.close(registry.pendingTeardowns()) { nodes.all.forEach { it.stop() } }
+        Alerts.unwatch(app)
+    }
+
+    /** Whether [hostId] is one the person has connected and not disconnected. */
+    fun wanted(hostId: String): Boolean = hostId in store.connectedHosts(store.list().map { it.id })
+
+    /** The saved hosts to connect when the app starts, in order. */
+    fun launchHosts(): List<SavedHost> {
+        val saved = store.list()
+        return store.connectedHosts(saved.map { it.id }).mapNotNull { id -> saved.firstOrNull { it.id == id } }
+    }
+
+    /** The host stays disconnected, across restarts too, until the person connects it again. */
+    fun disconnect(hostId: String) {
+        stop(hostId)
+        remember(hostId, connected = false)
+    }
+
+    /** Ends the connection to [hostId] after the screen lets go of its terminal. */
+    fun stop(hostId: String) {
+        val c = registry[hostId] ?: return
+        screen?.release(hostId)
+        registry.remove(c, retirements[hostId])
+        Alerts.clearHost(app, hostId)
+    }
+
+    /** Writes down that [hostId] is connected, or not, for the next start. */
+    private fun remember(hostId: String, connected: Boolean) {
+        val now = store.connectedHosts(store.list().map { it.id })
+        val next = if (connected) (now + hostId).distinct() else now - hostId
+        if (next != now) store.setConnectedHosts(next)
+    }
+
+    fun usesBuiltInTailscale(target: SavedHost?): Boolean =
+        target != null && tailnetRoute(target.viaTailscale, tailscale.value.mode, tailscale.value.enabled) == TailnetRoute.BuiltIn
+
+    fun probeTailnetPath(hostId: String) {
+        val c = registry[hostId] ?: return
+        if (!usesBuiltInTailscale(c.target)) return
+        c.pathJob?.cancel()
+        c.pathJob = scope.launch {
+            val path = try {
+                withContext(Dispatchers.IO) { nodeFor(tailscale.value).probePath(c.target.host) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TailnetPath.Unreachable(e.message ?: "Path probe failed")
+            }
+            if (!registry.publishPath(c, path)) return@launch
+            Diagnostics.event(CONN_TAG, "tailnet path to ${c.target.host}: $path")
+        }
+    }
+
+    /** Keeps the watch service running while there is anything to watch, and says what. */
+    fun updateWatchNotification() {
+        if (!foreground.value || !Alerts.enabled.value) return
+        val label = registry.values.joinToString(", ") { it.target.label }
+        if (label == watchLabel) return
+        try {
+            if (label.isEmpty()) Alerts.unwatch(app)
+            else Alerts.watch(app, label)
+            watchLabel = label
+        } catch (e: Exception) {
+            watchLabel = null
+            Diagnostics.event(CONN_TAG, "watch service start failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Polling a screen nobody sees only drains the battery. Coming back, the session checks its
+     * connection, because Android may have cut it while the app was away. The node's own paths are
+     * redone only if the network changed in the meantime: they are not what Android cuts, and
+     * redoing them on every return made each app switch wait for them to be found again.
+     */
+    fun setForeground(visible: Boolean) {
+        val returning = visible && !foreground.value
+        val leaving = !visible && foreground.value
+        foreground.value = visible
+        val builtInTailnet = registry.values.any { usesBuiltInTailscale(it.target) }
+        if (leaving && builtInTailnet) nodeFor(tailscale.value).leave()
+        if (returning && builtInTailnet) scope.launch(Dispatchers.IO) { nodeFor(tailscale.value).returned() }
+        registry.values.forEach { it.session?.setActive(visible) }
+        if (visible) updateWatchNotification()
+    }
+
+    /** Brings the node up for [settings]; the login it already has makes this a plain restart. */
+    fun startTailnet(settings: TailscaleSettings, setupKey: String = "") {
+        tailnetJob?.cancel()
+        if (tailnetStarted.value != settings) tailnetStarted.value = null
+        _tailnetError.value = null
+        tailnetJob = scope.launch {
+            try {
+                ensureTailnet(settings, setupKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (tailscale.value == settings) _tailnetError.value = e.message ?: "${settings.backend.displayName} could not start"
+            }
+        }
+    }
+
+    /** Whether the node is being brought up or already runs for [settings]. */
+    fun tailnetStartedFor(settings: TailscaleSettings): Boolean = tailnetStarted.value == settings || tailnetJob?.isActive == true
+
+    /** Drops a pending start of the node, and the error it left. */
+    fun cancelTailnetStart() {
+        tailnetJob?.cancel()
+        _tailnetError.value = null
+    }
+
+    private suspend fun ensureTailnet(settings: TailscaleSettings, setupKey: String = ""): Int = nodeGate.withNode {
+        if (tailscale.value != settings || settings.mode != TailscaleMode.BuiltIn || !settings.enabled) {
+            throw CancellationException("Tailnet settings changed")
+        }
+        if (tailnetStarted.value != settings) tailnetStarted.value = null
+        val node = nodeFor(settings)
+        val port = withContext(Dispatchers.IO) {
+            // Only one node runs at a time: the one of the backend that was joined before goes down.
+            nodes.all.filter { it !== node }.forEach { it.stop() }
+            node.start(configFor(settings, setupKey))
+        }
+        if (tailscale.value != settings) throw CancellationException("Tailnet settings changed")
+        tailnetStarted.value = settings
+        port
+    }
+
+    fun stopTailnet(settings: TailscaleSettings) {
+        tailnetJob?.cancel()
+        tailnetStarted.value = null
+        val closing = registry.pendingTeardowns()
+        tailnetJob = scope.launch {
+            closing.forEach { it.join() }
+            nodeGate.withNode {
+                if (tailscale.value == settings) withContext(Dispatchers.IO) { nodes.all.forEach { it.stop() } }
+            }
+        }
+    }
+
+    fun ensureConnected(target: SavedHost): HostConnection {
+        registry[target.id]?.let { return it }
+        val cached = store.cachedHome(target.id).sessions
+        val c = registry.add(target, cached)
+        remember(target.id, connected = true)
+        val previousSession = store.lastSession(target.id)
+        val settings = storedTailscale()
+        val endpoint = target.endpoint()
+        val tailnet = tailnetRoute(target.viaTailscale, settings.mode, settings.enabled)
+        if (tailnet == TailnetRoute.NeedsBuiltInJoin) {
+            registry.publish(c, PocketState(
+                phase = Phase.Failed, endpointLabel = endpoint.label(), sessions = cached,
+                problem = Problem(Trouble.TailnetNotJoined, null),
+            ))
+            return c
+        }
+        val useBuiltInTailscale = tailnet == TailnetRoute.BuiltIn
+        Diagnostics.event(CONN_TAG, "connect ${endpoint.label()} tailnet=${settings.mode} ssh=${target.viaSsh}")
+        registry.publish(c, PocketState(phase = Phase.Connecting, endpointLabel = endpoint.label(), sessions = cached))
+        c.connectJob = scope.launch {
+            nodeGate.awaitClosed()
+            if (!registry.awaitPriorTeardown(c)) return@launch
+            // A host on the phone's own network (or routed through an external Tailscale app) is
+            // dialed directly, and the built-in node stays as it is.
+            // The built-in node has to be up before Rex is dialed, because the Rex connection
+            // itself is what goes through it. Joining the tailnet takes a moment on the first connect.
+            val socksPort = if (useBuiltInTailscale) {
+                val port = try {
+                    ensureTailnet(settings)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    registry.publish(c, PocketState(
+                        phase = Phase.Failed, endpointLabel = endpoint.label(), sessions = cached,
+                        problem = Problem(Trouble.Tailnet, e.message),
+                    ))
+                    c.ready.completeExceptionally(e)
+                    return@launch
+                }
+                // The node reports Running only once its WireGuard session is up; dialing before
+                // that just gets a SOCKS failure, which looks like a broken tunnel.
+                val node = nodeFor(settings)
+                val settled = withTimeoutOrNull(NODE_READY_MS) {
+                    node.status.first {
+                        it.backendState in setOf("Running", "NeedsLogin", "NeedsMachineAuth", "Stopped")
+                    }
+                }
+                // Running comes before the first netmap, and a MagicDNS name dialed before the
+                // netmap lists that peer fails in the node's DNS: that was the SOCKS error the first
+                // open showed for a moment. Waiting for the peer costs nothing once it is known.
+                if (settled?.backendState == "Running" && !node.awaitPeer(target.host, PEER_READY_MS)) {
+                    Diagnostics.event(CONN_TAG, "${target.host} is not in the netmap yet; dialing anyway")
+                }
+                port
+            } else {
+                0
+            }
+            val trace = { line: String -> if (BuildConfig.DEBUG) Log.i(CONN_TAG, line) }
+            // The SSH tunnel is per host and outlives a reconnect attempt: only the channels under it
+            // come and go. Every Rex connection of this host goes through the same route.
+            val ssh = if (target.viaSsh) {
+                SshTunnel(
+                    SshSettings(
+                        host = target.host,
+                        port = target.port,
+                        user = target.sshUser,
+                        credentials = SshCredentials(
+                            password = target.sshPassword.takeIf { it.isNotEmpty() },
+                            privateKey = target.sshPrivateKey.takeIf { it.isNotEmpty() },
+                            passphrase = target.sshPassphrase.takeIf { it.isNotEmpty() },
+                        ),
+                        hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
+                        socksPort = socksPort,
+                    ),
+                    trace,
+                ).also { c.sshTunnel = it }
+            } else {
+                null
+            }
+            val httpFactory: () -> OkHttpClient = { ssh?.http() ?: RexClient.defaultHttp(socksPort) }
+            // What `rex client ls` shows for this phone: the build's own version, never a constant.
+            val clientInfo = ClientInfo(version = BuildConfig.VERSION_NAME)
+            val s = PocketSession(
+                endpoint,
+                httpFactory = httpFactory,
+                // The SSH client also carries the transport's own reason for a failure OkHttp hides.
+                clientFactory = {
+                    if (ssh != null) RexClient.forSsh(ssh, client = clientInfo)
+                    else RexClient(httpFactory(), client = clientInfo)
+                },
+                // Uploads reserve a file on their own revision-11 connection, over the same route.
+                uploadClientFactory = {
+                    if (ssh != null) RexClient.forSsh(ssh, apiRevision = FileUpload.API_REVISION, client = clientInfo)
+                    else RexClient(httpFactory(), apiRevision = FileUpload.API_REVISION, client = clientInfo)
+                },
+                cachedSessions = cached,
+                trace = trace,
+                dialLimiter = registry.dialLimiter,
+            )
+            c.session = s
+            c.ready.complete(s)
+            s.setActive(foreground.value)
+            s.setWatching(Alerts.enabled.value)
+            c.sessionJob = s.start(scope, previousSession)
+            c.watch = scope.launch { follow(c, s) }
+        }
+        return c
+    }
+
+    private suspend fun follow(c: HostConnection, s: PocketSession) = coroutineScope {
+        val hostId = c.target.id
+        launch { s.state.collect { registry.publish(c, it) } }
+        launch {
+            s.state.filter { it.phase == Phase.Live }
+                .distinctUntilChanged { a, b ->
+                    a.sessions == b.sessions && a.views == b.views && a.viewsRefreshed == b.viewsRefreshed
+                }
+                .map { store.cachedHome(hostId).refreshed(it) }
+                .distinctUntilChanged()
+                .collect { store.setCachedHome(hostId, it) }
+        }
+        launch {
+            s.state.first { it.phase == Phase.Live }
+            delay(PATH_SETTLE_MS)
+            probeTailnetPath(hostId)
+        }
+        if (BuildConfig.DEBUG) launch { logConnection(s) }
+        launch { raiseAlerts(c, s) }
+    }
+
+    /**
+     * Turns the panes' status into alerts. Every change is noted, so a request already on screen is
+     * not news later; only one that arrives while the app is away is raised. An alert goes once its
+     * pane stops waiting, or once the person opens that pane.
+     */
+    private suspend fun raiseAlerts(c: HostConnection, s: PocketSession) {
+        val hostId = c.target.id
+        combine(s.state, shownHost, foreground, alertOnFinished) { st, shown, visible, onFinished ->
+            AlertEvaluation(st, shown == hostId, visible, onFinished)
+        }.collect { (st, shown, visible, onFinished) ->
+            if (!registry.isCurrent(c)) return@collect
+            if (st.phase != Phase.Live) {
+                // The last notification is not a current status while this host is offline.
+                Alerts.clearHost(app, hostId)
+                return@collect
+            }
+            val known = st.views.values.flatMap { it.allBlocks() }.map { it.id }.toSet()
+            val completeViews = st.sessions.all { it.id in st.views }
+            val absent = st.statusKnown + if (completeViews) c.attention.pendingBlocks() - known else emptySet()
+            val changes = c.attention.observe(
+                st.blockStatus.filterKeys { it in known },
+                absent,
+                alertOnFinished = onFinished,
+            )
+            changes.settled.forEach { Alerts.settle(app, hostId, it) }
+            if (shown && visible) {
+                shownPane(st)?.let { (_, block) -> Alerts.settle(app, hostId, block) }
+            }
+            // Preserve upstream policy: system notifications are background-only.
+            if (visible || !Alerts.enabled.value) return@collect
+            for (block in changes.raised) alertFor(st, c.target, block)?.let { Alerts.raise(app, it) }
+        }
+    }
+
+    private fun alertFor(st: PocketState, target: SavedHost, block: String): Alert? {
+        val record = st.blockStatus[block] ?: return null
+        val view = st.views.values.firstOrNull { v -> v.allBlocks().any { it.id == block } } ?: return null
+        val info = view.allBlocks().first { it.id == block }
+        val name = paneTitle(info, record, st.programs[block])
+        val state = statusWordRes(record)?.let { app.getString(it) } ?: app.getString(R.string.alerts_failed)
+        val text = record.msg?.takeIf { it.isNotBlank() }?.let { "$state: $it" } ?: state
+        return Alert(AlertTarget(target.id, view.sessionId, block), "$name · ${view.label}", text, target.label)
+    }
+
+    /** Connection diagnostics for `adb logcat -s RexPocketConn`: each phase change, and how long the first live state took. */
+    private suspend fun logConnection(s: PocketSession) {
+        val startedAt = SystemClock.elapsedRealtime()
+        var timedLive = false
+        s.state.map { it.phase to it.problem }.distinctUntilChanged().collect { (phase, problem) ->
+            Log.i(CONN_TAG, "phase=$phase problem=${problem ?: "-"}")
+            if (!timedLive && phase == Phase.Live) {
+                timedLive = true
+                Log.i(CONN_TAG, "first live after ${SystemClock.elapsedRealtime() - startedAt}ms")
+            }
+        }
+    }
+
+    companion object {
+        @Volatile private var instance: Connections? = null
+
+        @Synchronized
+        fun of(app: Application): Connections = instance ?: Connections(app).also { instance = it }
+    }
+}
+
+private fun SavedHost.endpoint(): Endpoint = Endpoint(host, port, plaintext, sshUser = sshUser.takeIf { it.isNotBlank() })
+
+/**
+ * Runs a session's teardown after whatever started it is gone. The disown it waits for is one
+ * round trip with a time limit, so nothing here outlives the process by more than that.
+ */
+internal val teardown = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** How long after a connection goes live the path is measured: Tailscale needs a moment to go direct. */
+private const val PATH_SETTLE_MS = 3_000L
+
+/** How long a connection waits for the tailnet node to come up before dialing anyway. */
+internal const val NODE_READY_MS = 30_000L
+
+/** How long a running node may take to list the host as a peer before it is dialed anyway. */
+private const val PEER_READY_MS = 10_000L
+
+private data class AlertEvaluation(
+    val state: PocketState,
+    val shown: Boolean,
+    val visible: Boolean,
+    val alertOnFinished: Boolean,
+)
