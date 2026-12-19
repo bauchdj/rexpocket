@@ -197,6 +197,15 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
 
    The line under the field shows how the app will connect.
 
+   **Other addresses.** One machine can be reached at more than one address, such as its LAN
+   address and its tailnet name. Under the address, **Other addresses** lists them in the order to
+   try. When the host's own address cannot be reached, the next one is tried at once; a wrong
+   password, a different host key or a refusal from Rex does not move on, because another address
+   of the same machine would answer the same. An SSH host's other addresses must show the host
+   key trusted for the host, and a host on Rex's port is only dialed on Rex's port. The address
+   that connected is tried first for half an hour, and the host's row says when it is not the
+   host's own. **Test connection** checks each address too.
+
    **Or scan the computer.** In the dialog, **Pair via QR Code** opens the camera. On the computer,
    Rex shows the code under Settings › Server › Pair from Another Device (or `rex server tailscale
    pair`). It holds only the computer's tailnet address, never a credential; the app puts it in

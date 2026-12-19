@@ -30,7 +30,8 @@ import java.util.Base64
  * control connection for the one-time ticket a new stream needs.
  */
 class TerminalStream(
-    private val endpoint: Endpoint,
+    /** The address each attempt dials: the one a host is reached at can change between attempts. */
+    private val endpoint: () -> Endpoint,
     private val httpFactory: () -> OkHttpClient,
     /** Diagnostics: each connection, how its handshake went and why it ended. */
     private val trace: (String) -> Unit = {},
@@ -155,7 +156,7 @@ class TerminalStream(
         // and the next connection must not take that close for its own.
         val frames = Channel<Frame>(Channel.UNLIMITED)
         val request = Request.Builder()
-            .url(endpoint.ws("/api/data"))
+            .url(endpoint().ws("/api/data"))
             .header("Sec-WebSocket-Protocol", PROTOCOL)
             .build()
         val ws = httpFactory().newWebSocket(request, listener(hello, welcome, frames))
