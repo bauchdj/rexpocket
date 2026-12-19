@@ -2,6 +2,7 @@ package me.leaver.rexpocket.ui
 
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.emptyFlow
 import me.leaver.rexpocket.core.BlockInfo
 import me.leaver.rexpocket.core.Phase
@@ -26,7 +27,7 @@ internal fun TermOnState(
             state = state,
             fontScale = 1f,
             terminalTypeface = Typeface.MONOSPACE,
-            onFont = {},
+            textSizes = remember { TabTextSizeState() },
             onBack = onBack,
             onOpenSession = {},
             watchPane = { emptyFlow() },

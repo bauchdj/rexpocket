@@ -762,7 +762,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val after = store.list()
         hosts.value = after
         after.filter { before[it.id] != it }.forEach {
-            if (store.monitoringEnabled(it.id)) restartConnection(it) else stopConnection(it.id)
+            if (connections.wanted(it.id)) restartConnection(it) else connections.stop(it.id)
         }
         updateWatchNotification()
     }
