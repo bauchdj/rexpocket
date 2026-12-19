@@ -117,6 +117,9 @@
     <string name="menu_rename_session">重新命名工作階段</string>
     <string name="menu_rename_pane">重新命名窗格</string>
     <string name="menu_close_pane">關閉窗格</string>
+    <string name="menu_copy_output">複製輸出</string>
+    <string name="menu_share_output">分享輸出</string>
+    <string name="selection_share">分享</string>
     <string name="menu_kill_session">結束工作階段</string>
 
     <string name="pane_reading">正在讀取畫面…</string>
@@ -158,6 +161,9 @@
 
     <string name="toast_clipboard_empty">剪貼簿是空的</string>
     <string name="toast_copied">已複製</string>
+    <string name="toast_output_copied">已複製窗格的輸出</string>
+    <string name="toast_output_copied_cut">已複製窗格輸出的最新部分</string>
+    <string name="toast_output_empty">窗格沒有輸出</string>
     <string name="problem_unreachable">連不上 %1$s。請確認 Rex 正在執行，且手機位於同一網路。</string>
     <string name="problem_timed_out">%1$s 接受了連線，但沒有回應。</string>
     <string name="problem_dropped">連線已中斷，正在重新連線…</string>

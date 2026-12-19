@@ -118,6 +118,9 @@
     <string name="menu_rename_session">Rename session</string>
     <string name="menu_rename_pane">Rename pane</string>
     <string name="menu_close_pane">Close pane</string>
+    <string name="menu_copy_output">Copy output</string>
+    <string name="menu_share_output">Share output</string>
+    <string name="selection_share">Share</string>
     <string name="menu_kill_session">End session</string>
 
     <string name="pane_reading">Reading the screen…</string>
@@ -160,6 +163,9 @@
 
     <string name="toast_clipboard_empty">Clipboard is empty</string>
     <string name="toast_copied">Copied</string>
+    <string name="toast_output_copied">Copied the pane\'s output</string>
+    <string name="toast_output_copied_cut">Copied the newest part of the pane\'s output</string>
+    <string name="toast_output_empty">The pane has no output</string>
     <string name="problem_unreachable">Cannot reach %1$s. Check that Rex is running and the phone is on its network.</string>
     <string name="problem_timed_out">%1$s took the connection but did not answer.</string>
     <string name="problem_dropped">The connection dropped. Reconnecting…</string>

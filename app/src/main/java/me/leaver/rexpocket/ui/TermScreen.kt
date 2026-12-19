@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import android.os.Build
 import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
@@ -260,6 +261,31 @@ internal fun TermScreen(
         }
     }
 
+    /** The pane's whole output, screen and scrollback, on the clipboard: the menu's, the palette's and the selection's Copy output. */
+    fun copyOutput() {
+        onAct {
+            val out = paneText()
+            if (out.text.isBlank()) {
+                toast(context, context.getString(R.string.toast_output_empty))
+            } else {
+                clipboardSet(context, out.text)
+                // Android 13 and later say a copy was made themselves.
+                if (out.cut) {
+                    toast(context, context.getString(R.string.toast_output_copied_cut))
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    toast(context, context.getString(R.string.toast_output_copied))
+                }
+            }
+        }
+    }
+
+    fun shareOutput() {
+        onAct {
+            val out = paneText()
+            if (out.text.isBlank()) toast(context, context.getString(R.string.toast_output_empty)) else shareText(context, out.text)
+        }
+    }
+
     /** Sends a key with the modifiers the key row holds; the ones on for one key are then used up. */
     fun sendKeyPress(key: KeyPress, own: String = "") {
         val e = mods.event(key, own)
@@ -421,6 +447,9 @@ internal fun TermScreen(
                         },
                         onTyped = ::typed,
                         onLink = { link = it },
+                        onPaste = { pasteClipboard() },
+                        onShare = { shareText(context, it) },
+                        onCopyOutput = ::copyOutput,
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
                         onSession = { termSession = it },
                         onKeyboard = { keyboard = it },
@@ -607,6 +636,12 @@ internal fun TermScreen(
                     }
                 }
             }
+            if (focused != null) {
+                Group {
+                    SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy) { copyOutput() }
+                    SheetItem(stringResource(R.string.menu_share_output), icon = R.drawable.ic_share) { shareOutput() }
+                }
+            }
             if (view != null && tab != null) {
                 val activeTabTitle = tabTitle(view, tab, state).text
                 Group {
@@ -696,6 +731,10 @@ internal fun TermScreen(
                     ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
                 )
                 add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { pasteClipboard() })
+                if (focused != null) {
+                    add(PaletteCommand(termGroup, stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, keywords = "copy output terminal text scrollback clipboard") { copyOutput() })
+                    add(PaletteCommand(termGroup, stringResource(R.string.menu_share_output), icon = R.drawable.ic_share, keywords = "share output terminal text scrollback send") { shareOutput() })
+                }
                 if (upload?.running != true) {
                     add(PaletteCommand(termGroup, stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file, keywords = "attach upload file image") { filePicker.launch("*/*") })
                 }

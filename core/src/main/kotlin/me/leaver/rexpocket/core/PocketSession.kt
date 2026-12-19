@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.net.URISyntaxException
@@ -51,6 +52,9 @@ data class WorkingDirectory(val path: String, val home: String? = null) {
             return if (path == root || path.startsWith("$root/")) "~${path.removePrefix(root)}" else path
         }
 }
+
+/** A pane's output as text; [cut] when it was longer than asked for and only its newest part is here. */
+data class PaneText(val text: String, val cut: Boolean)
 
 data class PocketState(
     val phase: Phase = Phase.Idle,
@@ -855,6 +859,59 @@ class PocketSession(
                 .put("block_id", block)
                 .put("event", JSONObject().put("type", "paste").put("payload", JSONObject().put("text", text))),
         ).await()
+    }
+
+    /**
+     * The shown pane's output, screen and scrollback, as plain text with each line as the program
+     * wrote it (`format` with `trim` and `unwrap`). Rex hands a large one over in parts
+     * (`blob_read`); past [maxBytes] only the newest output is kept, from the start of a line.
+     */
+    suspend fun paneText(maxBytes: Int = MAX_TEXT_BYTES): PaneText {
+        val (sid, block) = requireBlock()
+        suspend fun call(method: String, args: JSONObject) = rpc(
+            "com.superlogical.terminal.$method",
+            JSONObject().put("session_id", sid).put("block_id", block).put("args", args),
+        )
+        val first = call(
+            "format",
+            JSONObject().put("format", "text").put("trim", true).put("unwrap", true).put("max_bytes", TEXT_PART_BYTES),
+        )
+        val head = first.optString("content").toByteArray()
+        val id = first.optLong("id")
+        if (id <= 0) return PaneText(String(head, Charsets.UTF_8), cut = false)
+        val total = first.optLong("total", -1)
+        val cut = total > maxBytes
+        val text = ByteArrayOutputStream()
+        var offset: Long
+        if (cut) {
+            // One byte early, to tell whether the newest output starts on a line.
+            offset = total - maxBytes - 1
+        } else {
+            text.write(head)
+            offset = head.size.toLong()
+        }
+        while (true) {
+            val part = call("blob_read", JSONObject().put("id", id).put("offset", offset).put("max_bytes", TEXT_PART_BYTES))
+            val data = part.optString("data").toByteArray()
+            text.write(data)
+            offset += data.size
+            if (part.optBoolean("eof", true) || data.isEmpty()) break
+        }
+        var bytes = text.toByteArray()
+        // Read from the middle, the first line may start part-way, even part-way through a character.
+        // A newline in the extra byte before the cut means the cut is on a line: that line is whole.
+        // When the newest output is one line longer than the limit, its end is kept instead, from
+        // the first whole character, so the pane never reads as empty.
+        if (cut) {
+            var start = bytes.indexOf('\n'.code.toByte()) + 1
+            if (start == 0 || start == bytes.size) {
+                start = 1
+                while (start < bytes.size && bytes[start].toInt() and 0xC0 == 0x80) start++
+            }
+            bytes = bytes.copyOfRange(start, bytes.size)
+        }
+        val out = String(bytes, Charsets.UTF_8)
+        return PaneText(out, cut)
     }
 
     suspend fun sendKey(
@@ -2184,6 +2241,15 @@ private const val SERVER_ACTION_TIMEOUT_MS = 360_000L
 
 /** Grace window after a server action finishes to follow a detached pane split (such as `leaf rex place`). */
 private const val ACTION_FOCUS_WINDOW_NS = 3_000_000_000L
+
+/**
+ * The most of a pane's output Copy output and Share output take: what a clip or a share can carry.
+ * Android parcels text as UTF-16, so this is at most 256 KiB of the ~1 MiB a Binder transaction holds.
+ */
+const val MAX_TEXT_BYTES = 128 * 1024
+
+/** How much of a pane's text one call reads: Rex's default for `blob_read`. */
+private const val TEXT_PART_BYTES = 48 * 1024
 
 private fun String.firstCodePoint(): Int =
     if (isEmpty()) 0 else codePointAt(0)

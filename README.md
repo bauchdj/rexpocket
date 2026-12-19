@@ -56,6 +56,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   away**, since it has every key on it. Paste and attach stay in the menu.
 - **Links.** Long-press a link a program printed, or one it set as a hyperlink, to open, copy or
   share it.
+- **Pane output.** ⋮ → Copy output or Share output takes the pane's screen and scrollback as text,
+  each line as the program wrote it. The menu over a text selection also shares it or pastes.
 - **Files and images.** Pick any file on the phone and send it to the pane you are looking at.
   Rex stores it on the computer and types its path itself, so a screenshot can go straight into an
   agent's prompt.
