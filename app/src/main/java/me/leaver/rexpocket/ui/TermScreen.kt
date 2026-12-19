@@ -2,7 +2,6 @@ package me.leaver.rexpocket.ui
 
 import android.os.Build
 import android.os.SystemClock
-import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +28,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,14 +38,17 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -59,6 +63,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,8 +87,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import me.leaver.rexpocket.terminal.TerminalLink
 import me.leaver.rexpocket.terminal.TerminalLinks
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -99,6 +102,7 @@ import me.leaver.rexpocket.core.ClosedPane
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
+import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.data.CtrlCKey
 import me.leaver.rexpocket.core.PanePlacement
@@ -222,7 +226,7 @@ internal fun TermScreen(
     keyBarWithKeyboard: Boolean = false,
     voiceTyping: Boolean = false,
     autocorrect: Boolean = true,
-    keyboardDoubleTap: Boolean = false,
+    gestures: GestureSettings = GestureSettings(),
     keyBarShift: Boolean = false,
     keyBarAlt: Boolean = false,
     keyBarCtrlC: CtrlCKey = CtrlCKey.Tap,
@@ -408,22 +412,23 @@ internal fun TermScreen(
             return
         }
         val target = keyboard ?: return
-        val imm = context.getSystemService(InputMethodManager::class.java)
         // Whether the keyboard is up, not whether the pane has focus: the IME can be showing while
         // focus sits in its own window, and then the same key must put it away.
-        val showing = ViewCompat.getRootWindowInsets(target)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-        if (showing) {
-            imm?.hideSoftInputFromWindow(target.windowToken, 0)
-            target.clearFocus()
-        } else {
-            target.showIme()
-        }
+        if (target.imeUp()) target.hideIme() else target.showIme()
     }
+
+    // Full screen is this screen's own: it survives a rotation, and is gone once the terminal is left.
+    var fullScreen by rememberSaveable { mutableStateOf(false) }
+    val toggleFullScreen = { fullScreen = TermChrome(fullScreen).toggled().fullScreen }
+    val chrome = TermChrome(fullScreen)
+    SystemBars(shown = chrome.systemBars)
 
     // Close compose input first on Back; otherwise leave the terminal.
     BackHandler(onBack = {
         if (composeOpen) composeOpen = false else onBack()
     })
+    // In full screen Back first brings the bars back: the later handler is the one asked first.
+    BackHandler(enabled = chrome.fullScreen) { chrome.back()?.let { fullScreen = it.fullScreen } }
 
     // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
     // session list does not come back with a keyboard over it.
@@ -444,7 +449,7 @@ internal fun TermScreen(
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
     // navigation bar covers the pane, and moving by more would hide rows off the top for nothing.
     val hardwareKeys = rememberHardwareKeyboard()
-    val dock = keyBarShown(hardwareKeys, keyBarWithKeyboard) && closed == null
+    val dock = chrome.keyBar(keyBarShown(hardwareKeys, keyBarWithKeyboard)) && closed == null
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
@@ -461,24 +466,37 @@ internal fun TermScreen(
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
         resizeOnKeyboard = resizeTerminalOnKeyboard,
     )
-    // The header and the pane row only step aside while the docked software keyboard is up and the
-    // pane resizes with it: a pane left at its own height (or without a key bar) keeps its chrome.
+    // The header and the pane row step aside in full screen, and while the docked software keyboard
+    // is up and the pane resizes with it: a pane left at its own height (or without a key bar) keeps
+    // its chrome.
     val chromeHidden = shouldHideTerminalChrome(
         resizeOnKeyboard = resizeTerminalOnKeyboard,
         imeVisible = imeUp,
         imeBottomPx = imeBottomPx,
         dock = dock,
+        fullScreen = chrome.fullScreen,
     )
 
-    Box(Modifier.fillMaxSize().background(Colors.terminal).statusBarsPadding().navigationBarsPadding()) {
+    // In full screen the phone's bars are hidden, so the pane reaches the edges; a swipe brings them
+    // over it for a moment without taking room. A camera cutout keeps the text out from under it at
+    // the sides, where it would hide the start of every line; at the top of a phone held upright it
+    // would cost a whole band of rows for a punch hole.
+    //
+    // The room for the bars follows full screen itself, not the bars' insets as last heard: Compose
+    // drops the insets sent while a bar animation is being prepared and takes them at its end only
+    // when it had a duration, so with animations off, or a bar that goes without one, the old insets
+    // stayed - a band at the bottom - until the keyboard sent new ones. The bars' sizes while hidden
+    // are known all along, so leaving full screen makes room for them at once too.
+    val cutout = if (chrome.fullScreen) WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal) else WindowInsets.displayCutout
+    val bars = if (chrome.fullScreen) Modifier else Modifier.windowInsetsPadding(systemBarsRoom())
+    Box(Modifier.fillMaxSize().background(Colors.terminal).then(bars).windowInsetsPadding(cutout)) {
         Column(
             Modifier.fillMaxSize()
                 .imePadding()
                 .padding(bottom = with(density) { bottomPx.toDp() }),
         ) {
-            // With the keyboard resizing the pane, the header steps aside while the keyboard is up:
-            // the terminal keeps the height a phone has none to spare of. It comes back when the
-            // keyboard does.
+            // In full screen, or with the keyboard resizing the pane, the header steps aside: the
+            // terminal keeps the height a phone has none to spare of. It comes back when they go.
             if (!chromeHidden) {
                 SessionTopBar(
                     state = state,
@@ -525,7 +543,9 @@ internal fun TermScreen(
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
                         autocorrect = autocorrect,
-                        keyboardDoubleTap = keyboardDoubleTap,
+                        gestures = gestures,
+                        fullScreen = chrome.fullScreen,
+                        onFullScreen = toggleFullScreen,
                         freezeGrid = freezeGrid,
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
@@ -573,6 +593,19 @@ internal fun TermScreen(
                 if (pinchHint && focused != null && sheet == null) {
                     PinchHint(onDismiss = onPinchHintSeen, modifier = Modifier.align(Alignment.BottomCenter))
                 }
+                // The way back out of full screen, always on screen while it is on: small, in the
+                // corner a video player uses, and over the pane rather than taking a row from it.
+                if (chrome.fullScreen) {
+                    RoundButton(
+                        R.drawable.ic_fullscreen_exit,
+                        stringResource(R.string.action_exit_full_screen),
+                        toggleFullScreen,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                        plate = Colors.key.copy(alpha = 0.85f),
+                        size = 36.dp,
+                        iconSize = 20.dp,
+                    )
+                }
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
@@ -616,7 +649,7 @@ internal fun TermScreen(
                             )
                         }
                     }
-                } else if (!showKeyBar && closed == null) {
+                } else if (!showKeyBar && !chromeHidden && closed == null) {
                     // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -746,6 +779,9 @@ internal fun TermScreen(
                     }
                 }
             }
+            Group {
+                SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen) { toggleFullScreen() }
+            }
             // The bar's keys are the only way to these while it is there; a hardware keyboard takes
             // the bar away for good, and then this card is that way.
             if (!dock) {
@@ -811,6 +847,7 @@ internal fun TermScreen(
                     })
                 }
                 add(PaletteCommand(termGroup, stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose, keywords = "compose message input") { toggleCompose() })
+                add(PaletteCommand(termGroup, stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, keywords = "full screen fullscreen immersive") { toggleFullScreen() })
                 add(
                     PaletteCommand(
                         termGroup,
@@ -1619,6 +1656,16 @@ private fun ClosedPaneNote(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun imeShown(): Boolean = WindowInsets.isImeVisible
+
+/**
+ * The room the phone's status and navigation bars take while they are shown: their sizes whether
+ * or not they are on screen this moment, which Android keeps up to date as they come and go. See
+ * the bars in TermScreen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun systemBarsRoom(): WindowInsets =
+    WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.navigationBarsIgnoringVisibility)
 
 /**
  * A tab's name, as the desktop's sidebar writes it. A tab someone named keeps its name; one left at

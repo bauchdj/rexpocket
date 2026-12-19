@@ -40,6 +40,7 @@ import me.leaver.rexpocket.BuildConfig
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
+import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.TailscaleMode
@@ -67,6 +68,7 @@ private enum class SettingsPage {
     Terminal,
     Keyboard,
     Security,
+    Controls,
     About,
 }
 
@@ -103,8 +105,8 @@ internal fun SettingsSheet(
     onVoiceTyping: (Boolean) -> Unit,
     autocorrect: Boolean,
     onAutocorrect: (Boolean) -> Unit,
-    keyboardDoubleTap: Boolean,
-    onKeyboardDoubleTap: (Boolean) -> Unit,
+    gestures: GestureSettings,
+    onGestures: (GestureSettings) -> Unit,
     keyBarShift: Boolean,
     keyBarAlt: Boolean,
     onKeyBarShift: (Boolean) -> Unit,
@@ -161,7 +163,9 @@ internal fun SettingsSheet(
         }
     }
 
-    BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
+    // Terminal controls opens from Keyboard, and goes back to it.
+    val back = if (page == SettingsPage.Controls) SettingsPage.Keyboard else SettingsPage.Root
+    BackHandler(enabled = page != SettingsPage.Root) { page = back }
 
     val builtIn = tailscale.mode == TailscaleMode.BuiltIn
     val joined = builtIn && tailscale.enabled && tailscaleStatus.backendState == "Running"
@@ -187,6 +191,7 @@ internal fun SettingsSheet(
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
         SettingsPage.Security -> stringResource(R.string.security_title)
+        SettingsPage.Controls -> stringResource(R.string.controls_title)
         SettingsPage.About -> stringResource(R.string.settings_group_about)
     }
 
@@ -202,7 +207,7 @@ internal fun SettingsSheet(
                 RoundButton(
                     R.drawable.ic_back,
                     stringResource(R.string.action_back),
-                    { page = SettingsPage.Root },
+                    { page = back },
                     plate = Colors.key,
                     size = 38.dp,
                     iconSize = 20.dp,
@@ -336,16 +341,13 @@ internal fun SettingsSheet(
                         )
                     }
                 }
-                val keyboardActivationLabel = stringResource(R.string.keyboard_activation_title)
-                if (keyboardActivationLabel.lowercase().contains(query)) {
+                val controlsLabel = stringResource(R.string.controls_title)
+                if (matchesControlsSearch(query, controlsLabel)) {
                     add {
                         CategoryNavRow(
-                            label = keyboardActivationLabel,
-                            icon = R.drawable.ic_keyboard,
-                            detail = stringResource(
-                                if (keyboardDoubleTap) R.string.keyboard_activation_double_tap else R.string.keyboard_activation_single_tap,
-                            ),
-                            onClick = { page = SettingsPage.Keyboard; search = "" },
+                            label = controlsLabel,
+                            icon = R.drawable.ic_touch,
+                            onClick = { page = SettingsPage.Controls; search = "" },
                         )
                     }
                 }
@@ -732,14 +734,10 @@ internal fun SettingsSheet(
                             keepOpen = true,
                             onClick = { onKeyBarCtrlC(keyBarCtrlC.next()) },
                         )
-                        SheetItem(
-                            label = stringResource(R.string.keyboard_activation_title),
+                        CategoryNavRow(
+                            label = stringResource(R.string.controls_title),
                             icon = R.drawable.ic_touch,
-                            detail = stringResource(
-                                if (keyboardDoubleTap) R.string.keyboard_activation_double_tap else R.string.keyboard_activation_single_tap,
-                            ),
-                            keepOpen = true,
-                            onClick = { onKeyboardDoubleTap(!keyboardDoubleTap) },
+                            onClick = { page = SettingsPage.Controls },
                         )
                     }
                 }
@@ -799,6 +797,7 @@ internal fun SettingsSheet(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+                SettingsPage.Controls -> TerminalControls(gestures, onGestures)
 
                 SettingsPage.About -> {
                     if (BuildConfig.SELF_UPDATE) {
@@ -994,6 +993,7 @@ private fun securityDetail(prefs: SecurityPrefs): String = listOfNotNull(
 
 private val VOICE_TYPING_KEYWORDS = listOf("gboard", "voice", "mic", "microphone", "dictation")
 private val AUTOCORRECT_KEYWORDS = listOf("autocorrect", "auto", "correct", "correction", "suggest", "suggestions", "keyboard")
+private val CONTROLS_KEYWORDS = listOf("gesture", "gestures", "tap", "double", "long", "press", "touch", "full", "screen", "fullscreen", "select", "time")
 private val SEARCH_WHITESPACE = Regex("\\s+")
 
 internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean =
@@ -1001,6 +1001,9 @@ internal fun matchesVoiceTypingSearch(query: String, label: String): Boolean =
 
 internal fun matchesAutocorrectSearch(query: String, label: String): Boolean =
     matchesKeywordSearch(query, label, AUTOCORRECT_KEYWORDS)
+
+internal fun matchesControlsSearch(query: String, label: String): Boolean =
+    matchesKeywordSearch(query, label, CONTROLS_KEYWORDS)
 
 private fun matchesKeywordSearch(query: String, label: String, keywords: List<String>): Boolean {
     val loweredLabel = label.lowercase()

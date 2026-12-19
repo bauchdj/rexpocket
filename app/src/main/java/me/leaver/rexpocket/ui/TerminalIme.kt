@@ -14,6 +14,8 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.annotation.RequiresApi
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import me.leaver.rexpocket.terminal.TerminalView
 
 /**
@@ -74,6 +76,17 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         requestFocus()
         raise()
     }
+
+    /** Puts the keyboard away again, and with it any request [showIme] still has pending. */
+    fun hideIme() {
+        requestedUntil = 0L
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+        clearFocus()
+    }
+
+    /** Whether the screen keyboard is up over this window right now. */
+    fun imeUp(): Boolean =
+        ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     /** Whether the keyboard may autocorrect terminal input. */
     fun setAutocorrect(enabled: Boolean) {

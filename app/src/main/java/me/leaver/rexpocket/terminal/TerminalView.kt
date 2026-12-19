@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.ActionMode
@@ -20,9 +22,13 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.OverScroller
 import androidx.core.view.ViewCompat
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.Gesture
+import me.leaver.rexpocket.core.TapGestures
+import me.leaver.rexpocket.core.TapTiming
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -131,11 +137,36 @@ internal class TerminalView(context: Context) : View(context) {
      */
     var onCopyOutput: (() -> Unit)? = null
 
-    /** A single tap when the keyboard activation setting uses single-tap mode. */
+    /** A single tap that was not the start of anything else. */
     var onTap: (() -> Unit)? = null
-    /** A double tap when the keyboard activation setting uses double-tap mode. */
-    var onDoubleTap: (() -> Unit)? = null
 
+    /**
+     * A second tap soon after a first, in the same place; true when the first one already went out
+     * as a tap, which it does unless [gestureTiming] waits for a second. Null, the default, leaves
+     * every tap a tap, at once.
+     */
+    var onDoubleTap: ((firstTapActed: Boolean) -> Unit)? = null
+        set(value) {
+            field = value
+            applyTiming()
+        }
+
+    /**
+     * A press held still, when it is not to select: a link under the finger is still offered first.
+     * Null, the default, selects the word under it.
+     */
+    var onLongPress: (() -> Unit)? = null
+
+    /**
+     * How taps, double taps and long presses are told apart: the person's times, or the phone's.
+     * Its double taps count only while [onDoubleTap] listens for them.
+     */
+    var gestureTiming: TapTiming = systemTiming()
+        set(value) {
+            if (field == value) return
+            field = value
+            applyTiming()
+        }
 
     /** A horizontal swipe; true when it went towards the next pane. */
     var onSwipe: ((forward: Boolean) -> Unit)? = null
@@ -205,6 +236,70 @@ internal class TerminalView(context: Context) : View(context) {
 
     private enum class Axis { None, Vertical, Horizontal }
 
+    /**
+     * Taps, double taps and long presses, told apart by [TapGestures] from the touches and the
+     * time; the detector below keeps drags and flings. A double tap acts when its second finger
+     * lifts, so a second press held becomes a long press and one that moves is a drag.
+     */
+    private val taps = TapGestures()
+
+    /** True after a long press until the finger lifts: the rest of that touch is not a drag. */
+    private var longPressed = false
+
+    /**
+     * The main thread's handler, not the view's own post: a view not yet in a window holds what is
+     * posted to it until it is, and a gesture's time must pass whether or not it is.
+     */
+    private val tapClock = Handler(Looper.getMainLooper())
+
+    private val tapTimer = Runnable {
+        dispatch(taps.timer(SystemClock.uptimeMillis()))
+        scheduleTaps()
+    }
+
+    private fun systemTiming(): TapTiming {
+        val config = ViewConfiguration.get(context)
+        return TapTiming(
+            doubleTapMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
+            longPressMs = ViewConfiguration.getLongPressTimeout().toLong(),
+            touchSlop = config.scaledTouchSlop.toFloat(),
+            doubleTapSlop = config.scaledDoubleTapSlop.toFloat(),
+        )
+    }
+
+    private fun applyTiming() {
+        taps.timing = gestureTiming.copy(doubleTaps = gestureTiming.doubleTaps && onDoubleTap != null)
+    }
+
+    private fun scheduleTaps() {
+        tapClock.removeCallbacks(tapTimer)
+        val at = taps.deadline ?: return
+        tapClock.postDelayed(tapTimer, (at - SystemClock.uptimeMillis() + 1).coerceAtLeast(0))
+    }
+
+    private fun dispatch(gestures: List<Gesture>) {
+        for (gesture in gestures) {
+            when (gesture) {
+                is Gesture.Tap -> {
+                    val frame = currentFrame()
+                    val active = session
+                    // A program that reads the mouse gets its click, whatever the tap does for the app.
+                    if (frame != null && active != null && frame.mouseTracking && frame.atBottom) {
+                        val (column, row) = cellAt(gesture.x, gesture.y)
+                        beforeTerminalGesture?.invoke()
+                        active.sendRaw(active.encodeClick(column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
+                    }
+                    onTap?.invoke()
+                }
+                is Gesture.DoubleTap -> onDoubleTap?.invoke(gesture.firstTapActed)
+                is Gesture.LongPress -> {
+                    longPressed = true
+                    longPress(gesture.x, gesture.y)
+                }
+            }
+        }
+    }
+
     private val gestures = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
@@ -234,27 +329,12 @@ internal class TerminalView(context: Context) : View(context) {
                 postInvalidateOnAnimation()
                 return true
             }
-
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                val frame = currentFrame()
-                val active = session
-                if (frame != null && active != null && frame.mouseTracking && frame.atBottom) {
-                    val (column, row) = cellAt(e.x, e.y)
-                    beforeTerminalGesture?.invoke()
-                    active.sendRaw(active.encodeClick(column, row, cellWidth.roundToInt(), cellHeight.roundToInt()))
-                }
-                onTap?.invoke()
-                return true
-            }
-
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                onDoubleTap?.invoke()
-                return true
-            }
-
-            override fun onLongPress(e: MotionEvent) = longPress(e)
         },
-    )
+    ).apply {
+        // Taps, double taps and long presses are TapGestures' own, with the person's times.
+        setOnDoubleTapListener(null)
+        setIsLongpressEnabled(false)
+    }
 
     /**
      * The size a pinch in progress is at, in sp, or 0 with none. While the fingers move the last
@@ -305,6 +385,7 @@ internal class TerminalView(context: Context) : View(context) {
         isFocusable = false
         isFocusableInTouchMode = false
         isLongClickable = true
+        applyTiming()
         measureFont()
         // TalkBack reads the pane line by line, and the output that comes while it listens there.
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -817,6 +898,7 @@ internal class TerminalView(context: Context) : View(context) {
         touchX = event.x
         touchY = event.y
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            longPressed = false
             downX = event.x
             downY = event.y
             val (column, row) = cellAt(event.x, event.y)
@@ -826,10 +908,22 @@ internal class TerminalView(context: Context) : View(context) {
             parent?.requestDisallowInterceptTouchEvent(true)
         }
         pinch.onTouchEvent(event)
+        // Timed by the clock the timer runs on, not the event's own stamp, which a test or an
+        // injected event may take from another clock.
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> dispatch(taps.down(SystemClock.uptimeMillis(), event.x, event.y))
+            MotionEvent.ACTION_MOVE -> dispatch(taps.move(SystemClock.uptimeMillis(), event.x, event.y))
+            MotionEvent.ACTION_UP -> dispatch(taps.up(SystemClock.uptimeMillis(), event.x, event.y))
+            else -> taps.cancel()
+        }
+        scheduleTaps()
         if (pinch.isInProgress) {
             axis = Axis.None
+            taps.cancel()
             return true
         }
+        // A long press that offered a link or acted is the whole of its touch: no drag after it.
+        if (longPressed) return true
         val consumed = gestures.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP && axis == Axis.Horizontal) {
             val dx = event.x - downX
@@ -839,18 +933,28 @@ internal class TerminalView(context: Context) : View(context) {
         return consumed || super.onTouchEvent(event)
     }
 
-    private fun longPress(e: MotionEvent) {
-        val active = session ?: return
-        val frame = currentFrame() ?: return
-        val (column, row) = cellAt(e.x, e.y)
-        // An agent prints links and document paths it wants opened: offer them rather than word selection.
-        val url = active.hyperlinkAt(column, row)?.let(TerminalLinks::hyperlinkTarget)
-            ?: TerminalLinks.targetAt(frame, column, row)
+    private fun longPress(x: Float, y: Float) {
+        val active = session
+        val frame = currentFrame()
+        val (column, row) = cellAt(x, y)
+        // An agent prints links and document paths it wants opened: offer them rather than word
+        // selection, whatever a long press is set to do.
+        val url = if (active != null && frame != null) {
+            active.hyperlinkAt(column, row)?.let(TerminalLinks::hyperlinkTarget)
+                ?: TerminalLinks.targetAt(frame, column, row)
+        } else {
+            null
+        }
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (url != null) {
             onLink?.invoke(url)
             return
         }
+        onLongPress?.let {
+            it()
+            return
+        }
+        if (active == null || frame == null) return
         selection = TerminalSelection(frame, column, row).also { it.word() }
         // The finger that held the press carries on, and it moves the end of the word it selected.
         selectionDrag = true
@@ -966,6 +1070,8 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        tapClock.removeCallbacks(tapTimer)
+        taps.cancel()
         clearSelection()
         dropBitmaps()
         scroller.abortAnimation()

@@ -162,6 +162,10 @@ transport works is described in [docs/design/ssh-hosts.md](docs/design/ssh-hosts
    - Tap the pane to type. Drag to scroll back, pinch to change the font size, long-press to
      select, or long-press a link to open it. A pinch sizes that tab only; **⋮ → Text size** steps
      it with − and + and resets it, and Settings → Terminal sets the size new tabs start at.
+   - For more room, double-tap the pane or choose Full screen in the menu: the top bar, the key bar and
+     the phone's status and navigation bars go away (swipe from the edge to see the phone's bars for a
+     moment). The corner button, another double tap or Back brings them back. Settings › Keyboard ›
+     Terminal controls sets what a tap, a double tap and a long press do, and how long each takes.
    - Scroll the wide pill to reach more keys. Tap a modifier for the next key, twice quickly to lock it, and
      once again to release it. Hold Return for Shift+Enter. Hold `ctrl` and slide to a chord, or hold `Tab` and
      slide to `S-Tab`, `C-Tab` or `C-S-Tab`. Locked Shift applies to all repeated arrows; one-shot Shift applies only to the first.
