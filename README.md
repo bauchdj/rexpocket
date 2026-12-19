@@ -72,6 +72,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is
   reachable by its MagicDNS name or `100.x` address without taking the phone's VPN slot.
+- **Netbird instead of Tailscale.** A build made with `-Prexpocket.netbird=true` can also run its own
+  Netbird node, joined with a setup key from the Netbird dashboard (Netbird Cloud or a management
+  server of your own), so a host is reachable by its `host.netbird.cloud` name or `100.x` address.
+  Settings › General › Tailscale offers the choice; the default build has only Tailscale.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
@@ -188,6 +192,11 @@ you can read it before you send it.
   network, around a proxy VPN such as Clash when the VPN allows apps to bypass it, so a direct
   path can form. The home screen shows the path to each tailnet host - direct, peer relay or
   DERP - with its round trip; tap it to measure again.
+- **Netbird.** Netbird's embeddable client, the `netbird` package of the `tailnet/` module, runs the
+  same way, behind the same loopback SOCKS5 proxy. It adds about 30 MB to the APK, so it is built
+  only with `REXPOCKET_NETBIRD=1 tools/build-tailnet.sh` (Gradle runs it for
+  `-Prexpocket.netbird=true`), into `app/libs/tailnet-netbird.aar`, and the default library is
+  unchanged.
 
 ### A faster tailnet path
 

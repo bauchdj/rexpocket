@@ -40,6 +40,14 @@ class TailnetPathTest {
     }
 
     @Test
+    fun aNetbirdRelayIsNamedByItsServer() {
+        assertEquals(
+            TailnetPath.Relay("rels://relay.example.com:443", 61.5),
+            TailnetPath.from(61.5, "", "", 0, "", null, relayServer = "rels://relay.example.com:443"),
+        )
+    }
+
+    @Test
     fun anErrorWinsOverEverythingElse() {
         assertEquals(
             TailnetPath.Unreachable("timeout"),

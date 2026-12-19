@@ -61,6 +61,14 @@ class TailnetPathParseTest {
     }
 
     @Test
+    fun aNetbirdPingReadsItsRelayServer() {
+        assertEquals(
+            TailnetPath.Relay("rels://relay.example.com:443", 61.5),
+            parseTailnetPath("""{"latencyMs":61.5,"endpoint":"","peerRelay":"","derpRegionId":0,"derpRegionCode":"","relayServer":"rels://relay.example.com:443","error":""}"""),
+        )
+    }
+
+    @Test
     fun aPingWithAnErrorIsUnreachable() {
         assertEquals(
             TailnetPath.Unreachable("no answer"),
