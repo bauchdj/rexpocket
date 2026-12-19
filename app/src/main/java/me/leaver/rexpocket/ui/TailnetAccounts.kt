@@ -83,6 +83,10 @@ internal fun TailnetAccountDialog(backend: TailnetBackend, usage: TailnetUsage, 
 /** The labels of [hosts], as a sentence part. */
 internal fun hostNames(hosts: List<SavedHost>): String = hosts.joinToString(", ") { it.label.ifBlank { it.host } }
 
+/** A tailnet's name where it is told apart from others: the backend's, and the account's once there are several. */
+internal fun tailnetLabel(network: String, account: String, accounts: Int): String =
+    if (accounts > 1 && account != network) "$network · $account" else network
+
 @Composable
 private fun AccountDialog(account: TailnetProfile, active: Boolean, usage: TailnetUsage, ops: TailnetAccountOps, onDismiss: () -> Unit) {
     var name by remember(account.id) { mutableStateOf(account.name) }

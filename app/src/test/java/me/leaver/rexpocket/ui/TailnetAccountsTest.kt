@@ -35,4 +35,10 @@ class TailnetAccountsTest {
     @Test fun `hosts are named by label, or by address without one`() {
         assertEquals("studio, studio.example", hostNames(listOf(host("work"), host("work", label = ""))))
     }
+
+    @Test fun `a tailnet is told apart by its account once there are several`() {
+        assertEquals("Tailscale", tailnetLabel("Tailscale", "Home", 1))
+        assertEquals("Tailscale · Work", tailnetLabel("Tailscale", "Work", 2))
+        assertEquals("Tailscale", tailnetLabel("Tailscale", "Tailscale", 2))
+    }
 }

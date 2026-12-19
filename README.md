@@ -141,6 +141,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   own sign-in, and a host can say which account it is on; connecting a host on another account
   switches to it, with an Undo. Leave tailnet asks first, and can forget the sign-in too, so joining
   again asks for one.
+- **Quick Settings tiles.** Add a tile from the tailnet's sheet and connect or disconnect the tailnet
+  from Quick Settings: the tile shows its state, a tap on one that needs a sign-in opens the app, one
+  that hosts use asks first, and a long press opens its sheet. The app has a pool of three tiles,
+  each bound to what you pick.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection
