@@ -102,6 +102,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   name, the port, the SSH host key and sign-in, Rex and its API revision - says in plain words
   which step failed and what to do, and offers to trust a new SSH host key for the test. Nothing is
   saved until Save.
+- **Hosts from a link.** `rexpocket://add?addr=<address>&name=<name>`, tapped in a message or read
+  from a QR code by the phone's camera app, opens Add host filled in. The link holds an address and
+  a name, never a password or a key, and nothing is saved until you tap Save. `tools/host-link.sh`
+  prints one, and its QR code when `qrencode` is installed.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:
