@@ -88,6 +88,7 @@ internal fun SettingsSheet(
     hostStates: Map<String, PocketState>,
     onAddHost: () -> Unit,
     onImportHosts: () -> Unit,
+    onBackup: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
     tailscale: TailscaleSettings,
     tailscaleStatus: TailscaleStatus,
@@ -425,6 +426,11 @@ internal fun SettingsSheet(
                         )
                     }
                 }
+                val backupLabel = stringResource(R.string.backup_title)
+                val backupGroupLabel = stringResource(R.string.settings_group_backup)
+                if (backupLabel.lowercase().contains(query) || backupGroupLabel.lowercase().contains(query)) {
+                    add { SheetItem(backupLabel, icon = R.drawable.ic_lock, onClick = onBackup) }
+                }
             }
             if (matches.isEmpty()) {
                 Text(
@@ -517,6 +523,13 @@ internal fun SettingsSheet(
                                 onClick = { page = SettingsPage.Background },
                             )
                         }
+                    }
+                    Group(stringResource(R.string.settings_group_backup)) {
+                        SheetItem(
+                            label = stringResource(R.string.backup_title),
+                            icon = R.drawable.ic_lock,
+                            onClick = onBackup,
+                        )
                     }
                 }
 
@@ -1127,10 +1140,10 @@ private fun CategoryNavRow(
 }
 
 @Composable
-private fun TextSize.label(): String =
+internal fun TextSize.label(): String =
     if (this == TextSize.System) stringResource(R.string.design_system) else "${(scale * 100).roundToInt()}%"
 
-private val DesignMode.label: Int
+internal val DesignMode.label: Int
     get() = when (this) {
         DesignMode.System -> R.string.design_system
         DesignMode.Light -> R.string.design_light
@@ -1144,7 +1157,7 @@ private val DesignMode.mark: Int
         DesignMode.Dark -> R.drawable.ic_dark_mode
     }
 
-private val TerminalThemePreset.label: Int
+internal val TerminalThemePreset.label: Int
     get() = when (this) {
         TerminalThemePreset.Auto -> R.string.theme_auto
         TerminalThemePreset.MerinoLight -> R.string.theme_merino_light
@@ -1162,7 +1175,7 @@ private val ClipboardReadPolicy.label: Int
         ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }
 
-private fun lockAfterLabel(seconds: Int): Int = when (seconds) {
+internal fun lockAfterLabel(seconds: Int): Int = when (seconds) {
     0 -> R.string.security_wait_now
     60 -> R.string.security_wait_1m
     300 -> R.string.security_wait_5m

@@ -19,6 +19,7 @@ import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.core.AlertPrefs
+import me.leaver.rexpocket.core.Appearance
 import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.HostLink
@@ -625,12 +626,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * Import hosts and Export hosts. Its changes reach the connections as a saved host's do: a new or
      * changed host connects again (or stays stopped when its monitoring is off).
      */
-    val hostImport = HostImporter(
+    val hostImport: HostImporter = HostImporter(
         app = app,
         store = store,
         scope = viewModelScope,
         onChanged = ::hostsImported,
         rexHosts = { id -> connections[id]?.session?.hostList() },
+        toBackupFile = { settingsBackup.readUri(it) },
+        toBackupText = { settingsBackup.readText(it) },
     )
 
     private fun hostsImported() {
@@ -641,6 +644,75 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             if (connections.wanted(it.id)) restartConnection(it) else connections.stop(it.id)
         }
         updateWatchNotification()
+    }
+
+    /**
+     * Settings › Backup: the settings and hosts to one file, and such a file back. Its hosts reach the
+     * connections as Import hosts' do; its settings are written through the setters the settings
+     * pages use.
+     */
+    val settingsBackup: SettingsBackupper = SettingsBackupper(
+        app = app,
+        store = store,
+        scope = viewModelScope,
+        read = ::phoneSettings,
+        write = ::writeSettings,
+        onHostsChanged = ::hostsImported,
+        showKeys = hostImport::showKeys,
+        hostList = hostImport,
+        backgroundMode = { Alerts.enabled.value },
+    )
+
+    private fun phoneSettings() = PhoneSettings(
+        appearance = Appearance(designMode.value.toBackup(), terminalThemePreset.value.toBackup(), textSize.value.toBackup()),
+        terminalPreset = terminalThemePreset.value,
+        fontScale = fontScale.value,
+        alertPrefs = alertPrefs.value,
+        backgroundMode = Alerts.enabled.value,
+        filter = homeFilter.value,
+        activity = activityPrefs.value,
+        background = background.value,
+        terminalFont = terminalFont.value.selected,
+        keyBarAlways = keyBar.value,
+        ctrlC = keyBarCtrlC.value,
+        keyArrangement = keyArrangement.value,
+        gestures = gestures.value,
+        security = security.value,
+    )
+
+    /** Lays an import's settings on the phone, each through the setter its own page uses; false when background alerts could not be turned on. */
+    private fun writeSettings(w: SettingsWrite): Boolean {
+        w.appearance?.let { a ->
+            setDesignMode(a.app.toDesign())
+            setTextSize(a.text.toTextSize())
+            // The terminal's colours are themes here: a theme already dark (or light) as the file says stays.
+            if (a.terminal != terminalThemePreset.value.toBackup()) setTerminalThemePreset(a.terminal.toPreset())
+        }
+        w.fontScale?.let(::setFont)
+        w.alertPrefs?.let(::setAlertPrefs)
+        w.filter?.let(::setHomeFilter)
+        if (w.activityBySession != null || w.activityIncludeIdle != null) {
+            val now = activityPrefs.value
+            setActivityPrefs(ActivityPrefs(w.activityBySession ?: now.bySession, w.activityIncludeIdle ?: now.includeIdle))
+        }
+        w.background.forEach { (id, b) -> connections.setBackground(id, b) }
+        w.keyBarAlways?.let(::setKeyBar)
+        w.ctrlC?.let(::setKeyBarCtrlC)
+        w.keyArrangement?.let(::setKeyArrangement)
+        w.gestures?.let(::setGestures)
+        // Downloaded first when it is not on the phone yet; the font page shows how it goes.
+        w.terminalFont?.let { if (it != terminalFont.value.selected) selectTerminalFont(it) }
+        w.security?.let { next ->
+            // The lock needs the phone's own screen lock to ask for: without one it stays off.
+            val lock = next.lock && AppLockGate.deviceSecure(getApplication())
+            if (next.lock && !lock) toast(getApplication(), getApplication<Application>().getString(R.string.security_backup_lock_not_on))
+            setSecurity(next.copy(lock = lock))
+        }
+        val on = w.backgroundMode ?: return true
+        if (on == Alerts.enabled.value) return true
+        if (on && !Alerts.allowed(getApplication())) return false
+        setAlerts(on)
+        return true
     }
 
     /** Confirm only the key of the host whose dialog was displayed. */

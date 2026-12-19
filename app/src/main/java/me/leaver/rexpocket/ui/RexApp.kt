@@ -117,12 +117,14 @@ fun RexPocketApp(model: RexViewModel) {
         val link = hostLink ?: return@LaunchedEffect
         settingsOpen = false
         model.hostImport.close()
+        model.settingsBackup.close()
         editingHost = null
         linkedHost = link
         creatingHost = true
         model.hostLinkShown()
     }
     val hostImportStep by model.hostImport.step.collectAsState()
+    val backupStep by model.settingsBackup.step.collectAsState()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
@@ -405,6 +407,7 @@ fun RexPocketApp(model: RexViewModel) {
             val connected = hosts.filter { hostStates[it.id]?.phase == Phase.Live }
             HostImportSheet(step, connected, model.hostImport)
         }
+        backupStep?.let { step -> SettingsBackupSheet(step, model.settingsBackup) }
         if (settingsOpen) {
             SettingsSheet(
                 hosts = hosts,
@@ -416,6 +419,10 @@ fun RexPocketApp(model: RexViewModel) {
                 onImportHosts = {
                     settingsOpen = false
                     model.hostImport.open()
+                },
+                onBackup = {
+                    settingsOpen = false
+                    model.settingsBackup.open()
                 },
                 onEditHost = { host ->
                     settingsOpen = false

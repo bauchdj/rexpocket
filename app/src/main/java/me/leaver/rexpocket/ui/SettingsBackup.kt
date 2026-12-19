@@ -1,0 +1,1053 @@
+package me.leaver.rexpocket.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.AlertPrefs
+import me.leaver.rexpocket.core.AppTextSize
+import me.leaver.rexpocket.core.AppTheme
+import me.leaver.rexpocket.core.Appearance
+import me.leaver.rexpocket.core.BackgroundHosts
+import me.leaver.rexpocket.core.BackgroundKeep
+import me.leaver.rexpocket.core.BackupCrypto
+import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.CurrentSettings
+import me.leaver.rexpocket.core.GeneratedKey
+import me.leaver.rexpocket.core.GestureSettings
+import me.leaver.rexpocket.core.HomePrefs
+import me.leaver.rexpocket.core.HostBackground
+import me.leaver.rexpocket.core.HostImportParse
+import me.leaver.rexpocket.core.HostImportPlan
+import me.leaver.rexpocket.core.HostListFormat
+import me.leaver.rexpocket.core.HostSecret
+import me.leaver.rexpocket.core.ImportPlan
+import me.leaver.rexpocket.core.ImportProblem
+import me.leaver.rexpocket.core.ImportStatus
+import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyBarPrefs
+import me.leaver.rexpocket.core.NotRestored
+import me.leaver.rexpocket.core.OpenedSecrets
+import me.leaver.rexpocket.core.PublicKeyList
+import me.leaver.rexpocket.core.SecurityPrefs
+import me.leaver.rexpocket.core.SettingChange
+import me.leaver.rexpocket.core.SettingKey
+import me.leaver.rexpocket.core.SettingsBackup
+import me.leaver.rexpocket.core.SettingsExport
+import me.leaver.rexpocket.core.SettingsFormat
+import me.leaver.rexpocket.core.SettingsParse
+import me.leaver.rexpocket.core.SettingsProblem
+import me.leaver.rexpocket.core.SettingsSnapshot
+import me.leaver.rexpocket.core.SshKeys
+import me.leaver.rexpocket.core.TerminalColors
+import me.leaver.rexpocket.core.WrongPassphraseException
+import me.leaver.rexpocket.core.applyTo
+import me.leaver.rexpocket.core.credentialsFor
+import me.leaver.rexpocket.core.inFileOrder
+import me.leaver.rexpocket.core.overwritableHosts
+import me.leaver.rexpocket.core.settingChanges
+import me.leaver.rexpocket.data.DesignMode
+import me.leaver.rexpocket.data.FontCatalog
+import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.data.SYSTEM_FONT
+import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.data.TerminalThemePreset
+import me.leaver.rexpocket.data.TextSize
+import me.leaver.rexpocket.diagnostics.Diagnostics
+
+/** The app's design, as a backup names it: the same three choices. */
+internal fun DesignMode.toBackup(): AppTheme = when (this) {
+    DesignMode.System -> AppTheme.System
+    DesignMode.Light -> AppTheme.Light
+    DesignMode.Dark -> AppTheme.Dark
+}
+
+internal fun AppTheme.toDesign(): DesignMode = when (this) {
+    AppTheme.System -> DesignMode.System
+    AppTheme.Light -> DesignMode.Light
+    AppTheme.Dark -> DesignMode.Dark
+}
+
+internal fun TextSize.toBackup(): AppTextSize = when (this) {
+    TextSize.System -> AppTextSize.System
+    TextSize.Percent85 -> AppTextSize.Smaller
+    TextSize.Percent115 -> AppTextSize.Larger
+    TextSize.Percent130 -> AppTextSize.Large
+    TextSize.Percent150 -> AppTextSize.Largest
+}
+
+internal fun AppTextSize.toTextSize(): TextSize = when (this) {
+    AppTextSize.System -> TextSize.System
+    AppTextSize.Smaller -> TextSize.Percent85
+    AppTextSize.Larger -> TextSize.Percent115
+    AppTextSize.Large -> TextSize.Percent130
+    AppTextSize.Largest -> TextSize.Percent150
+}
+
+/**
+ * The terminal's colours as a backup names them: the app's own, always dark, or always light. This
+ * build's themes are named presets, so each dark one is "dark" and each light one "light".
+ */
+internal fun TerminalThemePreset.toBackup(): TerminalColors = when (this) {
+    TerminalThemePreset.Auto -> TerminalColors.MatchApp
+    TerminalThemePreset.MerinoLight, TerminalThemePreset.SolarizedLight -> TerminalColors.Light
+    TerminalThemePreset.SlateDark, TerminalThemePreset.PureBlack, TerminalThemePreset.TokyoNight, TerminalThemePreset.CatppuccinMocha ->
+        TerminalColors.Dark
+}
+
+/** The preset an import sets for a backup's terminal colours: Auto, the plain dark theme, or the plain light one. */
+internal fun TerminalColors.toPreset(): TerminalThemePreset = when (this) {
+    TerminalColors.MatchApp -> TerminalThemePreset.Auto
+    TerminalColors.Dark -> TerminalThemePreset.SlateDark
+    TerminalColors.Light -> TerminalThemePreset.MerinoLight
+}
+
+/** The phone's settings, as the view model holds them: what a backup is made of and laid onto. */
+data class PhoneSettings(
+    val appearance: Appearance,
+    /** The theme preset behind [Appearance.terminal], which names only dark, light or the app's. */
+    val terminalPreset: TerminalThemePreset,
+    val fontScale: Float,
+    val alertPrefs: AlertPrefs,
+    val backgroundMode: Boolean,
+    val filter: HomeFilter,
+    val activity: ActivityPrefs,
+    val background: BackgroundHosts,
+    val terminalFont: String = SYSTEM_FONT,
+    val keyBarAlways: Boolean = false,
+    val ctrlC: CtrlCKey = CtrlCKey.Tap,
+    val keyArrangement: KeyArrangement = KeyArrangement(),
+    val gestures: GestureSettings = GestureSettings(),
+    val security: SecurityPrefs = SecurityPrefs(),
+)
+
+/** What an import writes beside the hosts; null leaves a setting as it is. Hosts by id. */
+data class SettingsWrite(
+    val appearance: Appearance? = null,
+    val fontScale: Float? = null,
+    val alertPrefs: AlertPrefs? = null,
+    val backgroundMode: Boolean? = null,
+    val filter: HomeFilter? = null,
+    val activityBySession: Boolean? = null,
+    val activityIncludeIdle: Boolean? = null,
+    val background: Map<String, HostBackground> = emptyMap(),
+    /** A font of this version's list: applied, downloading it first when it is not on the phone. */
+    val terminalFont: String? = null,
+    val keyBarAlways: Boolean? = null,
+    val ctrlC: CtrlCKey? = null,
+    val keyArrangement: KeyArrangement? = null,
+    val gestures: GestureSettings? = null,
+    val security: SecurityPrefs? = null,
+)
+
+/** The sealed credentials of the file being imported. */
+sealed interface BackupSecrets {
+    data object None : BackupSecrets
+
+    /** Not opened yet; [wrong] after a passphrase that did not open them. */
+    data class Locked(val hosts: Int, val wrong: Boolean = false, val opening: Boolean = false) : BackupSecrets
+    data class Opened(val hosts: Map<String, HostSecret>) : BackupSecrets
+}
+
+sealed interface BackupStep {
+    /** Export and import; [problem] is why the last file could not be imported. */
+    data class Menu(
+        val includeKeys: Boolean = false,
+        val busy: Boolean = false,
+        val problem: SettingsProblem? = null,
+        /** The hosts a last import gave a new key because the file's sealed keys were left sealed: the same file can still unlock them. */
+        val retryHosts: List<String> = emptyList(),
+        val exported: SettingsExport? = null,
+        /** A file built to share, waiting for the sheet to hand it to the share sheet. */
+        val share: String? = null,
+        val failed: Boolean = false,
+    ) : BackupStep
+
+    data class Preview(
+        val backup: SettingsBackup,
+        val plan: ImportPlan,
+        val changes: List<SettingChange>,
+        val confirmed: Set<String> = emptySet(),
+        val secrets: BackupSecrets = BackupSecrets.None,
+        /**
+         * The saved hosts whose sign-in the file replaces, by id: ticked by the person, or a key an
+         * earlier import made for lack of the file's sealed keys (the same file, unlocked now, gives the real one).
+         */
+        val replaceKeys: Set<String> = emptySet(),
+        /** The saved hosts with a sign-in of their own that the unlocked file would overwrite: offered, never done unticked. */
+        val overwritable: List<OverwriteKey> = emptyList(),
+        /** The person's explicit choice to import without the file's sealed SSH keys, not unlocking them. */
+        val skipSealed: Boolean = false,
+        /** The passphrase dialog is open: it opens by itself on a file with a sealed box, and again from Unlock. */
+        val asking: Boolean = false,
+    ) : BackupStep {
+        /**
+         * The file has a sealed box (whatever its header counts say) and the person has neither
+         * unlocked it nor chosen to go without: the import waits for that choice, and never skips it by default.
+         */
+        val needsChoice: Boolean get() = secrets is BackupSecrets.Locked && !skipSealed
+    }
+}
+
+/** A saved host whose own sign-in the unlocked file would overwrite. */
+data class OverwriteKey(val id: String, val name: String)
+
+/**
+ * Settings › Backup: every setting and host to one `rexpocket-settings/1` file, and such a file
+ * back onto the phone - read and checked whole, shown as what changes, applied on one confirm. Its
+ * hosts take Import hosts' plan and trust rules; nothing is ever removed. The parts of a file this
+ * build has no setting for are named in the preview and left out.
+ */
+class SettingsBackupper(
+    private val app: Application,
+    private val store: HostStore,
+    private val scope: CoroutineScope,
+    private val read: () -> PhoneSettings,
+    /** Writes the settings; returns false when background mode could not be turned on (no permission). */
+    private val write: (SettingsWrite) -> Boolean,
+    private val onHostsChanged: () -> Unit,
+    /** Opens the new keys' page of Import hosts. */
+    private val showKeys: (HostImportStep.Keys) -> Unit,
+    /** Import hosts, for a plain host list chosen here: it has no settings and no keys, and goes where it can be read. */
+    private val hostList: HostImporter,
+    /** The background mode switch, read now: it lives outside the store. */
+    private val backgroundMode: () -> Boolean,
+) {
+    private val _step = MutableStateFlow<BackupStep?>(null)
+    val step: StateFlow<BackupStep?> = _step
+
+    fun open() {
+        _step.value = BackupStep.Menu()
+        scope.launch {
+            val retry = withContext(Dispatchers.IO) { retryHosts() }
+            (_step.value as? BackupStep.Menu)?.let { _step.value = it.copy(retryHosts = retry) }
+        }
+    }
+
+    /** The saved hosts whose key was made by an import that left the file's sealed keys sealed. */
+    private fun retryHosts(): List<String> {
+        val all = store.listWithSecrets()
+        val ids = store.keysToRetry(all)
+        return all.filter { it.id in ids }.map { it.label }
+    }
+
+    fun close() {
+        _step.value = null
+    }
+
+    fun back() {
+        _step.value = BackupStep.Menu()
+    }
+
+    fun includeKeys(on: Boolean) {
+        val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
+        _step.value = menu.copy(includeKeys = on)
+    }
+
+    /** What the phone has, as a backup writes it. */
+    internal fun snapshot(withSecrets: Boolean): SettingsSnapshot {
+        val now = read()
+        val hosts = store.listWithSecrets()
+        // A file names its hosts, and keeps only the first of two with one name: the parts by host
+        // are that first one's, never another's under its name.
+        val label = hosts.distinctBy { it.label.lowercase() }.associate { it.id to it.label }
+        return SettingsSnapshot(
+            appearance = now.appearance,
+            terminalFontScale = now.fontScale,
+            terminalFont = now.terminalFont,
+            keyBar = KeyBarPrefs(always = now.keyBarAlways, ctrlC = now.ctrlC, arrangement = now.keyArrangement),
+            gestures = now.gestures,
+            security = now.security,
+            notifications = now.alertPrefs,
+            backgroundMode = backgroundMode(),
+            home = HomePrefs(
+                filter = now.filter.name,
+                activityBySession = now.activity.bySession,
+                includeIdle = now.activity.includeIdle,
+                hostOrder = hosts.map { it.label },
+            ),
+            hosts = hosts.map { it.exported() },
+            hostBackground = now.background.hosts.mapNotNull { (id, b) -> label[id]?.let { it to b } }.toMap(),
+            secrets = if (!withSecrets) emptyList() else hosts.filter { it.viaSsh }.map { h ->
+                HostSecret(h.label, h.sshPassword.ifEmpty { null }, h.sshPrivateKey.ifBlank { null }, h.sshPassphrase.ifEmpty { null })
+            },
+        )
+    }
+
+    private suspend fun build(passphrase: String?): SettingsExport? {
+        val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
+        _step.value = menu.copy(busy = true, exported = null, failed = false, problem = null)
+        val export = withContext(Dispatchers.Default) {
+            runCatching { SettingsFormat.write(snapshot(passphrase != null && menu.includeKeys), passphrase) }.getOrNull()
+        }
+        if (export == null) {
+            _step.value = menu.copy(busy = false, failed = true)
+            return null
+        }
+        // Counts only: never a host's credentials or the passphrase.
+        Diagnostics.event(TAG, "export: ${export.hosts.size} hosts, ${export.left.size} left out, ${export.sealedHosts} sealed")
+        return export
+    }
+
+    /** Writes the backup to a file the person picked; [passphrase] seals the SSH credentials into it. */
+    fun saveTo(uri: Uri, passphrase: String?) {
+        scope.launch {
+            val export = build(passphrase) ?: return@launch
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(export.text.toByteArray()) } != null }.getOrDefault(false)
+            }
+            val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
+            _step.value = menu.copy(busy = false, exported = export.takeIf { ok }, failed = !ok)
+        }
+    }
+
+    /** Builds the backup for the share sheet; the sheet hands it on ([shared]). */
+    fun share(passphrase: String?) {
+        scope.launch {
+            val export = build(passphrase) ?: return@launch
+            val menu = _step.value as? BackupStep.Menu ?: BackupStep.Menu()
+            _step.value = menu.copy(busy = false, exported = export, share = export.text)
+        }
+    }
+
+    fun shared() {
+        val menu = _step.value as? BackupStep.Menu ?: return
+        _step.value = menu.copy(share = null)
+    }
+
+    fun readText(text: String) {
+        if (!SettingsFormat.mentionsFormat(text) && HostListFormat.mentionsFormat(text)) handOver { hostList.readText(text) } else plan(SettingsFormat.parse(text))
+    }
+
+    /** What was chosen here is a plain host list, not a backup: it opens in Import hosts, and the person is told what it lacks. */
+    private fun handOver(open: () -> Unit) {
+        _step.value = null
+        toast(app, app.getString(R.string.backup_is_host_list))
+        open()
+    }
+
+    /**
+     * A backup in a file: picked, opened with the app, or shared. With [otherwise], a file that is
+     * not a settings backup goes there instead (a host list, or a JSON file for a pane).
+     */
+    fun readUri(uri: Uri, otherwise: (() -> Unit)? = null) {
+        if (otherwise == null) _step.value = BackupStep.Menu(busy = true)
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        // One byte past the cap is enough to refuse it as too large.
+                        while (out.size() <= SettingsFormat.MAX_BYTES) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                }.getOrNull()
+            }
+            // The whole file, not its start: a backup names its format wherever its writer put it.
+            val head = bytes?.let { String(it, Charsets.UTF_8) }
+            if (head == null || !SettingsFormat.mentionsFormat(head)) {
+                if (otherwise != null) {
+                    otherwise()
+                    return@launch
+                }
+                if (head != null && HostListFormat.mentionsFormat(head)) {
+                    handOver { hostList.readUri(uri) }
+                    return@launch
+                }
+            }
+            if (bytes == null) {
+                _step.value = BackupStep.Menu(problem = SettingsProblem(SettingsProblem.Kind.NotJson))
+                return@launch
+            }
+            plan(SettingsFormat.parse(bytes))
+        }
+    }
+
+    /** A share from another app: a settings backup comes here; true when it was taken or is being looked at. */
+    fun offerShare(request: ShareRequest, type: String?, otherwise: () -> Unit): Boolean {
+        val text = request.text
+        if (request.files.isEmpty() && text != null && SettingsFormat.mentionsFormat(text)) {
+            readText(text)
+            return true
+        }
+        val file = request.files.singleOrNull() ?: return false
+        val json = type == "application/json" || file.name.endsWith(".json", ignoreCase = true)
+        // A Files app may hand a .json over as a plain byte stream: its content says what it is.
+        val bytes = type == null || type == "application/octet-stream" || type == "*/*"
+        if (!json && !bytes && !type.orEmpty().startsWith("text/")) return false
+        readUri(file.uri, otherwise)
+        return true
+    }
+
+    private fun plan(parse: SettingsParse) {
+        when (parse) {
+            is SettingsParse.Failed -> {
+                Diagnostics.event(TAG, "import refused: ${parse.problem.kind} ${parse.problem.field ?: ""}")
+                _step.value = BackupStep.Menu(problem = parse.problem)
+            }
+            is SettingsParse.Parsed -> {
+                // A font this version's list does not have is a newer app's: left as the phone has it.
+                val backup = parse.backup.let { b ->
+                    val font = b.terminalFont
+                    if (font != null && font != SYSTEM_FONT && FontCatalog.find(font) == null) b.copy(terminalFont = null) else b
+                }
+                val hosts = store.listWithSecrets()
+                when (val planned = ImportPlan.of(HostImportParse.Parsed(backup.hosts), hosts.map { it.known() })) {
+                    is HostImportPlan.Failed -> _step.value = BackupStep.Menu(
+                        problem = SettingsProblem(SettingsProblem.Kind.Plan, "hosts", hosts = planned.problem),
+                    )
+                    is HostImportPlan.Planned -> {
+                        val now = read()
+                        // The terminal colours are named as the themes they are here: what it is now, and what the import sets.
+                        val changes = settingChanges(backup, current(hosts), planned.plan).map { c ->
+                            if (c.key == SettingKey.TerminalColors) c.copy(old = now.terminalPreset, new = (c.new as TerminalColors).toPreset()) else c
+                        }
+                        // A box of another build's tailnet identities alone holds nothing for this build to open.
+                        val sealed = backup.secrets?.takeUnless { it.identitiesOnly }
+                        Diagnostics.event(TAG, "import read: ${backup.hosts.size} hosts, ${changes.size} settings, secrets=${backup.secrets != null}")
+                        _step.value = BackupStep.Preview(
+                            backup,
+                            planned.plan,
+                            changes,
+                            secrets = sealed?.let { BackupSecrets.Locked(it.hosts) } ?: BackupSecrets.None,
+                            replaceKeys = store.keysToRetry(hosts),
+                            // A sealed box asks for its passphrase as part of the flow.
+                            asking = sealed != null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun current(hosts: List<SavedHost>): CurrentSettings {
+        val now = read()
+        return CurrentSettings(
+            appearance = now.appearance,
+            terminalFontScale = now.fontScale,
+            notifications = now.alertPrefs,
+            backgroundMode = backgroundMode(),
+            homeFilter = now.filter.name,
+            activityBySession = now.activity.bySession,
+            includeIdle = now.activity.includeIdle,
+            hosts = hosts.map { it.known() },
+            hostBackground = now.background.hosts,
+            terminalFont = now.terminalFont,
+            keyBarAlways = now.keyBarAlways,
+            ctrlC = now.ctrlC,
+            keyArrangement = now.keyArrangement,
+            gestures = now.gestures,
+            security = now.security,
+        )
+    }
+
+    fun confirmKeyChange(name: String, on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(confirmed = if (on) preview.confirmed + name else preview.confirmed - name)
+    }
+
+    /** Opens the file's sealed SSH credentials with [passphrase], off the main thread (PBKDF2 takes a moment). */
+    fun unlock(passphrase: String) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        val sealed = preview.backup.secrets?.takeUnless { it.identitiesOnly } ?: return
+        _step.value = preview.copy(secrets = BackupSecrets.Locked(sealed.hosts, opening = true), asking = false)
+        scope.launch {
+            val opened = withContext(Dispatchers.Default) {
+                try {
+                    SettingsFormat.open(preview.backup, sealed, passphrase)
+                } catch (e: WrongPassphraseException) {
+                    null
+                }
+            }
+            val saved = if (opened is OpenedSecrets.Opened) withContext(Dispatchers.IO) { store.listWithSecrets() }.associateBy { it.id } else emptyMap()
+            // The preview as it is now, after every wait: closed, or another file, and this answer is not for it.
+            val now = (_step.value as? BackupStep.Preview)?.takeIf { it.backup == preview.backup } ?: return@launch
+            // The saved hosts that already sign in with something else: offered for overwriting, none ticked.
+            val overwritable = (opened as? OpenedSecrets.Opened)?.let { o ->
+                overwritableHosts(now.plan.hosts, o.hosts) { known, secret ->
+                    val h = saved[known.id]
+                    h != null && h.sshPassword == secret.password.orEmpty() && h.sshPrivateKey == secret.privateKey.orEmpty() && h.sshPassphrase == secret.passphrase.orEmpty()
+                }.map { OverwriteKey(it.existing!!.id, it.imported.name) }
+            }.orEmpty()
+            _step.value = when (opened) {
+                null -> now.copy(secrets = BackupSecrets.Locked(sealed.hosts, wrong = true))
+                is OpenedSecrets.Opened -> now.copy(secrets = BackupSecrets.Opened(opened.hosts), overwritable = overwritable)
+                // A box that opens and holds the wrong things is a bad file: nothing of it is imported.
+                is OpenedSecrets.Failed -> BackupStep.Menu(problem = opened.problem)
+            }
+            Diagnostics.event(TAG, "keys ${if (opened is OpenedSecrets.Opened) "opened (${opened.hosts.size} hosts)" else "not opened"}")
+        }
+    }
+
+    /** Opens the passphrase dialog (Unlock). */
+    fun ask() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(asking = true)
+    }
+
+    /** Closes the passphrase dialog without a passphrase: the page keeps Unlock and Import without SSH keys. */
+    fun stopAsking() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(asking = false)
+    }
+
+    /** The explicit choice to import without the file's sealed SSH keys: those hosts get new keys, and the file can still be unlocked later. */
+    fun skipSealed() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(skipSealed = true)
+    }
+
+    /** Ticks (or unticks) replacing the saved host [id]'s own sign-in with the file's. */
+    fun overwriteKey(id: String, on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        _step.value = preview.copy(replaceKeys = if (on) preview.replaceKeys + id else preview.replaceKeys - id)
+    }
+
+    /** Ticks (or unticks) every saved host the file's sign-ins would overwrite. */
+    fun overwriteAllKeys(on: Boolean) {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        val all = preview.overwritable.map { it.id }.toSet()
+        _step.value = preview.copy(replaceKeys = if (on) preview.replaceKeys + all else preview.replaceKeys - all)
+    }
+
+    /** The one confirm: the hosts by Import hosts' rules, then every setting the preview showed. */
+    fun apply() {
+        val preview = _step.value as? BackupStep.Preview ?: return
+        // Sealed keys are unlocked, or left out on purpose: never skipped by a tap on Import alone.
+        if (preview.needsChoice) return
+        val result = preview.plan.confirm(preview.confirmed)
+        val secrets = (preview.secrets as? BackupSecrets.Opened)?.hosts.orEmpty()
+        val replace = preview.replaceKeys
+        val held = result.held.map { it.imported.name.lowercase() }.toSet()
+        _step.value = BackupStep.Menu(busy = true)
+        scope.launch {
+            val keyed = (result.creates + result.updates).filter { it.needsKey && credentialsFor(it, secrets, replace) == null }
+            val keys: Map<String, GeneratedKey> = withContext(Dispatchers.Default) {
+                keyed.associate { it.imported.name to SshKeys.generate(it.imported.commentForKey) }
+            }
+            val ids = HashMap<String, String>()
+            result.unchanged.forEach { p -> p.existing?.let { ids[p.imported.name.lowercase()] = it.id } }
+            result.updates.forEach { p -> ids[p.imported.name.lowercase()] = p.existing!!.id }
+            var all = result.applyTo(
+                store.listWithSecrets(),
+                id = { it.id },
+                update = { h, p -> h.imported(p, keys[p.imported.name]).signedInWith(credentialsFor(p, secrets, replace)) },
+                create = { p ->
+                    SavedHost(id = HostStore.newId(), label = p.imported.name, host = "", port = 0, plaintext = true)
+                        .imported(p, keys[p.imported.name]).signedInWith(credentialsFor(p, secrets, replace))
+                        .also { ids[p.imported.name.lowercase()] = it.id }
+                },
+            )
+            // An unchanged host can still take the backup's sign-in, when it has none of its own.
+            all = all.map { h ->
+                val p = result.unchanged.firstOrNull { it.existing?.id == h.id } ?: return@map h
+                h.signedInWith(credentialsFor(p, secrets, replace))
+            }
+            preview.backup.home?.hostOrder?.let { order ->
+                all = inFileOrder(all, { it.label }, order.filter { it.lowercase() !in held })
+            }
+            store.saveAll(all)
+            onHostsChanged()
+            // A host given a new key for lack of the file's sealed keys is remembered, so the same
+            // file unlocked later can replace it; one that took the backup's sign-in no longer waits.
+            val sealedLeft = (preview.backup.secrets?.hosts ?: 0) > 0 && preview.secrets !is BackupSecrets.Opened
+            val waiting = store.importKeyHosts().toMutableMap()
+            (result.creates + result.updates + result.unchanged).forEach { p ->
+                val id = ids[p.imported.name.lowercase()] ?: return@forEach
+                if (credentialsFor(p, secrets, replace) != null) waiting.remove(id)
+            }
+            if (sealedLeft) keys.forEach { (name, k) -> ids[name.lowercase()]?.let { waiting[it] = HostStore.keyDigest(k.privateKey) } }
+            store.setImportKeyHosts(waiting)
+
+            val b = preview.backup
+            val now = read()
+            fun id(name: String) = ids[name.lowercase()]?.takeIf { name.lowercase() !in held }
+            val backgroundOk = write(
+                SettingsWrite(
+                    appearance = b.appearance,
+                    fontScale = b.terminalFontScale,
+                    alertPrefs = b.notifications,
+                    backgroundMode = b.backgroundMode,
+                    filter = b.home?.filter?.let(HomeFilter::of),
+                    activityBySession = b.home?.activityBySession,
+                    activityIncludeIdle = b.home?.includeIdle,
+                    background = b.hostBackground.mapNotNull { (n, bg) ->
+                        // A file from before muted tabs leaves the phone's as they are.
+                        id(n)?.let { it to if (n in b.mutedKept) bg.copy(muted = now.background.of(it).muted) else bg }
+                    }.toMap(),
+                    terminalFont = b.terminalFont,
+                    keyBarAlways = b.keyBar?.always,
+                    ctrlC = b.keyBar?.ctrlC,
+                    keyArrangement = b.keyBar?.arrangement,
+                    gestures = b.gestures,
+                    security = b.security,
+                ),
+            )
+            Diagnostics.event(TAG, "import: " + result.summary() + ", ${preview.changes.size} settings, ${secrets.size} sign-ins")
+            val saved = store.listWithSecrets().associateBy { it.label }
+            val unsaved = keys.keys.filter { saved[it]?.sshPrivateKey.isNullOrEmpty() }
+            val entries = keyed.mapNotNull { p -> keys[p.imported.name]?.let { PublicKeyList.Entry(p.imported.name, it.publicKey) } }
+            _step.value = null
+            if (!backgroundOk) toast(app, app.getString(R.string.backup_background_not_on))
+            // Plainly: keys that stayed sealed were not restored, and where to try again.
+            if (sealedLeft && keys.isNotEmpty()) toast(app, app.getString(R.string.backup_keys_not_restored, keys.size))
+            if (entries.isNotEmpty()) {
+                showKeys(HostImportStep.Keys(entries, unsaved, result.creates.size, result.updates.size))
+            } else {
+                toast(app, app.getString(R.string.backup_imported))
+            }
+        }
+    }
+
+    companion object {
+        const val TAG = "RexPocketBackup"
+    }
+}
+
+/** This host signing in with [secret] from a backup; unchanged without one. */
+private fun SavedHost.signedInWith(secret: HostSecret?): SavedHost = if (secret == null) this else copy(
+    sshPassword = secret.password.orEmpty(),
+    sshPrivateKey = secret.privateKey.orEmpty(),
+    sshPassphrase = secret.passphrase.orEmpty(),
+)
+
+internal const val BACKUP_TAG = "settings-backup"
+
+/** Settings › Backup, on whichever page [step] is. */
+@Composable
+internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper) {
+    val context = LocalContext.current
+    // The passphrase waits here while the file picker is open, and only there: never saved.
+    var sealWith by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf<ExportTo?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { backupper.readUri(it) } }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) backupper.saveTo(uri, sealWith)
+        sealWith = null
+    }
+    fun export(to: ExportTo, passphrase: String?) {
+        when (to) {
+            ExportTo.File -> {
+                sealWith = passphrase
+                save.launch("rexpocket-settings.json")
+            }
+            ExportTo.Share -> backupper.share(passphrase)
+        }
+    }
+    when (step) {
+        is BackupStep.Menu -> {
+            LaunchedEffect(step.share) {
+                step.share?.let {
+                    shareText(context, it)
+                    backupper.shared()
+                }
+            }
+            ActionSheet(onDismiss = backupper::close, title = stringResource(R.string.backup_title)) {
+                Column(Modifier.padding(horizontal = 16.dp).testTag(BACKUP_TAG), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.backup_body), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                    if (step.busy) Text(stringResource(R.string.backup_working), color = Colors.muted, fontSize = TextStyles.label)
+                    step.problem?.let {
+                        Text(stringResource(R.string.backup_refused) + " " + settingsProblemText(it), color = Colors.danger, fontSize = TextStyles.body, lineHeight = labelLeading)
+                    }
+                    if (step.failed) Text(stringResource(R.string.backup_export_failed), color = Colors.danger, fontSize = TextStyles.body)
+                    step.exported?.let { e ->
+                        Text(
+                            if (e.sealedHosts > 0) stringResource(R.string.backup_written_keys, e.hosts.size, e.sealedHosts)
+                            else stringResource(R.string.backup_written, e.hosts.size),
+                            color = Colors.ok,
+                            fontSize = TextStyles.label,
+                        )
+                        LeftOut(e.left, e.reasons)
+                    }
+                }
+                Group(stringResource(R.string.backup_group_export)) {
+                    SheetItem(
+                        label = stringResource(R.string.backup_include_keys),
+                        icon = R.drawable.ic_lock,
+                        supporting = stringResource(R.string.backup_include_keys_body),
+                        detail = stringResource(if (step.includeKeys) R.string.alerts_on else R.string.alerts_off),
+                        keepOpen = true,
+                        enabled = !step.busy,
+                    ) { backupper.includeKeys(!step.includeKeys) }
+                    SheetItem(stringResource(R.string.backup_save_file), icon = R.drawable.ic_attach_file, keepOpen = true, enabled = !step.busy) {
+                        if (step.includeKeys) asking = ExportTo.File else export(ExportTo.File, null)
+                    }
+                    SheetItem(stringResource(R.string.backup_share), icon = R.drawable.ic_share, keepOpen = true, enabled = !step.busy) {
+                        if (step.includeKeys) asking = ExportTo.Share else export(ExportTo.Share, null)
+                    }
+                }
+                Group(stringResource(R.string.backup_group_import)) {
+                    SheetItem(stringResource(R.string.import_from_file), icon = R.drawable.ic_attach_file, keepOpen = true, enabled = !step.busy) {
+                        pick.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
+                    }
+                    SheetItem(stringResource(R.string.import_from_clipboard), icon = R.drawable.ic_paste, keepOpen = true, enabled = !step.busy) {
+                        val text = clipboard(context)
+                        if (text.isNullOrBlank()) toast(context, context.getString(R.string.import_clipboard_empty)) else backupper.readText(text)
+                    }
+                    if (step.retryHosts.isNotEmpty()) {
+                        // A last import left the file's sealed keys sealed: the same file, unlocked, replaces the new keys it made.
+                        SheetItem(
+                            label = stringResource(R.string.backup_retry_keys),
+                            icon = R.drawable.ic_lock,
+                            supporting = stringResource(R.string.backup_retry_keys_body, step.retryHosts.joinToString(", ")),
+                            color = Colors.amber,
+                            keepOpen = true,
+                            enabled = !step.busy,
+                        ) { pick.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+                    }
+                }
+            }
+        }
+        is BackupStep.Preview -> ActionSheet(onDismiss = backupper::close, title = stringResource(R.string.backup_preview_title)) {
+            val result = step.plan.confirm(step.confirmed)
+            val counts = step.plan.hosts.groupingBy { it.status }.eachCount()
+            val secrets = (step.secrets as? BackupSecrets.Opened)?.hosts.orEmpty()
+            val signIns = (result.creates + result.updates + result.unchanged).count { credentialsFor(it, secrets, step.replaceKeys) != null }
+            Column(Modifier.padding(horizontal = 16.dp).testTag(BACKUP_TAG), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(R.string.import_counts, counts[ImportStatus.New] ?: 0, counts[ImportStatus.Changed] ?: 0, counts[ImportStatus.Unchanged] ?: 0),
+                    color = Colors.ink,
+                    fontSize = TextStyles.body,
+                )
+                Text(stringResource(R.string.backup_settings_count, step.changes.size), color = Colors.ink, fontSize = TextStyles.body)
+                Text(stringResource(R.string.backup_never_removes), color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                if (step.backup.notRestored.isNotEmpty()) {
+                    // What the file holds that this build has no setting for: said before the import, so nothing is lost unseen.
+                    Text(
+                        stringResource(R.string.backup_not_restored, step.backup.notRestored.map { stringResource(partName(it)) }.joinToString(", ")),
+                        color = Colors.amber,
+                        fontSize = TextStyles.label,
+                        lineHeight = labelLeading,
+                    )
+                }
+            }
+            if (step.changes.isNotEmpty()) {
+                Group(stringResource(R.string.backup_group_settings), icons = false) {
+                    step.changes.forEach { c -> ChangeRow(c) }
+                }
+            }
+            when (val s = step.secrets) {
+                BackupSecrets.None -> Unit
+                is BackupSecrets.Locked -> Group(stringResource(R.string.backup_group_keys)) {
+                    SheetItem(
+                        label = stringResource(R.string.backup_unlock),
+                        icon = R.drawable.ic_lock,
+                        supporting = when {
+                            s.opening -> stringResource(R.string.backup_unlocking)
+                            s.wrong -> stringResource(R.string.backup_wrong_passphrase)
+                            else -> stringResource(R.string.backup_locked, s.hosts)
+                        },
+                        color = if (s.wrong) Colors.danger else Colors.ink,
+                        keepOpen = true,
+                        enabled = !s.opening,
+                    ) { backupper.ask() }
+                    // Skipping is its own explicit choice, never what Import does by default.
+                    SheetItem(
+                        label = stringResource(R.string.backup_skip_keys),
+                        icon = R.drawable.ic_close,
+                        supporting = stringResource(R.string.backup_skip_keys_body),
+                        detail = stringResource(if (step.skipSealed) R.string.alerts_on else R.string.alerts_off),
+                        keepOpen = true,
+                        enabled = !s.opening,
+                    ) { backupper.skipSealed() }
+                }
+                is BackupSecrets.Opened -> {
+                    if (step.overwritable.isNotEmpty()) Group(stringResource(R.string.backup_group_overwrite)) {
+                        step.overwritable.forEach { k ->
+                            SheetItem(
+                                label = k.name,
+                                icon = R.drawable.ic_lock,
+                                supporting = stringResource(R.string.backup_overwrite_row),
+                                detail = stringResource(if (k.id in step.replaceKeys) R.string.alerts_on else R.string.alerts_off),
+                                keepOpen = true,
+                            ) { backupper.overwriteKey(k.id, k.id !in step.replaceKeys) }
+                        }
+                        val all = step.overwritable.all { it.id in step.replaceKeys }
+                        SheetItem(
+                            label = stringResource(R.string.backup_overwrite_all),
+                            icon = R.drawable.ic_check,
+                            detail = stringResource(if (all) R.string.alerts_on else R.string.alerts_off),
+                            keepOpen = true,
+                        ) { backupper.overwriteAllKeys(!all) }
+                    }
+                    Group(stringResource(R.string.backup_group_keys)) {
+                        SheetItem(stringResource(R.string.backup_unlocked, signIns), icon = R.drawable.ic_check, color = Colors.ok, keepOpen = true, enabled = false) {}
+                    }
+                }
+            }
+            step.plan.hosts.forEach { host ->
+                Group {
+                    PlannedRow(
+                        host,
+                        confirmed = host.imported.name in step.confirmed,
+                        held = host in result.held,
+                        credentialsFromBackup = credentialsFor(host, secrets, step.replaceKeys) != null,
+                    ) { on -> backupper.confirmKeyChange(host.imported.name, on) }
+                }
+            }
+            val any = result.creates.isNotEmpty() || result.updates.isNotEmpty() || step.changes.isNotEmpty() || signIns > 0
+            Group {
+                // Nothing is imported until sealed keys are unlocked or left out by choice.
+                val ready = any && !step.needsChoice
+                SheetItem(
+                    stringResource(
+                        when {
+                            step.needsChoice -> R.string.backup_choose_first
+                            any -> R.string.backup_apply
+                            else -> R.string.import_nothing
+                        },
+                    ),
+                    if (ready) Colors.accent else Colors.muted,
+                    icon = R.drawable.ic_check,
+                    keepOpen = true,
+                    enabled = ready,
+                    onClick = backupper::apply,
+                )
+                SheetItem(stringResource(R.string.action_cancel), icon = R.drawable.ic_close, onClick = backupper::close)
+            }
+        }
+    }
+    asking?.let { to ->
+        PassphraseDialog(
+            title = stringResource(R.string.backup_passphrase_title),
+            body = stringResource(R.string.backup_passphrase_body, BackupCrypto.MIN_PASSPHRASE),
+            confirm = true,
+            onDismiss = { asking = null },
+        ) { passphrase ->
+            asking = null
+            export(to, passphrase)
+        }
+    }
+    // A backup with sealed keys asks for its passphrase as part of the flow (the model opens it); Cancel leaves the explicit choices.
+    if (step is BackupStep.Preview && step.asking) {
+        PassphraseDialog(
+            title = stringResource(R.string.backup_unlock),
+            body = stringResource(R.string.backup_unlock_body),
+            confirm = false,
+            onDismiss = backupper::stopAsking,
+        ) { passphrase ->
+            backupper.unlock(passphrase)
+        }
+    }
+}
+
+private enum class ExportTo { File, Share }
+
+/**
+ * Asks for the backup's passphrase. For a new one ([confirm]) it is typed twice and is at least
+ * [BackupCrypto.MIN_PASSPHRASE] characters; it is never stored, and there is no way back without it.
+ */
+@Composable
+private fun PassphraseDialog(title: String, body: String, confirm: Boolean, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var first by remember { mutableStateOf("") }
+    var second by remember { mutableStateOf("") }
+    val long = first.length >= BackupCrypto.MIN_PASSPHRASE
+    val same = !confirm || first == second
+    val ready = if (confirm) long && same else first.isNotEmpty()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = { Text(title, color = Colors.ink) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(body, color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+                Field(
+                    stringResource(R.string.backup_passphrase),
+                    first,
+                    autoFocus = true,
+                    password = true,
+                    imeAction = if (confirm) ImeAction.Next else ImeAction.Done,
+                    onDone = { if (ready) onDone(first) },
+                ) { first = it }
+                if (confirm) {
+                    Field(
+                        stringResource(R.string.backup_passphrase_again),
+                        second,
+                        password = true,
+                        imeAction = ImeAction.Done,
+                        onDone = { if (ready) onDone(first) },
+                    ) { second = it }
+                    if (first.isNotEmpty() && !long) {
+                        Text(stringResource(R.string.backup_passphrase_short, BackupCrypto.MIN_PASSPHRASE), color = Colors.amber, fontSize = TextStyles.label)
+                    } else if (second.isNotEmpty() && !same) {
+                        Text(stringResource(R.string.backup_passphrase_mismatch), color = Colors.amber, fontSize = TextStyles.label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ready, onClick = { onDone(first) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(if (confirm) R.string.backup_seal else R.string.backup_unlock_action), color = if (ready) Colors.accent else Colors.muted)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+        },
+    )
+}
+
+/** The part of a file this build does not restore, as the preview names it. */
+private fun partName(part: NotRestored): Int = when (part) {
+    NotRestored.QuickReplies -> R.string.backup_part_quick_replies
+    NotRestored.Templates -> R.string.backup_part_templates
+    NotRestored.Tailnets -> R.string.backup_part_tailnets
+    NotRestored.Tiles -> R.string.backup_part_tiles
+    NotRestored.HostRoutes -> R.string.backup_part_host_routes
+    NotRestored.HostAlerts -> R.string.backup_part_host_alerts
+    NotRestored.HomeFolds -> R.string.backup_part_home_folds
+    NotRestored.TailnetIdentities -> R.string.backup_part_identities
+}
+
+/** One setting the import changes: its name, and old → new. */
+@Composable
+private fun ChangeRow(c: SettingChange) {
+    val name = when (c.key) {
+        SettingKey.HostBackground -> stringResource(R.string.backup_setting_host_background, c.host.orEmpty())
+        else -> stringResource(settingName(c.key))
+    }
+    val text = when (c.key) {
+        SettingKey.HostOrder -> stringResource(R.string.import_change_short, (c.old as? List<*>).orEmpty().joinToString(", "), (c.new as? List<*>).orEmpty().joinToString(", "))
+        // The keys by their faces would be a long line: the change is named, Arrange keys shows it.
+        SettingKey.KeyArrangement -> stringResource(R.string.backup_setting_key_arrangement_value)
+        SettingKey.Gestures -> stringResource(R.string.backup_setting_gestures_value)
+        SettingKey.TerminalFont -> stringResource(
+            R.string.import_change_short,
+            fontName(c.old as? String),
+            fontName(c.new as? String) + (FontCatalog.find(c.new as? String ?: "")?.let { " " + stringResource(R.string.backup_font_downloads, it.downloadMb) } ?: ""),
+        )
+        SettingKey.LockAfter -> stringResource(
+            R.string.import_change_short,
+            stringResource(lockAfterLabel((c.old as? Int) ?: 0)),
+            stringResource(lockAfterLabel((c.new as? Int) ?: 0)),
+        )
+        else -> stringResource(R.string.import_change_short, settingValue(c.old), settingValue(c.new))
+    }
+    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(name, color = Colors.ink, fontSize = TextStyles.body, fontWeight = FontWeight.Medium)
+        Text(text, color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+    }
+}
+
+private fun settingName(key: SettingKey): Int = when (key) {
+    SettingKey.Theme -> R.string.settings_design
+    SettingKey.TerminalColors -> R.string.settings_themes
+    SettingKey.TextSize -> R.string.settings_text_size
+    SettingKey.TerminalFontScale -> R.string.backup_setting_font_scale
+    SettingKey.TerminalFont -> R.string.terminal_font_title
+    SettingKey.AlertWaiting -> R.string.notifications_waiting
+    SettingKey.AlertFailed -> R.string.notifications_failed
+    SettingKey.AlertDone -> R.string.notifications_done
+    SettingKey.AlertMessages -> R.string.notifications_messages
+    SettingKey.AlertBells -> R.string.notifications_bells
+    SettingKey.AlertVibrate -> R.string.notifications_vibrate
+    SettingKey.AlertProgress -> R.string.alerts_channel_progress
+    SettingKey.BackgroundMode -> R.string.alerts_title
+    SettingKey.HomeFilter -> R.string.backup_setting_filter
+    SettingKey.ActivityBySession -> R.string.backup_setting_activity_by_session
+    SettingKey.IncludeIdle -> R.string.activity_include_idle
+    SettingKey.HostOrder -> R.string.backup_setting_order
+    SettingKey.HostBackground -> R.string.backup_setting_host_background
+    SettingKey.KeyBarAlways -> R.string.keybar_title
+    SettingKey.CtrlC -> R.string.keybar_ctrl_c
+    SettingKey.KeyArrangement -> R.string.arrange_title
+    SettingKey.Gestures -> R.string.controls_group_gestures
+    SettingKey.AppLock -> R.string.security_lock
+    SettingKey.LockAfter -> R.string.security_lock_after
+    SettingKey.BlockScreenshots -> R.string.security_block_screenshots
+}
+
+/** A terminal font's name, by its id; the system's for none. */
+@Composable
+private fun fontName(id: String?): String =
+    id?.let { FontCatalog.find(it)?.name } ?: stringResource(R.string.backup_font_system)
+
+@Composable
+private fun settingValue(v: Any?): String = when (v) {
+    null -> stringResource(R.string.import_none)
+    is Boolean -> stringResource(if (v) R.string.alerts_on else R.string.alerts_off)
+    is Float -> "${Math.round(v * 100)}%"
+    is AppTheme -> stringResource(v.toDesign().label)
+    is AppTextSize -> v.toTextSize().label()
+    is TerminalThemePreset -> stringResource(v.label)
+    is TerminalColors -> stringResource(v.toPreset().label)
+    is CtrlCKey -> stringResource(if (v == CtrlCKey.Hold) R.string.keybar_ctrl_c_hold else R.string.keybar_ctrl_c_tap)
+    is String -> when (v) {
+        HomeFilter.All.name -> stringResource(R.string.filter_all)
+        HomeFilter.Activity.name -> stringResource(R.string.filter_activity)
+        HomeFilter.NeedsYou.name -> stringResource(R.string.backup_filter_needs_you)
+        HomeFilter.Running.name -> stringResource(R.string.backup_filter_running)
+        else -> v
+    }
+    is HostBackground -> stringResource(
+        when (v.keep) {
+            BackgroundKeep.Follow -> R.string.bg_keep_host_follow
+            BackgroundKeep.Always -> R.string.bg_always
+            BackgroundKeep.Off -> R.string.bg_keep_host_off
+        },
+    ) + if (v.muted.isEmpty()) "" else " · " + stringResource(R.string.backup_setting_muted_tabs, v.muted.size)
+    else -> v.toString()
+}
+
+/** Why a backup cannot be imported, naming where in the file. */
+@Composable
+internal fun settingsProblemText(p: SettingsProblem): String = when (p.kind) {
+    SettingsProblem.Kind.TooLarge -> stringResource(R.string.backup_problem_too_large, SettingsFormat.MAX_BYTES / 1024)
+    SettingsProblem.Kind.NotJson -> stringResource(R.string.import_problem_not_json)
+    SettingsProblem.Kind.MissingFormat -> stringResource(R.string.backup_problem_no_format, SettingsFormat.FORMAT)
+    // The format found against the one read, and what to do: a newer file needs a newer app; another kind of file needs its own export.
+    SettingsProblem.Kind.WrongFormat -> when {
+        (p.detail.orEmpty().removePrefix(SettingsFormat.FORMAT_MARKER).toIntOrNull() ?: 0) > 1 && p.detail.orEmpty().startsWith(SettingsFormat.FORMAT_MARKER) ->
+            stringResource(R.string.backup_problem_newer, p.detail.orEmpty(), SettingsFormat.FORMAT)
+        else -> stringResource(R.string.backup_problem_not_backup, p.detail.orEmpty(), SettingsFormat.FORMAT)
+    }
+    SettingsProblem.Kind.BadValue -> stringResource(R.string.backup_problem_value, p.field.orEmpty())
+    SettingsProblem.Kind.UnknownHost -> stringResource(R.string.backup_problem_unknown_host, p.field.orEmpty(), p.detail.orEmpty())
+    SettingsProblem.Kind.BadSecrets -> stringResource(R.string.backup_problem_secrets, p.field.orEmpty())
+    SettingsProblem.Kind.Hosts, SettingsProblem.Kind.Plan -> p.hosts?.let { hostsProblemText(it) } ?: stringResource(R.string.import_problem_no_hosts)
+}
+
+/**
+ * A host list's problem as a backup has it: the same words as Import hosts, except where a backup's
+ * rules differ (it holds more hosts, and Rex ports with names Rex allows).
+ */
+@Composable
+private fun hostsProblemText(p: ImportProblem): String = when (p.kind) {
+    ImportProblem.Kind.TooManyHosts -> stringResource(R.string.import_problem_too_many, p.detail.orEmpty(), SettingsFormat.MAX_HOSTS)
+    ImportProblem.Kind.BadName -> stringResource(R.string.backup_problem_bad_name).let { why ->
+        p.entry?.let { stringResource(R.string.import_entry, it, why) } ?: why
+    }
+    else -> importProblemText(p)
+}

@@ -277,9 +277,12 @@ internal class Connections private constructor(private val app: Application) {
      * What [hostId] does while the app is away. With Always it connects now too, and at every start
      * from here on, whatever a Disconnect said.
      */
-    fun setBackground(hostId: String, keep: BackgroundKeep) {
-        if (!save(hostId, background.value.of(hostId).withKeep(keep))) return
-        if (keep == BackgroundKeep.Always && registry[hostId] == null) {
+    fun setBackground(hostId: String, keep: BackgroundKeep) = setBackground(hostId, background.value.of(hostId).withKeep(keep))
+
+    /** All of [hostId]'s background choices at once, as a settings import sets them; Always connects now too. */
+    fun setBackground(hostId: String, choices: HostBackground) {
+        if (!save(hostId, choices)) return
+        if (choices.always && registry[hostId] == null) {
             store.find(hostId)?.let { ensureConnected(it) }
             updateWatchNotification()
         }
