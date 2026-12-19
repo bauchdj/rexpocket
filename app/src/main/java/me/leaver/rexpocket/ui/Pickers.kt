@@ -56,6 +56,7 @@ internal fun <T> SheetScope.ChoiceRow(
     current: T,
     choice: (T) -> Choice,
     @DrawableRes icon: Int? = null,
+    modifier: Modifier = Modifier,
     onPick: (T) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
@@ -65,6 +66,7 @@ internal fun <T> SheetScope.ChoiceRow(
         icon = icon ?: now.icon,
         detail = stringResource(now.label),
         keepOpen = true,
+        modifier = modifier,
     ) { open = true }
     if (open) {
         ChoicePicker(

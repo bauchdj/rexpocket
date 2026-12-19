@@ -129,6 +129,13 @@ import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.core.UploadPhase
 import me.leaver.rexpocket.core.WindowInfo
 import me.leaver.rexpocket.core.toProblem
+import me.leaver.rexpocket.ui.guide.ALL_GUIDE_PLACES
+import me.leaver.rexpocket.ui.guide.GuideOpens
+import me.leaver.rexpocket.ui.guide.GuidePlace
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.LocalGuide
+import me.leaver.rexpocket.ui.guide.guidePaletteCommands
+import me.leaver.rexpocket.ui.guide.guideTarget
 
 // The terminal, built like the reference: a floating top bar that says what this is and who holds
 // it, the pane edge to edge on its own paper, and a floating dock under the thumb.
@@ -518,6 +525,14 @@ internal fun TermScreen(
     })
     // In full screen Back first brings the bars back: the later handler is the one asked first.
     BackHandler(enabled = chrome.fullScreen) { chrome.back()?.let { fullScreen = it.fullScreen } }
+    // Help asked for a place: its menu or its key bar, over the pane with the bars in place; any
+    // other place has nothing of the terminal's over it.
+    GuideOpens(ALL_GUIDE_PLACES) { asked ->
+        sheet = if (asked.place == GuidePlace.TermMenu) Sheet.Actions else null
+        if (asked.place.terminal) fullScreen = false
+        // The key bar is there once the compose input is, whether the keyboard is up or not.
+        if (asked.place == GuidePlace.KeyBar) composeOpen = true
+    }
 
     // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
     // session list does not come back with a keyboard over it.
@@ -603,7 +618,7 @@ internal fun TermScreen(
             // Settings › Themes can set apart from the app's; the note in its place is the app's.
             // Banners float over it so they never resize the PTY.
             val paper = if (closed != null && view != null) Colors.terminal else Colors.pane
-            Box(Modifier.weight(1f).fillMaxWidth().background(paper).clipToBounds()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(paper).clipToBounds().guideTarget(GuideSpot.Pane.takeIf { focused != null })) {
                 if (closed != null && view != null) {
                     ClosedPaneNote(
                         closed = closed,
@@ -842,14 +857,14 @@ internal fun TermScreen(
             // and the command palette. One row per action a phone cannot reach elsewhere; what the
             // key bar already carries is not repeated while it is on screen.
             Group {
-                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right) { onAct { split(vertical = false) } }
+                SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, modifier = Modifier.guideTarget(GuideSpot.TermSplit)) { onAct { split(vertical = false) } }
                 SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
                 if (focused != null) {
-                    SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search) { openFind() }
+                    SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search, modifier = Modifier.guideTarget(GuideSpot.TermFind)) { openFind() }
                     SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Pane, focused.id, focused.label)
                     }
-                    SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder) { sheet = Sheet.InsertPath }
+                    SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder, modifier = Modifier.guideTarget(GuideSpot.TermInsertPath)) { sheet = Sheet.InsertPath }
                 }
                 if (focused != null && panes.size > 1) {
                     SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
@@ -859,26 +874,27 @@ internal fun TermScreen(
             }
             if (focused != null) {
                 Group {
-                    SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy) { copyOutput() }
+                    SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, modifier = Modifier.guideTarget(GuideSpot.TermCopyOutput)) { copyOutput() }
                     SheetItem(stringResource(R.string.menu_share_output), icon = R.drawable.ic_share) { shareOutput() }
                 }
             }
             if (view != null && tab != null) {
                 val activeTabTitle = tabTitle(view, tab, state).text
                 Group {
-                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add) { sheet = Sheet.NewTab }
+                    SheetItem(stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, modifier = Modifier.guideTarget(GuideSpot.TermNewTab)) { sheet = Sheet.NewTab }
                     SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                         rename = Rename(Level.Tab, tab.id, tab.label)
                     }
                     // The tab's text size, which only a pinch reached before: − / +, Reset, the grid.
                     if (focused != null) {
-                        TextSizeRow(tabScale, fontScale, grid, onScale = ::setTabScale, onReset = ::resetTabScale)
+                        TextSizeRow(tabScale, fontScale, grid, onScale = ::setTabScale, onReset = ::resetTabScale, modifier = Modifier.guideTarget(GuideSpot.TermTextSize))
                     }
                     // Its panes' notifications off, or on again.
                     val muted = tabMuted(tab.id)
                     SheetItem(
                         stringResource(if (muted) R.string.menu_unmute_tab else R.string.menu_mute_tab),
                         icon = if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off,
+                        modifier = Modifier.guideTarget(GuideSpot.TermMuteTab),
                     ) { onMuteTab(tab.id, !muted) }
                     SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
                         confirm = Confirm(Level.Tab, tab.id, activeTabTitle)
@@ -886,7 +902,7 @@ internal fun TermScreen(
                 }
             }
             Group {
-                SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen) { toggleFullScreen() }
+                SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, modifier = Modifier.guideTarget(GuideSpot.TermFullScreen)) { toggleFullScreen() }
                 SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { sheet = Sheet.Shortcuts }
             }
             // The bar's keys are the only way to these while it is there; a hardware keyboard takes
@@ -905,6 +921,11 @@ internal fun TermScreen(
                     SheetItem(stringResource(R.string.settings), icon = R.drawable.ic_settings) { onOpenSettings() }
                 }
             }
+            LocalGuide.current?.let { guide ->
+                Group {
+                    SheetItem(stringResource(R.string.guide_menu), icon = R.drawable.ic_help, modifier = Modifier.guideTarget(GuideSpot.TermHelp)) { guide.openHelp() }
+                }
+            }
         }
         Sheet.CommandPalette -> {
             val navGroup = stringResource(R.string.command_group_navigation)
@@ -913,6 +934,7 @@ internal fun TermScreen(
             val termGroup = stringResource(R.string.command_group_terminal)
             val sessionGroup = stringResource(R.string.level_session)
             val tabTitles = view?.windows?.associate { it.id to tabTitle(view, it, state).text }.orEmpty()
+            val helpCommands = guidePaletteCommands(LocalGuide.current)
             val commands = buildList {
                 if (view != null) {
                     add(PaletteCommand(navGroup, stringResource(R.string.command_tabs_overview), icon = R.drawable.ic_sessions, keywords = "tabs grid switcher") { sheet = Sheet.Navigator })
@@ -1028,6 +1050,7 @@ internal fun TermScreen(
                         },
                     )
                 }
+                addAll(helpCommands)
             }
             CommandPaletteSheet(
                 commands = commands,
@@ -1398,7 +1421,7 @@ private fun SessionTopBar(
             Spacer(Modifier.width(4.dp))
         }
         Row(
-            Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(Radius.card))
+            Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(Radius.card)).guideTarget(GuideSpot.TermTitle)
                 .clickable(enabled = view != null, role = Role.Button, onClickLabel = stringResource(R.string.menu_navigate), onClick = onNavigate)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

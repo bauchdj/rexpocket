@@ -102,6 +102,9 @@ import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyGroup
 import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.typedPress
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.guideSpotOf
+import me.leaver.rexpocket.ui.guide.guideTarget
 import kotlin.math.abs
 
 // The bar under the terminal: the keys a phone keyboard does not have, in floating groups.
@@ -184,12 +187,12 @@ internal fun KeyBar(
                 for (barKey in left) when (barKey) {
                     BarKey.CommandPalette -> Key(
                         label = stringResource(R.string.command_palette),
-                        modifier = Modifier.size(KEY_SIZE),
+                        modifier = Modifier.size(KEY_SIZE).guideTarget(GuideSpot.KeyPalette),
                         icon = R.drawable.ic_bolt,
                     ) { onCommandPalette() }
                     BarKey.ComposeInput -> Key(
                         label = stringResource(R.string.compose_toggle),
-                        modifier = Modifier.size(KEY_SIZE),
+                        modifier = Modifier.size(KEY_SIZE).guideTarget(GuideSpot.KeyCompose),
                         color = if (composeOpen) Colors.accent else Colors.ink,
                         plate = if (composeOpen) Colors.keyOn else Colors.clear,
                         icon = R.drawable.ic_compose,
@@ -215,7 +218,7 @@ internal fun KeyBar(
                                 pinned = if (openGroup == group.id) null else group.id
                             }
                         } else {
-                            BarKeyFace(barKey, key, Colors.clear, actions)
+                            BarKeyFace(barKey, key.guideTarget(guideSpotOf(barKey)), Colors.clear, actions)
                         }
                     }
                 }

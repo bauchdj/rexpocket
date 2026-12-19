@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +56,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import me.leaver.rexpocket.update.InstallResult
 import me.leaver.rexpocket.update.UpdateState
+import me.leaver.rexpocket.ui.guide.ALL_GUIDE_PLACES
+import me.leaver.rexpocket.ui.guide.Guide
+import me.leaver.rexpocket.ui.guide.GuideHost
+import me.leaver.rexpocket.ui.guide.GuideLayer
+import me.leaver.rexpocket.ui.guide.GuideOpens
+import me.leaver.rexpocket.ui.guide.LocalGuide
+import me.leaver.rexpocket.ui.guide.settingsPage
 
 // The app root: lays the list and the pane out for the window in hand, and hosts the dialogs that
 // float over both.
@@ -62,8 +70,18 @@ import me.leaver.rexpocket.update.UpdateState
 /** How long the shown pane's place in its tab stays up after a switch: long enough to read at a glance. */
 private const val PANE_HINT_MS = 1600L
 
+/** The app, with Help's state of its own. */
 @Composable
-fun RexPocketApp(model: RexViewModel) {
+fun RexPocketApp(model: RexViewModel) = RexPocketApp(model, remember { Guide() })
+
+/** [guide] is Help's state; a test hands its own in, to drive Show me and see what the spotlight found. */
+@Composable
+internal fun RexPocketApp(model: RexViewModel, guide: Guide) {
+    CompositionLocalProvider(LocalGuide provides guide) { RexPocketScreens(model, guide) }
+}
+
+@Composable
+private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val terminal by model.terminalUi.collectAsState()
     val route = terminal.route
     val pocket = terminal.pocket
@@ -122,6 +140,13 @@ fun RexPocketApp(model: RexViewModel) {
     LaunchedEffect(notificationsRequest) { if (notificationsRequest) settingsOpen = true }
     // Settings opens on Terminal › Quick replies from the composer and the command palette.
     var settingsOnQuickReplies by remember { mutableStateOf(false) }
+    // The page Settings opens on: the first, unless Help is taking the person to a control on another.
+    var settingsStart by remember { mutableStateOf(SettingsPage.Root) }
+    val openSettings = {
+        settingsStart = SettingsPage.Root
+        settingsOnQuickReplies = false
+        settingsOpen = true
+    }
     var creatingHost by remember { mutableStateOf(false) }
     var tailnetDetails by remember { mutableStateOf(false) }
     var confirmTailnetOff by remember { mutableStateOf(false) }
@@ -210,8 +235,21 @@ fun RexPocketApp(model: RexViewModel) {
             loginGate.asked(tailnetStage)
         }
     }
+    // Help asked for a place: Settings' page it is on, or no sheet of this screen's over the place.
+    GuideOpens(ALL_GUIDE_PLACES) { asked ->
+        fontSettingsOpen = false
+        arrangeKeysOpen = false
+        diagnosticsOpen = false
+        tailscaleOpen = false
+        val page = asked.place.settingsPage()
+        if (page != null) {
+            settingsStart = page
+            settingsOnQuickReplies = false
+        }
+        settingsOpen = page != null
+    }
     RexTheme(designMode, terminalThemePreset, textSize, terminalColors) {
-        Box(Modifier.fillMaxSize().background(Colors.bg)) {
+        GuideLayer(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
             // switched without leaving the terminal it was showing. With nothing open, the pane
@@ -266,7 +304,7 @@ fun RexPocketApp(model: RexViewModel) {
                         onAddHost = { creatingHost = true },
                         onImportHosts = model.hostImport::open,
                         onEditHost = { editingHost = it },
-                        onOpenSettings = { settingsOnQuickReplies = false; settingsOpen = true },
+                        onOpenSettings = openSettings,
                         quickReplies = quickReplies.items,
                         drafts = model.drafts,
                         onReply = model::reply,
@@ -353,7 +391,7 @@ fun RexPocketApp(model: RexViewModel) {
                     onCancelUpload = { model.cancelUpload(epoch, target) },
                     onDismissUpload = { model.dismissUpload(epoch, target) },
                     onRetryUpload = { model.retryUpload(epoch, target) },
-                    onOpenSettings = { settingsOnQuickReplies = false; settingsOpen = true },
+                    onOpenSettings = openSettings,
                     quickReplies = quickReplies.items,
                     onEditQuickReplies = { settingsOnQuickReplies = true; settingsOpen = true },
                     tabMuted = { window -> terminalHostId?.let { background.of(it).mutes(window) } == true },
@@ -390,6 +428,8 @@ fun RexPocketApp(model: RexViewModel) {
                 WindowLayout.OneColumn -> if (route == Route.Term) term(false) else home(false)
             }
         }
+        // Help's sheet, Show me and the tour, over both screens.
+        GuideHost(guide, model, homeShown = layoutFor(windowSize(), hasHosts = hosts.isNotEmpty(), terminalOpen = route == Route.Term) != WindowLayout.OneColumn || route != Route.Term)
         val offered = update
         val offeredTag = when (offered) {
             is UpdateState.Available -> offered.tag
@@ -518,6 +558,7 @@ fun RexPocketApp(model: RexViewModel) {
         backupStep?.let { step -> SettingsBackupSheet(step, model.settingsBackup) }
         if (settingsOpen) {
             SettingsSheet(
+                initialPage = settingsStart,
                 hosts = hosts,
                 hostStates = hostStates,
                 onAddHost = {

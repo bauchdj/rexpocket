@@ -72,6 +72,8 @@ import me.leaver.rexpocket.core.needsYouSections
 import me.leaver.rexpocket.core.runningItems
 import me.leaver.rexpocket.core.tabAttention
 import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.ui.guide.GuideSpot
+import me.leaver.rexpocket.ui.guide.guideTarget
 
 // The home's filters: Activity - every tab a program reported on, grouped as Rex's Activity groups
 // it - Needs you - what waits on the person, and what failed or finished that they have not seen -
@@ -260,7 +262,15 @@ internal fun FilterChips(
                 },
                 colors = chipColors(),
                 border = null,
-                modifier = Modifier.heightIn(min = 48.dp).semantics { if (marked) stateDescription = connectedOnly },
+                modifier = Modifier.heightIn(min = 48.dp)
+                    .guideTarget(
+                        when (choice) {
+                            HomeFilter.NeedsYou -> GuideSpot.HomeNeedsYou
+                            HomeFilter.Activity -> GuideSpot.HomeActivity
+                            else -> null
+                        },
+                    )
+                    .semantics { if (marked) stateDescription = connectedOnly },
             )
         }
     }
