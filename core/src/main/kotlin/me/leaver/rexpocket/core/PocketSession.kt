@@ -862,6 +862,33 @@ class PocketSession(
         rpc("session.set_label", JSONObject().put("session_id", sid).put("label", label))
     }
 
+    /**
+     * Moves [sessionId] to place [to] in Rex's session order, the one every client shows
+     * (`session.move`), without attaching it. The list here follows Rex's `session_moved`, which
+     * every client gets, this one too.
+     */
+    suspend fun moveSession(sessionId: String, to: Int) {
+        val order = _state.value.sessions.map { it.id }
+        val place = placement(order, sessionId, to) ?: return
+        val body = JSONObject().put("session_id", sessionId)
+        if (place.before != null) body.put("before_session_id", place.before)
+        rpc("session.move", body)
+    }
+
+    /**
+     * Moves tab [windowId] of [sessionId] to place [to] in its session's tab order
+     * (`session.move_window`), the order of Rex's tab bar; the active tab and the panes stay.
+     */
+    suspend fun moveWindow(sessionId: String, windowId: String, to: Int) {
+        val view = _state.value.views[sessionId] ?: _state.value.view?.takeIf { it.sessionId == sessionId } ?: return
+        val place = placement(view.windows.map { it.id }, windowId, to) ?: return
+        val body = JSONObject().put("session_id", sessionId).put("window_id", windowId)
+        if (place.before != null) body.put("before_window_id", place.before)
+        val revision = rpc("session.move_window", body).optLong("revision", -1)
+        // The answer can come before session_view_changed; the view is read again unless it came.
+        if ((_state.value.views[sessionId]?.revision ?: -1) < revision) refreshView(sessionId)
+    }
+
     suspend fun renameWindow(label: String, windowId: String? = null, sessionId: String? = null) {
         val sid = sessionId ?: requireSession()
         val view = if (sessionId == null) {
@@ -1264,8 +1291,19 @@ class PocketSession(
                     dropSession(id)
                 }
             }
+            // Applied as it says when both sessions are known here; otherwise the list is read again.
             "session_moved" -> {
-                if (seq == null || listSequence?.let { seq > it } != false) refreshSessionListLocked(client)
+                if (seq == null || listSequence?.let { seq > it } != false) {
+                    val payload = event.optJSONObject("payload") ?: JSONObject()
+                    val id = payload.optNullableString("session_id")
+                    val before = payload.optNullableString("before_session_id")
+                    val known = _state.value.sessions.map { it.id }
+                    if (id != null && id in known && (before == null || before in known)) {
+                        _state.update { st -> st.copy(sessions = st.sessions.movedBefore(id, before) { it.id }) }
+                    } else {
+                        refreshSessionListLocked(client)
+                    }
+                }
             }
             "keymap_changed" -> {
                 val hash = event.optJSONObject("payload")?.optNullableString("hash")
