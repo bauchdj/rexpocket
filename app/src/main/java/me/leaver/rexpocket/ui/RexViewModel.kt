@@ -1228,7 +1228,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         val sid = store.lastSession(target.id) ?: return
         enterSession(target, Opening.Existing(target.id, sid), resume = true) {
             if (state.value.sessions.none { it.id == sid }) throw CancellationException("Remembered session is gone")
-            openSession(sid, store.lastPane(target.id, sid))
+            // The bootstrap usually chose this session already (it asked for it): no second attach.
+            openSession(sid, store.lastPane(target.id, sid), trustBootstrap = true)
         }
     }
 
