@@ -67,6 +67,9 @@ interface RunningNode {
     val proxyPassword: String
     fun state(): String
     fun ping(ip: String, timeoutMillis: Int): String
+
+    /** Why the last dial to [host] through the proxy failed; empty when it worked or long ago. */
+    fun dialError(host: String): String
     fun networkChanged()
     fun close()
 }
@@ -141,7 +144,8 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
         val bound = started.proxyPort
         TailnetProxyAuth.register(bound, started.proxyPassword)
         port = bound
-        _status.value = TailscaleStatus(backendState = "Starting")
+        // No state of its own yet: the node says whether it needs a sign-in or connects straight away.
+        _status.value = TailscaleStatus()
         watchNetwork()
         readState()
         return port
@@ -183,6 +187,15 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
             if (last is TailnetPath.Direct) return last
         }
         return last
+    }
+
+    override fun dialError(host: String): String? {
+        val current = node ?: return null
+        // The Netbird proxy resolves a peer's name before it dials, so its failure is under the address.
+        val names = listOfNotNull(host.substringAfterLast('@'), peerFor(host, peers)).distinct()
+        return names.firstNotNullOfOrNull { name ->
+            runCatching { current.dialError(name) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
     }
 
     /**
@@ -294,13 +307,25 @@ abstract class TailnetBox(protected val context: Context, private val backend: T
                 authUrl = authUrl,
                 networkName = snapshot.networkName,
                 loginLinkRejected = snapshot.authUrl.isNotBlank() && authUrl.isEmpty(),
+                self = snapshot.self,
+                peers = snapshot.peers,
+                health = snapshot.health,
             )
-            if (next.copy(authUrl = "") != _status.value.copy(authUrl = "")) {
-                Diagnostics.event(LOG_TAG, "$name: node state ${next.backendState} peers=${snapshot.peerCount}".trim())
-                if (next.loginLinkRejected) Diagnostics.event(LOG_TAG, "$name: the login link is not HTTPS: not opened")
+            // Logged when what a report needs changed, not on every path or handshake the peers make.
+            if (summary(next) != summary(_status.value)) Diagnostics.event(LOG_TAG, "$name: node ${summary(next)}")
+            if (next.loginLinkRejected && !_status.value.loginLinkRejected) {
+                Diagnostics.event(LOG_TAG, "$name: the login link is not HTTPS: not opened")
             }
             _status.value = next
         }
+    }
+
+    /** The state, the device count and what is wrong, for the diagnostics: names and addresses are left out. */
+    private fun summary(s: TailscaleStatus): String {
+        val online = s.peers.count { it.online == true }
+        return "state ${s.backendState.ifBlank { "-" }} self=${s.self != null} peers=${s.peers.size}" +
+            (if (s.peers.any { it.online != null }) " online=$online" else "") +
+            (if (s.health.isNotEmpty()) " health=${s.health.size}" else "")
     }
 
     // The node's own monitor polls; the app hears about a new network at once and passes it on.

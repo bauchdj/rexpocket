@@ -42,6 +42,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.Phase
+import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.LoginLinkGate
+import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.SavedHost
@@ -79,6 +82,8 @@ fun RexPocketApp(model: RexViewModel) {
     val tailscale by model.tailscale.collectAsState()
     val tailscaleStatus by model.tailscaleStatus.collectAsState()
     val tailnetError by model.tailnetError.collectAsState()
+    val tailnetStage by model.tailnetStage.collectAsState()
+    val connectProgress by model.connectProgress.collectAsState()
     val opening by model.opening.collectAsState()
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val homeFilter by model.homeFilter.collectAsState()
@@ -109,6 +114,9 @@ fun RexPocketApp(model: RexViewModel) {
     var tailscaleOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var creatingHost by remember { mutableStateOf(false) }
+    var tailnetDetails by remember { mutableStateOf(false) }
+    // A device picked in the tailnet sheet: a new host starts from its name and Rex's port.
+    var prefilledHost by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingHost by remember { mutableStateOf<SavedHost?>(null) }
     // The Add host dialog filled in from a rexpocket://add link; null for one typed in.
     var linkedHost by remember { mutableStateOf<HostLink.Read.Ok?>(null) }
@@ -166,12 +174,19 @@ fun RexPocketApp(model: RexViewModel) {
         androidStop = Alerts.androidStop(context)
         onPauseOrDispose { }
     }
-    // A node that still needs a login can only say so through the link it prints, so take the
-    // user straight to it instead of leaving a URL to copy.
-    val authUrl = tailscaleStatus.authUrl
-    LaunchedEffect(authUrl) {
-        if (authUrl.isBlank()) return@LaunchedEffect
-        openLink(context, authUrl)
+    // The node's login link opens by itself only right after the person asked for a sign-in (Join,
+    // or Sign in before the node had its link): any other time it shows on the home screen's card.
+    val loginGate = remember { LoginLinkGate() }
+    LaunchedEffect(tailnetStage) {
+        loginGate.linkToOpen(tailnetStage)?.let { openLink(context, it) }
+    }
+    val signIn: (String) -> Unit = { url ->
+        if (url.isNotBlank()) {
+            loginGate.cancel()
+            openLink(context, url)
+        } else {
+            loginGate.asked(tailnetStage)
+        }
     }
     RexTheme(designMode, terminalThemePreset, textSize) {
         Box(Modifier.fillMaxSize().background(Colors.bg)) {
@@ -189,7 +204,11 @@ fun RexPocketApp(model: RexViewModel) {
                         selectedHostId = selectedHostId,
                         hostStates = hostStates,
                         tailnetPaths = tailnetPaths,
-                        tailnetName = tailscale.backend.displayName,
+                        tailnetBackend = tailscale.backend,
+                        tailnetExternal = tailscale.mode == TailscaleMode.External,
+                        tailnetStage = tailnetStage,
+                        tailnetStatus = tailscaleStatus,
+                        connectProgress = connectProgress,
                         opening = opening,
                         cachedHome = model::cachedHome,
                         filter = homeFilter,
@@ -209,6 +228,10 @@ fun RexPocketApp(model: RexViewModel) {
                         onDisconnect = model::disconnect,
                         onRetry = model::retryNow,
                         onProbePath = model::probeTailnetPath,
+                        onSignIn = signIn,
+                        onTailnetRetry = model::restartTailnet,
+                        onTailnetDetails = { tailnetDetails = true },
+                        onTailnetSettings = { tailscaleOpen = true },
                         onDismissHostNotice = model::dismissHostNotice,
                         onAddHost = { creatingHost = true },
                         onImportHosts = model.hostImport::open,
@@ -375,6 +398,12 @@ fun RexPocketApp(model: RexViewModel) {
         if (creatingHost || editingHost != null) {
             // The list's hosts keep their secrets sealed; the dialog opens the one it edits.
             val editing = remember(editingHost) { editingHost?.let(model::hostWithSecrets) }
+            val done = {
+                creatingHost = false
+                editingHost = null
+                linkedHost = null
+                prefilledHost = null
+            }
             // A link that comes while the dialog is open starts it again with what the link says.
             key(linkedHost) {
                 HostDialog(
@@ -383,18 +412,16 @@ fun RexPocketApp(model: RexViewModel) {
                     existingHosts = hosts,
                     tester = model.hostTester,
                     fromLink = linkedHost,
-                    onDismiss = { creatingHost = false; editingHost = null; linkedHost = null },
-                    onDelete = editingHost?.let { host -> { model.deleteHost(host.id); creatingHost = false; editingHost = null } },
+                    prefillLabel = prefilledHost?.first,
+                    prefillAddress = prefilledHost?.second,
+                    onDismiss = done,
+                    onDelete = editingHost?.let { host -> { model.deleteHost(host.id); done() } },
                     onSave = {
                         model.saveHost(it)
-                        creatingHost = false
-                        editingHost = null
-                        linkedHost = null
+                        done()
                     },
                     onJoinTailnet = {
-                        creatingHost = false
-                        editingHost = null
-                        linkedHost = null
+                        done()
                         tailscaleOpen = true
                     },
                 )
@@ -404,6 +431,33 @@ fun RexPocketApp(model: RexViewModel) {
             // Only a host whose Rex is up can be asked for its host list.
             val connected = hosts.filter { hostStates[it.id]?.phase == Phase.Live }
             HostImportSheet(step, connected, model.hostImport)
+        }
+        if (tailnetDetails) {
+            // The route to the open host is only there to measure while that host is connected.
+            val openHost = hosts.firstOrNull { it.id == selectedHostId && it.id in hostStates }
+            TailnetSheet(
+                backend = tailscale.backend,
+                stage = tailnetStage,
+                status = tailscaleStatus,
+                hosts = hosts,
+                openHost = openHost,
+                path = openHost?.let { tailnetPaths[it.id] },
+                onDismiss = { tailnetDetails = false },
+                onSignIn = signIn,
+                onSettings = { tailscaleOpen = true },
+                onRetry = model::restartTailnet,
+                onProbe = { openHost?.let { model.probeTailnetPath(it.id) } },
+                onPeer = { peer, saved ->
+                    if (saved != null) {
+                        model.connect(saved)
+                    } else {
+                        // Rex's own plaintext port: what `rex server start --extra-listen :7297` opens.
+                        val name = peer.dnsName.trimEnd('.').ifBlank { peer.ips.firstOrNull().orEmpty() }
+                        prefilledHost = peer.name to "$name:${HostAddressParser.PLAIN_PORT}"
+                        creatingHost = true
+                    }
+                },
+            )
         }
         if (settingsOpen) {
             SettingsSheet(
@@ -422,12 +476,15 @@ fun RexPocketApp(model: RexViewModel) {
                     editingHost = host
                 },
                 tailscale = tailscale,
-                tailscaleStatus = tailscaleStatus,
-                tailnetError = tailnetError,
+                tailnetStage = tailnetStage,
                 onDismiss = { settingsOpen = false },
                 onTailscale = {
                     settingsOpen = false
                     tailscaleOpen = true
+                },
+                onTailnetDetails = {
+                    settingsOpen = false
+                    tailnetDetails = true
                 },
                 alerts = alerts,
                 onAlerts = toggleAlerts,
@@ -499,6 +556,7 @@ fun RexPocketApp(model: RexViewModel) {
                 backends = model.tailnetBackends,
                 onDismiss = { tailscaleOpen = false },
                 onJoin = { backend, name, controlUrl, managementUrl, setupKey ->
+                    loginGate.asked(tailnetStage)
                     model.joinTailnet(backend, name, controlUrl, managementUrl, setupKey)
                     tailscaleOpen = false
                 },
@@ -507,6 +565,7 @@ fun RexPocketApp(model: RexViewModel) {
                     tailscaleOpen = false
                 },
                 onLeave = {
+                    loginGate.cancel()
                     model.leaveTailnet()
                     tailscaleOpen = false
                 },

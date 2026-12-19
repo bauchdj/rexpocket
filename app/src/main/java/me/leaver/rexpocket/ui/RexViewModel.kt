@@ -23,6 +23,7 @@ import me.leaver.rexpocket.core.BackgroundHosts
 import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.core.NotReadyException
+import me.leaver.rexpocket.core.ConnectProgress
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.PocketSession
 import me.leaver.rexpocket.core.PocketState
@@ -36,6 +37,7 @@ import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
 import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetPath
+import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TextScale
 import me.leaver.rexpocket.core.Trouble
@@ -153,6 +155,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val hostStates: StateFlow<Map<String, PocketState>> = connections.states
     val tailnetPaths: StateFlow<Map<String, TailnetPath>> = connections.paths
     val hostTester = HostTester(viewModelScope) { host -> connections.checkRoute(host) }
+
+    /** Where the built-in node is on its way to the network; see [Connections.tailnetStage]. */
+    val tailnetStage: StateFlow<TailnetStage> = connections.tailnetStage
+
+    /** How far each host still on its way to a live connection has come, by host id. */
+    val connectProgress: StateFlow<Map<String, ConnectProgress>> = connections.progress
 
     /** Which done and failed panes were seen, by host and pane: on this phone, from the home, or at a desk. */
     val seenMarks: StateFlow<Map<String, String>> = connections.marks.seen
@@ -563,6 +571,16 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (changed || connections.values.any { it.state.problem?.trouble == Trouble.TailnetNotJoined }) {
             reconnectTailnetHosts()
         }
+    }
+
+    /** Starts the joined node again after its start failed: the home screen's Try again. */
+    fun restartTailnet() {
+        val current = tailscale.value
+        if (current.mode != TailscaleMode.BuiltIn || !current.enabled) return
+        Diagnostics.event(CONN_TAG, "restarting the tailnet")
+        connections.startTailnet(current)
+        // The hosts that failed for want of the node connect again once it is up.
+        connections.values.filter { it.state.problem?.trouble == Trouble.Tailnet }.map { it.target }.forEach(::restartConnection)
     }
 
     /**
@@ -1144,6 +1162,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         tailscale = tailscale.value,
         tailnetError = tailnetError.value,
         tailscaleStatus = tailscaleStatus.value,
+        tailnetStage = tailnetStage.value,
+        connectProgress = connectProgress.value,
         tailnetPaths = tailnetPaths.value,
         alerts = alerts.value,
         foreground = foreground,

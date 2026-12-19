@@ -44,6 +44,7 @@ class NetbirdBox(context: Context) : TailnetBox(context, TailnetBackend.Netbird)
         override val proxyPassword: String get() = node.proxyPassword()
         override fun state(): String = node.state()
         override fun ping(ip: String, timeoutMillis: Int): String = node.ping(ip, timeoutMillis)
+        override fun dialError(host: String): String = node.dialError(host)
 
         // The embedded client has no hook for a new network: it finds its paths again by itself.
         override fun networkChanged() = Unit

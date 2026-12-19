@@ -52,6 +52,7 @@ import me.leaver.rexpocket.core.BackgroundKeep
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.SecurityPrefs
+import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.CtrlCKey
@@ -61,7 +62,6 @@ import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.TextSize
-import me.leaver.rexpocket.net.TailscaleStatus
 import me.leaver.rexpocket.update.UpdateState
 import kotlin.math.roundToInt
 
@@ -90,10 +90,12 @@ internal fun SettingsSheet(
     onImportHosts: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
     tailscale: TailscaleSettings,
-    tailscaleStatus: TailscaleStatus,
-    tailnetError: String?,
+    /** Where the built-in node is on its way to the network; see [TailnetStage]. */
+    tailnetStage: TailnetStage,
     onDismiss: () -> Unit,
     onTailscale: () -> Unit,
+    /** Opens the tailnet's details: the node and its devices. */
+    onTailnetDetails: () -> Unit,
     alerts: Boolean,
     onAlerts: () -> Unit,
     alertOnFinished: Boolean,
@@ -179,13 +181,11 @@ internal fun SettingsSheet(
     BackHandler(enabled = page != SettingsPage.Root) { page = back }
 
     val builtIn = tailscale.mode == TailscaleMode.BuiltIn
-    val joined = builtIn && tailscale.enabled && tailscaleStatus.backendState == "Running"
     val tailscaleDetail = when {
         !builtIn -> stringResource(R.string.tailscale_mode_external)
-        tailnetError != null -> stringResource(R.string.tailscale_state_failed)
-        joined -> stringResource(R.string.tailscale_state_running)
-        tailscale.enabled -> tailnetState(tailscaleStatus)
-        else -> stringResource(R.string.tailscale_not_joined)
+        tailnetStage is TailnetStage.Off -> stringResource(R.string.tailscale_not_joined)
+        tailnetStage is TailnetStage.Connected -> stringResource(R.string.tailscale_state_running)
+        else -> tailnetStageText(tailnetStage, tailscale.backend)
     }
     val switchedToStable = stringResource(R.string.update_channel_switched_stable)
     val switchedToPreview = stringResource(R.string.update_channel_switched_preview)
@@ -510,6 +510,13 @@ internal fun SettingsSheet(
                             detail = tailscaleDetail,
                             onClick = onTailscale,
                         )
+                        if (builtIn && tailnetStage is TailnetStage.Connected) {
+                            SheetItem(
+                                label = stringResource(R.string.action_devices),
+                                icon = R.drawable.ic_host,
+                                onClick = onTailnetDetails,
+                            )
+                        }
                         if (hosts.isNotEmpty()) {
                             SheetItem(
                                 label = stringResource(R.string.bg_title),
