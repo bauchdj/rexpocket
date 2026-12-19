@@ -23,6 +23,7 @@ import me.leaver.rexpocket.alerts.AlertLink
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.alerts.HomeWidget
 import me.leaver.rexpocket.alerts.TileStore
+import me.leaver.rexpocket.core.ConnectableKind
 import me.leaver.rexpocket.alerts.WatchService
 import me.leaver.rexpocket.core.HostLink
 import me.leaver.rexpocket.diagnostics.Diagnostics
@@ -93,9 +94,10 @@ class MainActivity : ComponentActivity() {
     /**
      * A tapped notification opens its pane, or its host's group; an alert link the app cannot check
      * (one from before a reinstall) opens the home and says it expired. A host link opens Add host.
-     * The widget's tap opens the home on Activity, where its counts come from; a Quick Settings
-     * tile's long press, or its way to allow notifications, opens Settings › Background and
-     * notifications.
+     * The widget's tap opens the home on Activity, where its counts come from. A Quick Settings
+     * tile's long press opens its page (see [tilePreferences]); one that needs a sign-in opens the
+     * tailnet's sheet, and one that disconnects a tailnet hosts use asks first. Its way to allow
+     * notifications opens Settings › Background and notifications.
      */
     private fun accept(intent: Intent) {
         if (activityOwners.current !== this || isFinishing || isDestroyed) return
@@ -103,6 +105,8 @@ class MainActivity : ComponentActivity() {
             HomeWidget.ACTION_OPEN_ACTIVITY -> return model.openActivity()
             Alerts.ACTION_OPEN_NOTIFICATIONS -> return model.openNotifications()
             TileService.ACTION_QS_TILE_PREFERENCES -> return tilePreferences(intent)
+            TileStore.ACTION_OPEN_PAGE -> return model.openTailnetPage()
+            TileStore.ACTION_CONFIRM_OFF -> return model.askTailnetOff()
         }
         when (val link = Alerts.linkOf(this, intent)) {
             is AlertLink.Pane -> model.openAlert(link.target)
@@ -129,12 +133,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** A long press on one of the app's tiles: a tile with no host opens its picker, any other the page that lists the tiles. */
+    /**
+     * A long press on one of the app's tiles: a tile with nothing on it opens its picker, the
+     * tailnet's tile that tailnet's sheet, and any other (a host's, background mode's) the page that
+     * lists the tiles.
+     */
     private fun tilePreferences(intent: Intent) {
         val component = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_COMPONENT_NAME, ComponentName::class.java)
         val slot = TileStore.slotOf(component)
-        if (slot != null && TileStore(this).of(slot) == null) startActivity(TileStore.pickerIntent(this, slot))
-        else model.openNotifications()
+        val item = slot?.let { TileStore(this).of(it) }
+        when {
+            slot != null && item == null -> startActivity(TileStore.pickerIntent(this, slot))
+            item?.kind == ConnectableKind.Tailnet -> model.openTailnetPage()
+            else -> model.openNotifications()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

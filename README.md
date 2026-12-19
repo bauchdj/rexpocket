@@ -111,9 +111,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
 - **Private when you want.** Settings › Security locks the app behind the phone's fingerprint, face or
   screen lock, after the wait you choose, and can block screenshots and the picture in recent apps.
 - **Quick Settings tiles.** One tile turns background alerts on and off. Three more, each bound to a
-  host you pick, connect it, try it again after a failure, or disconnect it with a tap, and show its
-  state. Add one from a host's menu or Settings › Background and notifications; a long press opens
-  that page.
+  host or the tailnet you pick, connect it, try it again after a failure, or disconnect it with a
+  tap, and show its state. A tap on a tailnet that needs a sign-in opens the app, and one that hosts
+  are connected through asks first. Add one from a host's menu, the tailnet's sheet or Settings ›
+  Background and notifications; a long press opens that page.
 - **Works beside the desk.** The phone holds only the pane it shows and sizes it to the phone; the
   desktop keeps its own tab. **Release** hands a pane back to the desk until you **Take over**.
 - **Your tailnet, without the Tailscale app.** The app runs its own Tailscale node, so a host is
@@ -141,10 +142,6 @@ sends with the window, so a pane that spans two rows is drawn that way.
   own sign-in, and a host can say which account it is on; connecting a host on another account
   switches to it, with an Undo. Leave tailnet asks first, and can forget the sign-in too, so joining
   again asks for one.
-- **Quick Settings tiles.** Add a tile from the tailnet's sheet and connect or disconnect the tailnet
-  from Quick Settings: the tile shows its state, a tap on one that needs a sign-in opens the app, one
-  that hosts use asks first, and a long press opens its sheet. The app has a pool of three tiles,
-  each bound to what you pick.
 - **Hosts over SSH.** Add `ssh://host` and sign in with an account and a password or a private key;
   the app reaches Rex through the SSH daemon the machine already runs - no Rex port has to be open.
   The host key is shown and pinned on the first connection; a changed one stops the connection

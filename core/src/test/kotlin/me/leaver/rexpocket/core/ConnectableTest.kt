@@ -146,6 +146,18 @@ class ConnectableTest {
     }
 
     @Test
+    fun aTileTapOnAHostConnectsRetriesOrDisconnectsIt() {
+        val host = Connectable.host("a1")
+        assertEquals(TileTap.Connect, tileTap(host, hostLinkState(null), 0))
+        assertEquals(TileTap.Connect, tileTap(host, hostLinkState(Phase.Idle), 0))
+        assertEquals(TileTap.Retry, tileTap(host, hostLinkState(Phase.Failed, Problem(Trouble.Unreachable, null)), 0))
+        assertEquals(TileTap.Disconnect, tileTap(host, hostLinkState(Phase.Connecting), 0))
+        assertEquals(TileTap.Disconnect, tileTap(host, hostLinkState(Phase.Live), 0))
+        // A host that waits on its tailnet's sign-in opens the app, as the tailnet's own tile does.
+        assertEquals(TileTap.SignIn, tileTap(host, hostLinkState(Phase.Failed, Problem(Trouble.TailnetNeedsLogin, null)), 0))
+    }
+
+    @Test
     fun aTileTapAsksBeforeTakingHostsOffWithATailnet() {
         assertEquals(TileTap.ConfirmOff, tileTap(Connectable.tailnet("tailscale"), LinkState.Connected, 2))
         // A host has no one behind it to ask about.

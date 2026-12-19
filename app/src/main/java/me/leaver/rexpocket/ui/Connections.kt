@@ -82,6 +82,7 @@ import me.leaver.rexpocket.core.TailnetStage
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.core.explainTailnetProblem
+import me.leaver.rexpocket.core.hostLinkState
 import me.leaver.rexpocket.core.linkState
 import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.PromptAnswer
@@ -628,44 +629,68 @@ internal class Connections private constructor(private val app: Application) {
         if (why == null) control.retry(currentTailnet) else control.restartNode(currentTailnet, why)
     }
 
-    // What a Quick Settings tile asks of a connection. A tile is bound to a Connectable; the tailnet
-    // is the only kind here. Host tiles join in each of these, as a Connectable.host(id) branch.
+    // What a Quick Settings tile asks of a connection. A tile is bound to a Connectable: a host or
+    // the tailnet joined.
 
-    /** Ticks whenever the tailnet's state or name may have changed, which is when a tile draws again. */
-    val changes: Flow<Unit> = merge(tailnetStage, tailscale, profiles).map { }
+    /** Ticks whenever a host's or the tailnet's state or name may have changed, which is when a tile draws again. */
+    val changes: Flow<Unit> = merge(states, tailnetStage, tailscale, profiles).map { }
 
     /** [item]'s state, in the words every tile shares; a tailnet that is not the one joined is off. */
     fun stateOf(item: Connectable): LinkState = when (item.kind) {
+        ConnectableKind.Host -> registry[item.id]?.state.let { hostLinkState(it?.phase, it?.problem) }
         ConnectableKind.Tailnet -> if (nameOf(item) != null) tailnetStage.value.linkState() else LinkState.Off
-        ConnectableKind.Host -> LinkState.Off
     }
 
-    /** [item]'s name, or null when it is gone: a tailnet left, or its backend changed. */
+    /** [item]'s name, or null when it is gone: a host removed, a tailnet left or its backend changed. */
     fun nameOf(item: Connectable): String? = when (item.kind) {
+        ConnectableKind.Host -> store.find(item.id)?.let { it.label.ifBlank { it.host } }
         ConnectableKind.Tailnet -> tailscale.value
             .takeIf { it.mode == TailscaleMode.BuiltIn && it.enabled && it.backend.storageKey == item.id }
             ?.backend?.let { tailnetLabel(it.displayName, profiles.value.activeOf(it).name, profiles.value.of(it).size) }
-        ConnectableKind.Host -> null
     }
 
-    /** What a tile can be bound to: the tailnet joined. */
-    fun connectables(): List<Connectable> = listOfNotNull(Connectable.tailnet(currentTailnet).takeIf { nameOf(it) != null })
+    /** Everything a tile can be bound to: the tailnet joined, then the saved hosts. */
+    fun connectables(): List<Connectable> =
+        listOfNotNull(Connectable.tailnet(currentTailnet).takeIf { nameOf(it) != null }) + store.list().map { Connectable.host(it.id) }
 
     /** Connects [item] by hand, as its Connect does; false when it is gone. */
     fun connectItem(item: Connectable): Boolean {
-        if (nameOf(item) == null) return false
-        connectTailnet(item.id)
+        when (item.kind) {
+            ConnectableKind.Host -> ensureConnected(store.find(item.id) ?: return false)
+            ConnectableKind.Tailnet -> {
+                if (nameOf(item) == null) return false
+                connectTailnet(item.id)
+            }
+        }
         return true
     }
 
-    /** Tries [item] again now after a failure, as its sheet's Try again does. */
+    /**
+     * Tries [item] again now after a failure, as its Retry or Try again does. A host whose session
+     * is still running retries it; one without is connected anew.
+     */
     fun retryItem(item: Connectable) {
-        if (nameOf(item) != null) control.retry(item.id)
+        when (item.kind) {
+            ConnectableKind.Host -> {
+                val saved = store.find(item.id) ?: return
+                val connection = registry[item.id]
+                if (connection != null && connection.sessionJob?.isActive == true) {
+                    connection.session?.retryNow()
+                } else {
+                    stop(item.id)
+                    ensureConnected(saved)
+                }
+            }
+            ConnectableKind.Tailnet -> if (nameOf(item) != null) control.retry(item.id)
+        }
     }
 
-    /** Disconnects [item] by hand: the tailnet and the hosts connected through it. */
+    /** Disconnects [item] by hand: a host, or the tailnet and the hosts connected through it. */
     fun disconnectItem(item: Connectable) {
-        if (nameOf(item) != null) disconnectTailnet(item.id)
+        when (item.kind) {
+            ConnectableKind.Host -> disconnect(item.id)
+            ConnectableKind.Tailnet -> if (nameOf(item) != null) disconnectTailnet(item.id)
+        }
     }
 
     private fun setProfiles(next: TailnetProfiles) {
