@@ -1314,7 +1314,7 @@ private val DesignMode.mark: Int
         DesignMode.Dark -> R.drawable.ic_dark_mode
     }
 
-private val TerminalColors.label: Int
+internal val TerminalColors.label: Int
     get() = when (this) {
         TerminalColors.MatchApp -> R.string.appearance_match_app
         TerminalColors.Dark -> R.string.appearance_always_dark

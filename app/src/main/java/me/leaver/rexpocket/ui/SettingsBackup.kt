@@ -79,7 +79,6 @@ import me.leaver.rexpocket.data.FontCatalog
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SYSTEM_FONT
 import me.leaver.rexpocket.data.SavedHost
-import me.leaver.rexpocket.data.TerminalThemePreset
 import me.leaver.rexpocket.data.TextSize
 import me.leaver.rexpocket.diagnostics.Diagnostics
 
@@ -112,29 +111,9 @@ internal fun AppTextSize.toTextSize(): TextSize = when (this) {
     AppTextSize.Largest -> TextSize.Percent150
 }
 
-/**
- * The terminal's colours as a backup names them: the app's own, always dark, or always light. This
- * build's themes are named presets, so each dark one is "dark" and each light one "light".
- */
-internal fun TerminalThemePreset.toBackup(): TerminalColors = when (this) {
-    TerminalThemePreset.Auto -> TerminalColors.MatchApp
-    TerminalThemePreset.MerinoLight, TerminalThemePreset.SolarizedLight -> TerminalColors.Light
-    TerminalThemePreset.SlateDark, TerminalThemePreset.PureBlack, TerminalThemePreset.TokyoNight, TerminalThemePreset.CatppuccinMocha ->
-        TerminalColors.Dark
-}
-
-/** The preset an import sets for a backup's terminal colours: Auto, the plain dark theme, or the plain light one. */
-internal fun TerminalColors.toPreset(): TerminalThemePreset = when (this) {
-    TerminalColors.MatchApp -> TerminalThemePreset.Auto
-    TerminalColors.Dark -> TerminalThemePreset.SlateDark
-    TerminalColors.Light -> TerminalThemePreset.MerinoLight
-}
-
 /** The phone's settings, as the view model holds them: what a backup is made of and laid onto. */
 data class PhoneSettings(
     val appearance: Appearance,
-    /** The theme preset behind [Appearance.terminal], which names only dark, light or the app's. */
-    val terminalPreset: TerminalThemePreset,
     val fontScale: Float,
     val alertPrefs: AlertPrefs,
     val backgroundMode: Boolean,
@@ -430,11 +409,7 @@ class SettingsBackupper(
                         problem = SettingsProblem(SettingsProblem.Kind.Plan, "hosts", hosts = planned.problem),
                     )
                     is HostImportPlan.Planned -> {
-                        val now = read()
-                        // The terminal colours are named as the themes they are here: what it is now, and what the import sets.
-                        val changes = settingChanges(backup, current(hosts), planned.plan).map { c ->
-                            if (c.key == SettingKey.TerminalColors) c.copy(old = now.terminalPreset, new = (c.new as TerminalColors).toPreset()) else c
-                        }
+                        val changes = settingChanges(backup, current(hosts), planned.plan)
                         // A box of another build's tailnet identities alone holds nothing for this build to open.
                         val sealed = backup.secrets?.takeUnless { it.identitiesOnly }
                         Diagnostics.event(TAG, "import read: ${backup.hosts.size} hosts, ${changes.size} settings, secrets=${backup.secrets != null}")
@@ -1001,8 +976,7 @@ private fun settingValue(v: Any?): String = when (v) {
     is Float -> "${Math.round(v * 100)}%"
     is AppTheme -> stringResource(v.toDesign().label)
     is AppTextSize -> v.toTextSize().label()
-    is TerminalThemePreset -> stringResource(v.label)
-    is TerminalColors -> stringResource(v.toPreset().label)
+    is TerminalColors -> stringResource(v.label)
     is CtrlCKey -> stringResource(if (v == CtrlCKey.Hold) R.string.keybar_ctrl_c_hold else R.string.keybar_ctrl_c_tap)
     is String -> when (v) {
         HomeFilter.All.name -> stringResource(R.string.filter_all)
