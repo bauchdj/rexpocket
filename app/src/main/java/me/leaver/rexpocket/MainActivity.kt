@@ -117,10 +117,12 @@ class MainActivity : ComponentActivity() {
             if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
                 model.openHostLink(intent.dataString.orEmpty())
             } else {
-                // "Open with" on a host list: the import shows what it would change.
-                hostListToOpen(this, intent)?.let(model.hostImport::readUri)
-                // Something shared from another app: its sheet waits for a tap.
-                readShare(this, intent)?.let(model::offerShare)
+                // "Open with" on a settings backup or a host list: the import shows what it would change.
+                hostListToOpen(this, intent)?.let { uri -> model.settingsBackup.readUri(uri) { model.hostImport.readUri(uri) } }
+                // Something shared from another app: a settings backup opens its import; anything else waits in the share sheet for a tap.
+                readShare(this, intent)?.let { share ->
+                    if (!model.settingsBackup.offerShare(share, intent.type) { model.offerShare(share) }) model.offerShare(share)
+                }
             }
         }
     }
