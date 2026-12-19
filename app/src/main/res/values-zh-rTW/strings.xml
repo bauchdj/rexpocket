@@ -688,6 +688,11 @@
     <string name="settings_font_size">字級</string>
     <string name="settings_text_size">文字大小</string>
     <string name="settings_text_size_hint">終端機保留自己的字級</string>
+    <string name="appearance_terminal">終端機顏色</string>
+    <string name="appearance_terminal_hint">終端機自己的顏色，不隨應用程式主題</string>
+    <string name="appearance_match_app">跟隨應用程式</string>
+    <string name="appearance_always_dark">一律深色</string>
+    <string name="appearance_always_light">一律淺色</string>
     <string name="settings_search_hint">搜尋設定</string>
     <string name="theme_auto">跟隨外觀</string>
     <string name="theme_merino_light">Merino 淺色</string>

@@ -99,6 +99,7 @@ fun RexPocketApp(model: RexViewModel) {
     val designMode by model.designMode.collectAsState()
     val textSize by model.textSize.collectAsState()
     val terminalThemePreset by model.terminalThemePreset.collectAsState()
+    val terminalColors by model.terminalColors.collectAsState()
     val clipboardReadPolicy by model.clipboardReadPolicy.collectAsState()
     val clipboardReadPrompt by model.clipboardReadPrompt.collectAsState()
     val voiceTyping by model.voiceTyping.collectAsState()
@@ -209,7 +210,7 @@ fun RexPocketApp(model: RexViewModel) {
             loginGate.asked(tailnetStage)
         }
     }
-    RexTheme(designMode, terminalThemePreset, textSize) {
+    RexTheme(designMode, terminalThemePreset, textSize, terminalColors) {
         Box(Modifier.fillMaxSize().background(Colors.bg)) {
             val window = windowSize()
             // A tablet or a desk window keeps the list beside the pane: a session or a tab is
@@ -563,6 +564,8 @@ fun RexPocketApp(model: RexViewModel) {
                 onDesignMode = model::setDesignMode,
                 terminalThemePreset = terminalThemePreset,
                 onTerminalThemePreset = model::setTerminalThemePreset,
+                terminalColors = terminalColors,
+                onTerminalColors = model::setTerminalColors,
                 textSize = textSize,
                 onTextSize = model::setTextSize,
                 fontScale = font,
