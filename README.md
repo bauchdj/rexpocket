@@ -106,6 +106,13 @@ sends with the window, so a pane that spans two rows is drawn that way.
   from a QR code by the phone's camera app, opens Add host filled in. The link holds an address and
   a name, never a password or a key, and nothing is saved until you tap Save. `tools/host-link.sh`
   prints one, and its QR code when `qrencode` is installed.
+- **Import and export hosts.** Settings › Remote hosts and the empty home screen have Import hosts: pick
+  a `rexpocket-hosts/1` file (names, SSH addresses and host keys), paste one from the clipboard, open
+  one with "Open with", or ask the Rex a connected host runs for the hosts it knows. A review lists
+  what is new, changed or unchanged before anything is written; nothing is ever removed, and a pinned
+  host key is replaced only when that host is confirmed on its own. Each new SSH host gets a key of
+  its own, shown afterwards as `authorized_keys` lines and JSON to install. Export hosts writes or
+  shares the same file from the phone's SSH hosts, never a password or a key.
 - **Knows when it is old.** Once a day, and whenever Settings › About is tapped, the app asks its
   GitHub releases whether a newer build exists and says so; nothing is downloaded until you ask, and
   Android asks once for permission to install it. The update channel says what counts as newer:

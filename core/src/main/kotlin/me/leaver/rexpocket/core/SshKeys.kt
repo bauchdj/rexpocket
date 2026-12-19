@@ -3,6 +3,8 @@ package me.leaver.rexpocket.core
 import net.i2p.crypto.eddsa.EdDSAPrivateKey
 import net.i2p.crypto.eddsa.spec.EdDSANamedCurveTable
 import net.i2p.crypto.eddsa.spec.EdDSAPrivateKeySpec
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
@@ -43,7 +45,7 @@ object SshKeys {
      * The comment of an unencrypted OpenSSH private key; null for any other key (an encrypted one
      * keeps its comment inside the encryption).
      */
-    private fun commentOf(privateKey: String): String? = runCatching {
+    fun commentOf(privateKey: String): String? = runCatching {
         val body = privateKey.trim().lines().filter { !it.startsWith("-----") }.joinToString("")
         val buf = ByteBuffer.wrap(Base64.getMimeDecoder().decode(body))
         val magic = ByteArray(MAGIC.size).also { buf.get(it) }
@@ -125,5 +127,25 @@ object SshKeys {
         val out = ByteArrayOutputStream()
         DataOutputStream(out).use(block)
         return out.toByteArray()
+    }
+}
+
+/**
+ * The public keys of the hosts an import added, for the person to install: as `authorized_keys` text
+ * and as `rexpocket-public-keys/1` JSON a provisioning tool can install itself. Public keys only.
+ */
+object PublicKeyList {
+    const val FORMAT = "rexpocket-public-keys/1"
+
+    data class Entry(val name: String, val publicKey: String)
+
+    /** A `# name` line over each key's line, which `authorized_keys` reads as a comment. */
+    fun authorizedKeys(entries: List<Entry>): String =
+        entries.joinToString("\n", postfix = "\n") { "# ${it.name.filterNot { c -> c.isISOControl() }}\n${it.publicKey}" }
+
+    fun json(entries: List<Entry>): String {
+        val hosts = JSONArray()
+        entries.forEach { hosts.put(JSONObject().put("name", it.name).put("publicKey", it.publicKey)) }
+        return JSONObject().put("format", FORMAT).put("hosts", hosts).toString(2)
     }
 }

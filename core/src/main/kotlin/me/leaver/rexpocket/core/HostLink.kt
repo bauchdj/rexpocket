@@ -16,9 +16,6 @@ object HostLink {
     /** The longest link read: an address and a name, with room to spare. */
     const val MAX_LENGTH = 1024
 
-    /** The longest host name, as Rex takes one. */
-    private const val MAX_NAME = 64
-
     sealed interface Read {
         /** [address] as the host dialog's Address field takes it; [name] null when the link names none. */
         data class Ok(val address: String, val name: String?) : Read
@@ -56,7 +53,7 @@ object HostLink {
         if (parsed.host.isBlank()) return Read.Refused("address not readable")
         if (params["name"]?.any { it.isISOControl() } == true) return Read.Refused("bad name")
         val name = params["name"]?.trim()?.takeIf { it.isNotEmpty() }
-        if (name != null && name.length > MAX_NAME) return Read.Refused("bad name")
+        if (name != null && !RexHostList.validLabel(name)) return Read.Refused("bad name")
         return Read.Ok(address, name)
     }
 

@@ -21,6 +21,7 @@ import me.leaver.rexpocket.ui.LockGate
 import me.leaver.rexpocket.ui.RexPocketApp
 import me.leaver.rexpocket.ui.RexViewModel
 import me.leaver.rexpocket.ui.rememberDeviceAuthenticator
+import me.leaver.rexpocket.ui.hostListToOpen
 
 class MainActivity : ComponentActivity() {
     private val model: RexViewModel by viewModels()
@@ -39,8 +40,8 @@ class MainActivity : ComponentActivity() {
         // bug that kills the app is the one worth recording), and the crash handler that writes a
         // failure into it before the app goes.
         Diagnostics.install(this)
-        // A tapped alert opens its pane, and a host link opens Add host; a recreated activity has
-        // already acted on its intent.
+        // A tapped alert opens its pane, a host link opens Add host and a host list opens the import;
+        // a recreated activity has already acted on its intent.
         if (savedInstanceState == null) accept(intent)
         // The hosts start connecting now, not after the first frame or the app lock's prompt: the
         // app itself is left out of the composition while locked. Once per view model.
@@ -77,8 +78,13 @@ class MainActivity : ComponentActivity() {
             Alerts.consume(intent)?.let(model::openAlert)
             // A launch from Recents carries the intent the task started with: not a new link.
             val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-            if (!fromHistory && intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
-                model.openHostLink(intent.dataString.orEmpty())
+            if (!fromHistory) {
+                if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme.equals(HostLink.SCHEME, ignoreCase = true)) {
+                    model.openHostLink(intent.dataString.orEmpty())
+                } else {
+                    // "Open with" on a host list: the import shows what it would change.
+                    hostListToOpen(this, intent)?.let(model.hostImport::readUri)
+                }
             }
         }
     }

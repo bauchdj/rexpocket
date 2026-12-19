@@ -908,6 +908,12 @@ class PocketSession(
     }
 
     /**
+     * The Rex servers this one knows by label (`hosts.list`), read for an import: the endpoints the
+     * phone can use, and the hosts it cannot, as [HostImportParse]. Changes nothing.
+     */
+    suspend fun hostList(): HostImportParse = RexHostList.read(rpc("hosts.list", JSONObject()))
+
+    /**
      * Keystrokes and mouse reports from the terminal view arrive as UTF-8 bytes. They join the
      * input queue without waiting, so a swipe is never throttled by the caller.
      */
