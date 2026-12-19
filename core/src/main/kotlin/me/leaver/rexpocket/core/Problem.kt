@@ -70,6 +70,9 @@ class ConnectionDroppedException(message: String, cause: Throwable?) : Exception
 /** An action that needs a connection, a session or a pane before there is one. */
 class NotReadyException(message: String) : IllegalStateException(message)
 
+/** A failure that already knows what it is, such as a tailnet route that could not be set up. */
+class ProblemException(val problem: Problem) : Exception(problem.detail ?: problem.trouble.name)
+
 /**
  * OkHttp can reduce a failure under a socket it was given to "exhausted all routes", dropping the
  * reason. When the transport knows what happened, and the generic failure says nothing specific,
@@ -86,6 +89,7 @@ fun Throwable.explainedBy(transport: Throwable?): Throwable {
 /** Classifies by exception type along the cause chain; the message is kept as detail. */
 fun Throwable.toProblem(): Problem {
     val chain = generateSequence(this) { it.cause }.toList()
+    chain.firstOrNull { it is ProblemException }?.let { return (it as ProblemException).problem }
     chain.firstOrNull { it is SshHostKeyException }?.let { error ->
         val ssh = error as SshHostKeyException
         return Problem(

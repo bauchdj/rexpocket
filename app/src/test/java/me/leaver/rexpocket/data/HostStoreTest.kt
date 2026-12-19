@@ -3,6 +3,8 @@ package me.leaver.rexpocket.data
 import android.content.SharedPreferences
 import me.leaver.rexpocket.core.HostAddressParser
 import me.leaver.rexpocket.ui.asSavedHost
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -188,6 +190,79 @@ class HostStoreTest {
         val host = working().find("p")!!
         assertNull(host.stored)
         assertFalse(host.secretsUnreadable)
+    }
+
+    @Test
+    fun otherAddressesAndTheSwitchSurviveASave() {
+        val host = SavedHost(
+            id = "o", label = "o", host = "mac.local", port = 7297, plaintext = true,
+            fallbacks = listOf("ws://192.168.1.20:7297", "ws://100.92.1.2:7297"), tryOthers = false,
+        )
+        working().upsert(host)
+
+        val later = working().find("o")!!
+        assertEquals(listOf("ws://192.168.1.20:7297", "ws://100.92.1.2:7297"), later.fallbacks)
+        assertFalse(later.tryOthers)
+    }
+
+    @Test
+    fun aHostWithNoOtherAddressesWritesNeitherField() {
+        working().upsert(SavedHost(id = "p", label = "p", host = "p.example.com", port = 7297, plaintext = true))
+
+        val written = JSONArray(prefs.getString("hosts", null)).getJSONObject(0)
+        assertFalse(written.has("fallbacks"))
+        assertFalse(written.has("tryOthers"))
+        val host = working().find("p")!!
+        assertTrue(host.fallbacks.isEmpty())
+        assertTrue(host.tryOthers)
+    }
+
+    @Test
+    fun hostsSavedWithOtherAddressesAreReadAsTheyWereWritten() {
+        // The stored form of the fields: a JSON list of address texts, and tryOthers only when off.
+        prefs.edit().putString(
+            "hosts",
+            """[{"id":"a","label":"a","host":"mac.local","port":7297,"plaintext":true,"viaTailscale":false,
+                "fallbacks":["ws://192.168.1.20:7297","","ssh://me@100.92.1.2:22"],"tryOthers":false}]""",
+        ).apply()
+
+        val host = working().find("a")!!
+        assertEquals(listOf("ws://192.168.1.20:7297", "ssh://me@100.92.1.2:22"), host.fallbacks)
+        assertFalse(host.tryOthers)
+    }
+
+    @Test
+    fun theAddressThatWorkedLastIsKeptWithItsTimeAndGoneWithTheHost() {
+        val store = working()
+        store.upsert(SavedHost(id = "o", label = "o", host = "mac.local", port = 7297, plaintext = true))
+        assertNull(store.lastRoute("o"))
+
+        store.setLastRoute("o", "ws://192.168.1.20:7297", 1_234L)
+        assertEquals("ws://192.168.1.20:7297" to 1_234L, working().lastRoute("o"))
+        // Stored as the key and the time, under the host's own preference key.
+        val raw = JSONObject(prefs.getString("route:o", null)!!)
+        assertEquals("ws://192.168.1.20:7297", raw.getString("key"))
+        assertEquals(1_234L, raw.getLong("at"))
+
+        store.delete("o")
+        assertNull(working().lastRoute("o"))
+    }
+
+    @Test
+    fun theRoutesOfAHostAreItsOwnAddressThenTheOthersWithTheLastOneFirstWhileRecent() {
+        val host = SavedHost(
+            id = "o", label = "o", host = "mac.local", port = 7297, plaintext = true,
+            fallbacks = listOf("ws://192.168.1.20:7297", "ws://100.92.1.2:7297"),
+        )
+        assertEquals(
+            listOf("ws://mac.local:7297", "ws://192.168.1.20:7297", "ws://100.92.1.2:7297"),
+            host.routes().map { it.key },
+        )
+        assertEquals(
+            listOf("ws://100.92.1.2:7297", "ws://mac.local:7297", "ws://192.168.1.20:7297"),
+            host.routes(lastKey = "ws://100.92.1.2:7297", lastAt = 1_000, now = 2_000).map { it.key },
+        )
+        assertEquals(listOf("ws://mac.local:7297"), host.copy(tryOthers = false).routes().map { it.key })
     }
 }
 
