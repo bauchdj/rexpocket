@@ -814,7 +814,7 @@ internal class Connections private constructor(private val app: Application) {
         // the device comes online - so the problem is told again on either.
         launch {
             combine(s.state, tailscaleStatus) { st, _ -> st }.collect { st ->
-                registry.publish(c, explained(st, c.target))
+                registry.publish(c, explained(st, c))
                 // Rex answered the connection: the host was reached, and what is left is its sessions.
                 // (OkHttp's own socket events cannot tell: a WebSocket call drops its event listener.)
                 if (st.clientId != null && st.phase != Phase.Live) progress(c, ConnectStep.OpenRex)
@@ -856,9 +856,10 @@ internal class Connections private constructor(private val app: Application) {
      * reached through the built-in node: an offline device, a name the tailnet does not have, a port
      * nothing listens on, a node that needs a sign-in. See [explainTailnetProblem].
      */
-    private fun explained(st: PocketState, target: SavedHost): PocketState {
+    private fun explained(st: PocketState, c: HostConnection): PocketState {
         val problem = st.problem ?: return st
-        if (!usesBuiltInTailscale(target) || st.phase == Phase.Live) return st
+        if (!usesBuiltInTailscale(c) || st.phase == Phase.Live) return st
+        val target = c.target
         val status = tailscaleStatus.value
         val host = target.host.substringAfterLast('@')
         val dial = runCatching { nodeFor(tailscale.value).dialError(host) }.getOrNull()
