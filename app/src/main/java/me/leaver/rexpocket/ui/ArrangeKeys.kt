@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -377,7 +378,7 @@ private fun SheetScope.AddKeysPage(arrangement: KeyArrangement, page: ArrangePag
         ) {
             for (barKey in ofKind) {
                 val there = if (group != null) barKey in group.keys else arrangement.has(barKey)
-                KeyChip(keyFace(barKey, arrangement), keyName(barKey, arrangement), there) { on ->
+                KeyChip(keyFace(barKey, arrangement), keyName(barKey, arrangement), barKey.pref, there) { on ->
                     change {
                         when {
                             group != null && on -> it.addToGroup(group.id, barKey)
@@ -394,7 +395,7 @@ private fun SheetScope.AddKeysPage(arrangement: KeyArrangement, page: ArrangePag
 }
 
 @Composable
-private fun KeyChip(face: String, name: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+private fun KeyChip(face: String, name: String, pref: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     val state = stringResource(if (checked) R.string.arrange_chip_added else R.string.arrange_chip_not_added)
     Box(
         Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
@@ -403,6 +404,7 @@ private fun KeyChip(face: String, name: String, checked: Boolean, onChecked: (Bo
             .border(1.dp, if (checked) Colors.accent else Colors.line, RoundedCornerShape(Radius.chip))
             .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChecked)
             .semantics { contentDescription = name; stateDescription = state }
+            .testTag("chip-$pref")
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -445,12 +447,14 @@ private fun ArrangeRow(
             .onSizeChanged { rowPx = it.height + with(density) { 1.dp.toPx() } }
             .zIndex(if (dragging) 1f else 0f)
             .graphicsLayer { translationY = if (dragging) offset else 0f }
+            .testTag("arrange-${barKey.pref}")
             .padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val dragLabel = stringResource(R.string.arrange_drag, name)
         Box(
             Modifier.size(TOUCH)
+                .testTag("arrange-handle-${barKey.pref}")
                 .semantics { contentDescription = dragLabel }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
