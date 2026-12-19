@@ -114,6 +114,9 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         )
     }
 
+    /** Every host with its secrets opened ([withSecrets]): for an import, not for drawing. */
+    fun listWithSecrets(): List<SavedHost> = list().map(::withSecrets)
+
     fun list(): List<SavedHost> {
         val raw = prefs.getString(KEY_HOSTS, "[]") ?: "[]"
         val arr = JSONArray(raw)
@@ -148,6 +151,11 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
     fun upsert(host: SavedHost) {
         val next = list().filter { it.id != host.id } + host
         write(next)
+    }
+
+    /** Writes [hosts] as the whole list, in their order: an import's changes in one write. */
+    fun saveAll(hosts: List<SavedHost>) {
+        write(hosts)
     }
 
     fun delete(id: String) {

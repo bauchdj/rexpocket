@@ -155,6 +155,7 @@ internal fun HomeScreen(
     onProbePath: (String) -> Unit,
     onDismissHostNotice: (String, Long) -> Unit,
     onAddHost: () -> Unit,
+    onImportHosts: () -> Unit,
     onEditHost: (SavedHost) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -186,7 +187,7 @@ internal fun HomeScreen(
     BackHandler(enabled = searchOpen, onBack = closeSearch)
 
     if (hosts.isEmpty()) {
-        EmptyHome(onAdd = onAddHost)
+        EmptyHome(onAdd = onAddHost, onImport = onImportHosts)
     } else {
         val listState = rememberLazyListState()
         // A user's drag supersedes automatic restore. Restoring the list position or
@@ -341,6 +342,7 @@ internal fun HomeScreen(
                         item(key = "add-host") {
                             Spacer(Modifier.height(12.dp))
                             AddHostRow(onClick = { onBrowse(); onAddHost() })
+                            ImportHostsRow(onClick = { onBrowse(); onImportHosts() })
                         }
                     }
                 }
@@ -882,7 +884,7 @@ private fun SearchBar(
 }
 
 @Composable
-private fun EmptyHome(onAdd: () -> Unit) {
+private fun EmptyHome(onAdd: () -> Unit, onImport: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().navigationBarsPadding().padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -902,6 +904,8 @@ private fun EmptyHome(onAdd: () -> Unit) {
         )
         Spacer(Modifier.height(32.dp))
         PrimaryButton(stringResource(R.string.action_add_host), onClick = onAdd)
+        Spacer(Modifier.height(12.dp))
+        SecondaryButton(stringResource(R.string.import_hosts_title), icon = R.drawable.ic_host, onClick = onImport)
     }
 }
 

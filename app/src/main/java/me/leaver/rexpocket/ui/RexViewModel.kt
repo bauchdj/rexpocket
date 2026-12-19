@@ -578,6 +578,28 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         updateWatchNotification()
     }
 
+    /**
+     * Import hosts and Export hosts. Its changes reach the connections as a saved host's do: a new or
+     * changed host connects again (or stays stopped when its monitoring is off).
+     */
+    val hostImport = HostImporter(
+        app = app,
+        store = store,
+        scope = viewModelScope,
+        onChanged = ::hostsImported,
+        rexHosts = { id -> connections[id]?.session?.hostList() },
+    )
+
+    private fun hostsImported() {
+        val before = hosts.value.associateBy { it.id }
+        val after = store.list()
+        hosts.value = after
+        after.filter { before[it.id] != it }.forEach {
+            if (store.monitoringEnabled(it.id)) restartConnection(it) else stopConnection(it.id)
+        }
+        updateWatchNotification()
+    }
+
     /** Confirm only the key of the host whose dialog was displayed. */
     fun trustSshHostKey(hostId: String, fingerprint: String) {
         val current = store.find(hostId) ?: return

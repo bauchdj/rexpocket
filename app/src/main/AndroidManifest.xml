@@ -42,6 +42,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rexpocket" android:host="add" />
             </intent-filter>
+            <!-- "Open with" on a host list (rexpocket-hosts/1), a JSON file. -->
+            <intent-filter android:label="@string/import_open_with">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
         </activity>
         <!-- The diagnostics report is written to the cache and handed out one file at a time. -->
         <provider

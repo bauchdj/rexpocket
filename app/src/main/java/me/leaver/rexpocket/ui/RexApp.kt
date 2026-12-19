@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.HostLink
+import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.SavedHost
@@ -106,11 +107,13 @@ fun RexPocketApp(model: RexViewModel) {
     LaunchedEffect(hostLink) {
         val link = hostLink ?: return@LaunchedEffect
         settingsOpen = false
+        model.hostImport.close()
         editingHost = null
         linkedHost = link
         creatingHost = true
         model.hostLinkShown()
     }
+    val hostImportStep by model.hostImport.step.collectAsState()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     var reportPreview by remember { mutableStateOf<String?>(null) }
@@ -193,6 +196,7 @@ fun RexPocketApp(model: RexViewModel) {
                         onProbePath = model::probeTailnetPath,
                         onDismissHostNotice = model::dismissHostNotice,
                         onAddHost = { creatingHost = true },
+                        onImportHosts = model.hostImport::open,
                         onEditHost = { editingHost = it },
                         onOpenSettings = { settingsOpen = true },
                     )
@@ -354,6 +358,11 @@ fun RexPocketApp(model: RexViewModel) {
                 )
             }
         }
+        hostImportStep?.let { step ->
+            // Only a host whose Rex is up can be asked for its host list.
+            val connected = hosts.filter { hostStates[it.id]?.phase == Phase.Live }
+            HostImportSheet(step, connected, model.hostImport)
+        }
         if (settingsOpen) {
             SettingsSheet(
                 hosts = hosts,
@@ -361,6 +370,10 @@ fun RexPocketApp(model: RexViewModel) {
                 onAddHost = {
                     settingsOpen = false
                     creatingHost = true
+                },
+                onImportHosts = {
+                    settingsOpen = false
+                    model.hostImport.open()
                 },
                 onEditHost = { host ->
                     settingsOpen = false
