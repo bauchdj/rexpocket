@@ -199,6 +199,7 @@ fun RexPocketApp(model: RexViewModel) {
                         launchTemplates = launchTemplates,
                         onLaunchTemplates = model::setLaunchTemplates,
                         onRunTemplate = model::runTemplate,
+                        onManage = model::manage,
                         onDisconnect = model::disconnect,
                         onRetry = model::retryNow,
                         onProbePath = model::probeTailnetPath,

@@ -731,6 +731,35 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The home's session and tab sheets, on [hostId]: rename, move, close and end by id, without
+     * attaching the session. A failure is said on the home, with a Retry that sends it again.
+     */
+    fun manage(hostId: String, action: HomeAction) {
+        val s = connections[hostId]?.session
+        if (s == null) {
+            _homeNotices.tryEmit(HomeNotice.Failed(hostId, action, getApplication<Application>().getString(R.string.home_needs_connect)))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (action) {
+                    is HomeAction.RenameSession -> s.renameSession(action.label, action.sessionId)
+                    is HomeAction.EndSession -> s.destroySession(action.sessionId)
+                    is HomeAction.RenameTab -> s.renameWindow(action.label, action.windowId, action.sessionId)
+                    is HomeAction.CloseTab -> s.closeWindow(action.windowId, action.sessionId)
+                    is HomeAction.MoveSession -> s.moveSession(action.sessionId, action.to)
+                    is HomeAction.MoveTab -> s.moveWindow(action.sessionId, action.windowId, action.to)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val detail = e.toProblem().detail ?: e.message ?: e.javaClass.simpleName
+                _homeNotices.tryEmit(HomeNotice.Failed(hostId, action, detail))
+            }
+        }
+    }
+
     internal fun cachedHome(hostId: String): CachedHome = store.cachedHome(hostId)
 
     private fun enterSession(
@@ -1142,6 +1171,9 @@ sealed interface HomeNotice {
 
     /** Approve or Deny could not reach the pane. */
     data object NotAnswered : HomeNotice
+
+    /** A sheet's action that Rex refused or that did not get through; Retry sends it again. */
+    data class Failed(val hostId: String, val action: HomeAction, val detail: String) : HomeNotice
 }
 
 internal fun shownPane(st: PocketState): Pair<String, String>? {
