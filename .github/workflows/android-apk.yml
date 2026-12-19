@@ -1,0 +1,324 @@
+name: android-apk
+
+# Builds the APKs for testing on a phone, all signed with the permanent fork key:
+#   rexpocket.apk         the app
+#   rexpocket-debug.apk   rexpocket.apk as a debug build, for a debugger or Layout Inspector
+# rexpocket.apk is the `optimized` build type: the release build (R8, shrunk resources, baseline
+# profile, not debuggable) signed with that key, so it installs over the last one as an update.
+# See docs/design/r8.md. Download them from the run's rexpocket-apks artifact; R8's mapping.txt for
+# the optimized APK is in rexpocket-mapping, for retracing a stack trace from Diagnostics.
+#
+# The `release` job then publishes the same artifact's APKs (not the debug one) as a GitHub Release
+# that the app's updater reads (docs/design/signing.md, "How updates flow"):
+#   a green push to the working branch   a pre-release `v<base>-preview.<run number>`
+#   a pushed tag `v<major>.<minor>.<patch>`   a finished release, which must equal app/build.gradle.kts's base
+# versionCode is 1000 + the run number for both, so it only ever grows. A push to `queue` builds and
+# checks the APKs but never publishes.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ccr-30ee0e05-w78lcg, queue]
+    # A finished release is a deliberate tag. Preview tags carry a "-preview.N" and never match.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      NDK_VERSION: "27.2.12479018"
+      REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # One name and one code for every APK of the run, and for the release that follows.
+      - name: Derive the version
+        id: version
+        run: |
+          set -euo pipefail
+          BASE=$(sed -n 's/^val baseVersionName = "\([^"]*\)"$/\1/p' app/build.gradle.kts)
+          [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/build.gradle.kts has no baseVersionName x.y.z"; exit 1; }
+          CODE=$((1000 + GITHUB_RUN_NUMBER))
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$BASE" ] || {
+              echo "::error::tag $GITHUB_REF_NAME is not v$BASE, the baseVersionName in app/build.gradle.kts"; exit 1;
+            }
+            NAME="$BASE"; PRERELEASE=false
+          else
+            # A finished v$BASE ranks above every preview of $BASE: raise the base after tagging.
+            if git ls-remote --exit-code --tags origin "refs/tags/v$BASE" >/dev/null 2>&1; then
+              echo "::error::v$BASE is already released; raise baseVersionName in app/build.gradle.kts so previews rank above it"; exit 1
+            fi
+            NAME="$BASE-preview.$GITHUB_RUN_NUMBER"; PRERELEASE=true
+          fi
+          {
+            echo "name=$NAME"; echo "code=$CODE"; echo "prerelease=$PRERELEASE"; echo "tag=v$NAME"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "REXPOCKET_VERSION_NAME=$NAME"; echo "REXPOCKET_VERSION_CODE=$CODE"
+            echo "REXPOCKET_VERSION_ARGS=-Prexpocket.versionName=$NAME -Prexpocket.versionCode=$CODE"
+          } >> "$GITHUB_ENV"
+          echo "Building $NAME (versionCode $CODE) as v$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The toolchain is the one ci.yml builds with: Gradle builds libghostty and the tailnet
+      # library itself (see :app:buildGhostty and :app:buildTailnet).
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install platform 36, build-tools 36.1.0 & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Cache Ghostty & Zig downloads
+        uses: actions/cache@v6
+        with:
+          path: native/.build/cache
+          key: ghostty-cache-${{ runner.os }}-${{ hashFiles('native/ghostty/source.json') }}
+
+      # Never generate or cache a publishing key: missing secrets must stop the run.
+      - name: Prepare and validate the permanent signing key
+        env:
+          REXPOCKET_KEYSTORE_BASE64: ${{ secrets.REXPOCKET_KEYSTORE_BASE64 }}
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in REXPOCKET_KEYSTORE_BASE64 REXPOCKET_KEYSTORE_PASSWORD REXPOCKET_KEY_ALIAS REXPOCKET_KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::$name is required"; exit 1; }
+          done
+          umask 077
+          SIGNING_DIR="$RUNNER_TEMP/rexpocket-signing"
+          mkdir -m 700 "$SIGNING_DIR"
+          KEYSTORE="$SIGNING_DIR/rexpocket-fork.jks"
+          if ! printf '%s' "$REXPOCKET_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE" 2>/dev/null; then
+            echo "::error::Invalid signing keystore encoding"; exit 1
+          fi
+          chmod 600 "$KEYSTORE"
+          GOT=$(keytool -exportcert -storetype JKS -keystore "$KEYSTORE" \
+            -alias "$REXPOCKET_KEY_ALIAS" -storepass:env REXPOCKET_KEYSTORE_PASSWORD \
+            2>/dev/null | sha256sum | awk '{print $1}') || {
+            echo "::error::Cannot read the signing certificate"; exit 1;
+          }
+          [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || {
+            echo "::error::Signing certificate does not match the permanent signer"; exit 1;
+          }
+          # Prove the alias has a usable private key and the key password is valid before building.
+          if ! keytool -certreq -storetype JKS -keystore "$KEYSTORE" \
+            -alias "$REXPOCKET_KEY_ALIAS" -storepass:env REXPOCKET_KEYSTORE_PASSWORD \
+            -keypass:env REXPOCKET_KEY_PASSWORD -file /dev/null >/dev/null 2>&1; then
+            echo "::error::Cannot unlock the signing private key"; exit 1
+          fi
+
+      - name: Build the default APK, optimized and debug
+        env:
+          REXPOCKET_KEYSTORE_PASSWORD: ${{ secrets.REXPOCKET_KEYSTORE_PASSWORD }}
+          REXPOCKET_KEY_ALIAS: ${{ secrets.REXPOCKET_KEY_ALIAS }}
+          REXPOCKET_KEY_PASSWORD: ${{ secrets.REXPOCKET_KEY_PASSWORD }}
+        run: ./gradlew -Prexpocket.debugKeystore="$RUNNER_TEMP/rexpocket-signing/rexpocket-fork.jks" $REXPOCKET_VERSION_ARGS :app:assembleOptimized :app:assembleDebug --stacktrace
+
+      - name: Keep the default APKs aside
+        run: |
+          mkdir -p out mapping
+          cp app/build/outputs/apk/optimized/app-optimized.apk out/rexpocket.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out/rexpocket-debug.apk
+          cp app/build/outputs/mapping/optimized/mapping.txt mapping/rexpocket-mapping.txt
+          # What is found by name kept its name (docs/design/r8.md).
+          SEEDS=app/build/outputs/mapping/optimized/seeds.txt
+          grep -qxF 'me.leaver.rexpocket.terminal.GhosttyVt: int[] decodePng(byte[])' "$SEEDS"
+          grep -qxF 'me.leaver.rexpocket.core.Ed25519Signature: Ed25519Signature()' "$SEEDS"
+          grep -qxF 'me.leaver.rexpocket.core.Ed25519KeyPairGen: Ed25519KeyPairGen()' "$SEEDS"
+          grep -qF 'me.leaver.rexpocket.terminal.GhosttyVt$ClipboardBridge: boolean onWrite(' "$SEEDS"
+
+      # Further APKs of the same run slot in here: build each, copy it to out/ under its release
+      # name (and its mapping.txt to mapping/), then add it to the lists in the checks below and
+      # in the release job.
+
+      - name: Check the APKs carry the permanent key
+        run: |
+          for apk in out/rexpocket.apk out/rexpocket-debug.apk; do
+            CERTS=$("$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk")
+            GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
+            echo "$apk $GOT"
+            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "APK does not have exactly the permanent signer"; exit 1; }
+          done
+
+      - name: Check the APKs are what they claim to be
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/36.1.0/aapt2"
+          # The optimized APK is not debuggable and carries the baseline profile; the debug one is
+          # debuggable. Both are the same package and version, so each installs over the other.
+          badging=$("$AAPT2" dump badging out/rexpocket.apk)
+          if grep -q application-debuggable <<< "$badging"; then echo "out/rexpocket.apk is debuggable"; exit 1; fi
+          unzip -l out/rexpocket.apk > listing.txt
+          grep -q 'assets/dexopt/baseline.prof$' listing.txt || { echo "out/rexpocket.apk has no baseline profile"; exit 1; }
+          badging=$("$AAPT2" dump badging out/rexpocket-debug.apk)
+          grep -q application-debuggable <<< "$badging" || { echo "rexpocket-debug.apk is not debuggable"; exit 1; }
+          versions=$(for apk in out/rexpocket.apk out/rexpocket-debug.apk; do
+            "$AAPT2" dump badging "$apk" > badging.txt
+            head -1 badging.txt | awk '{ print $2, $3 }'
+          done | sort -u)
+          echo "$versions"
+          [ "$(printf '%s\n' "$versions" | wc -l)" = 1 ] || { echo "the app's APKs differ in package or version"; exit 1; }
+          # Every APK carries this run's version: the updater compares names, Android codes.
+          for apk in out/rexpocket.apk out/rexpocket-debug.apk; do
+            "$AAPT2" dump badging "$apk" > badging.txt
+            head -1 badging.txt | grep -q "versionCode='$REXPOCKET_VERSION_CODE' versionName='$REXPOCKET_VERSION_NAME'" || {
+              echo "$apk is not version $REXPOCKET_VERSION_NAME ($REXPOCKET_VERSION_CODE)"; exit 1
+            }
+          done
+
+      - name: Sizes
+        run: |
+          for apk in out/*.apk; do
+            echo "$(basename "$apk"): $(stat -c %s "$apk") bytes"
+            unzip -l "$apk" | awk '$4 ~ /^(lib\/.*\.so|classes[0-9]*\.dex|resources\.arsc|assets\/dexopt\/baseline\.prof)$/ { print "  " $4 ": " $1 " bytes" }'
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rexpocket-apks
+          path: out/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rexpocket-mapping
+          path: mapping/*.txt
+          if-no-files-found: error
+
+      - name: Remove the decoded signing material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
+
+  # Publishes the artifact the apk job just proved, byte for byte, as a GitHub Release. It runs only
+  # after the apk job is green, only for the working branch or a version tag, and is the one job that
+  # may write to the repository. It has no signing secrets: it can publish what was signed, never sign.
+  release:
+    needs: apk
+    if: github.ref_type == 'tag' || github.ref == 'refs/heads/ccr-30ee0e05-w78lcg'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
+      TAG: ${{ needs.apk.outputs.tag }}
+      NAME: ${{ needs.apk.outputs.version_name }}
+      CODE: ${{ needs.apk.outputs.version_code }}
+      PRERELEASE: ${{ needs.apk.outputs.prerelease }}
+    steps:
+      # Only for the git credentials that push the preview's tag; nothing is built from this checkout.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download the APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: rexpocket-apks
+          path: out
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      # The debug APK stays an artifact: the updater must never meet a debuggable build in the feed.
+      - name: Check the files to publish have exactly the permanent signer
+        run: |
+          set -eu
+          # The same build-tools as the apk job's own check, not whichever the runner image ships.
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "build-tools;36.1.0" >/dev/null
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          for apk in out/rexpocket.apk; do
+            CERTS=$("$APKSIGNER" verify --print-certs "$apk")
+            GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
+            echo "$apk $GOT"
+            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "$CERTS"; echo "::error::$apk does not have exactly the permanent signer"; exit 1; }
+          done
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+              gh release delete "$TAG" --yes
+            else
+              echo "::error::$TAG is already published; a release's APK is never replaced. Delete the release deliberately, or push a new commit."; exit 1
+            fi
+          fi
+          {
+            echo "RexPocket $NAME, versionCode $CODE."
+            echo
+            echo "Built from $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+            echo "Every APK is signed with the permanent fork key, certificate SHA-256 \`$REXPOCKET_SIGNER_SHA256\`."
+            echo
+            echo "- \`rexpocket.apk\`: the app, which the in-app updater installs."
+          } > notes.md
+          if [ "$PRERELEASE" = true ]; then
+            # Create the tag with git, not through the release API: the API would create it at a commit
+            # that may by now be behind the branch, which GITHUB_TOKEN may not do when that commit
+            # touches workflows. A rerun reuses the tag only if it is on this very commit.
+            REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
+            if [ -z "$REMOTE" ]; then
+              git tag "$TAG" "$GITHUB_SHA"
+              git push origin "refs/tags/$TAG"
+            elif [ "$REMOTE" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG exists on $REMOTE, not on $GITHUB_SHA"; exit 1
+            fi
+            KIND=(--prerelease --latest=false --verify-tag)
+          else
+            KIND=(--latest --verify-tag)
+          fi
+          # A draft until every asset is attached, so the updater never sees a release half uploaded.
+          gh release create "$TAG" out/rexpocket.apk \
+            --draft --title "RexPocket $NAME" --notes-file notes.md "${KIND[@]}"
+          gh release edit "$TAG" --draft=false
+          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The updater reads the newest releases; a finished one must not scroll out of that page. The
+      # ten newest previews stay, which is well inside the feed's page of 30.
+      - name: Keep only the newest previews
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-preview\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r old; do
+              echo "Deleting old preview $old"
+              gh release delete "$old" --cleanup-tag --yes
+            done
