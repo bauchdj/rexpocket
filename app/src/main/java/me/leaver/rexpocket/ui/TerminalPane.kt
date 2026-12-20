@@ -276,7 +276,7 @@ internal fun TerminalPane(
     // without the screen keyboard having to be raised first. The screen keyboard's turn comes from
     // a tap on the pane, which still moves the focus to its own view.
     LaunchedEffect(hardwareKeyboard) {
-        if (hardwareKeyboard && !keyboard.hasFocus()) pane.requestFocus()
+        pane.requestHardwareFocus()
     }
     // A tap on the pane is a tap on its text: by default it raises the keyboard, which the pane
     // never asks for itself. What each gesture does is the person's choice (Settings › Keyboard ›
