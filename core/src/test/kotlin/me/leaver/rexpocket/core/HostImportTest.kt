@@ -76,12 +76,23 @@ class HostImportTest {
     }
 
     @Test
-    fun otherAddressesAreReadAndTheFieldsThePhoneHasNoUseForAreIgnored() {
+    fun otherAddressesTryOthersAndTheTailnetAccountAreRead() {
         val entry = host().put("otherUris", JSONArray(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200", "ssh://me@10.0.0.5:2200")))
             .put("tryOthers", false)
-            .put("tailnetAccount", "work")
+            .put("tailnetAccount", " work ")
         val h = parsed(file(entry)).hosts.single()
         assertEquals(listOf(importAddress("ssh://me@100.92.1.2:22"), importAddress("ssh://me@10.0.0.5:2200")), h.fallbacks)
+        assertEquals(false, h.tryOthers)
+        assertEquals("work", h.tailnetAccount)
+        // A file from before the fields leaves the host's own choice as it is.
+        val bare = parsed(file(host(), host(name = "b").put("tryOthers", JSONObject.NULL).put("tailnetAccount", JSONObject.NULL))).hosts
+        assertTrue(bare.all { it.tryOthers == null && it.tailnetAccount == null })
+        assertEquals("tryOthers", problem(file(host().put("tryOthers", "no"))).field)
+        assertEquals(ImportProblem.Kind.BadOption, problem(file(host().put("tryOthers", 1))).kind)
+        assertEquals(ImportProblem.Kind.BadOption, problem(file(host().put("tailnetAccount", 7))).kind)
+        assertEquals("tailnetAccount", problem(file(host().put("tailnetAccount", "  "))).field)
+        assertEquals("tailnetAccount", problem(file(host().put("tailnetAccount", "x".repeat(HostListFormat.MAX_ACCOUNT + 1)))).field)
+        assertEquals("tailnetAccount", problem(file(host().put("tailnetAccount", "a\nb"))).field)
         assertEquals(ImportProblem.Kind.NotSsh, problem(file(host().put("otherUris", JSONArray(listOf("ws://10.0.0.5:7297"))))).kind)
         assertEquals("otherUris", problem(file(host().put("otherUris", "ssh://me@10.0.0.5"))).field)
         assertEquals("otherUris", problem(file(host().put("otherUris", JSONArray(List(17) { "ssh://me@10.0.0.$it" })))).field)
@@ -184,8 +195,9 @@ class HostImportTest {
         name: String,
         address: String,
         hostKey: String? = null,
+        fallbacks: List<String> = emptyList(),
         credentials: Boolean = true,
-    ) = KnownHost(id, name, importAddress(address), hostKey, credentials)
+    ) = KnownHost(id, name, importAddress(address), hostKey, credentials, fallbacks.map { importAddress(it) })
 
     private fun plan(text: String, vararg known: KnownHost): ImportPlan =
         (ImportPlan.of(parsed(text), known.toList()) as HostImportPlan.Planned).plan
@@ -199,9 +211,9 @@ class HostImportTest {
                 host(name = "moved", dnsUri = "ssh://me@moved.example.ts.net:2222"),
                 host(name = "keyed", fingerprint = fpB),
             ),
-            known("1", "same", "ssh://me@agents.example.ts.net:22", fpA),
-            known("2", "moved", "ssh://me@moved.example.ts.net:22", fpA),
-            known("3", "keyed", "ssh://me@agents.example.ts.net:22", null),
+            known("1", "same", "ssh://me@agents.example.ts.net:22", fpA, listOf("ssh://me@100.92.1.2:22")),
+            known("2", "moved", "ssh://me@moved.example.ts.net:22", fpA, listOf("ssh://me@100.92.1.2:22")),
+            known("3", "keyed", "ssh://me@agents.example.ts.net:22", null, listOf("ssh://me@100.92.1.2:22")),
         )
         val (fresh, same, moved, keyed) = p.hosts
         assertEquals(ImportStatus.New, fresh.status)
@@ -271,7 +283,7 @@ class HostImportTest {
     fun noFingerprintKeepsWhatIsPinnedOrTheFirstConnectionsPrompt() {
         val p = plan(
             file(host(name = "a", fingerprint = null), host(name = "b", fingerprint = null, dnsUri = "ssh://me@b.example.com:22", uri = null)),
-            known("1", "a", "ssh://me@agents.example.ts.net:22", fpA),
+            known("1", "a", "ssh://me@agents.example.ts.net:22", fpA, listOf("ssh://me@100.92.1.2:22")),
         )
         assertEquals(KeyChange.Kept, p.hosts[0].key)
         assertEquals(fpA, p.hosts[0].pinnedKey(fpA))
@@ -373,6 +385,52 @@ class HostImportTest {
     }
 
     @Test
+    fun otherAddressesTryOthersAndTheTailnetAccountSurviveAnExportAndItsPlan() {
+        val exported = ExportedHost(
+            "agents", ImportAddress("me", "agents.example.ts.net", 22, true), fpA, "c",
+            fallbacks = listOf(
+                importAddress("ssh://me@100.92.1.2:22"),
+                importAddress("ssh://me@agents.example.ts.net:22"),
+                importAddress("ssh://me@10.0.0.5:2200"),
+                importAddress("ws://10.0.0.6:7297"),
+            ),
+            tryOthers = false,
+            tailnetAccount = "Work",
+        )
+        val export = HostListFormat.write(listOf(exported))
+        val entry = JSONObject(export.text).getJSONArray("hosts").getJSONObject(0)
+        // The first other address also stands in `uri`, for a reader from before `otherUris`; the host's own address and a Rex port are not others.
+        assertEquals("ssh://me@100.92.1.2:22", entry.getString("uri"))
+        val others = entry.getJSONArray("otherUris")
+        assertEquals(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200"), List(others.length()) { others.getString(it) })
+        assertFalse(entry.getBoolean("tryOthers"))
+        assertEquals("Work", entry.getString("tailnetAccount"))
+
+        val back = parsed(export.text).hosts.single()
+        assertEquals(listOf(importAddress("ssh://me@100.92.1.2:22"), importAddress("ssh://me@10.0.0.5:2200")), back.fallbacks)
+        assertEquals(false, back.tryOthers)
+        assertEquals("Work", back.tailnetAccount)
+
+        // The plan names each of the three where the host has something else, and nothing where it has the same.
+        val home = KnownHost("1", "agents", exported.address, fpA, true)
+        val changes = plan(export.text, home).hosts.single().changes
+        assertEquals(listOf(ImportField.Fallbacks, ImportField.TryOthers, ImportField.TailnetAccount), changes.map { it.field })
+        assertEquals(ImportStatus.Unchanged, plan(export.text, home.copy(fallbacks = back.fallbacks, tryOthers = false, tailnetAccount = "work")).hosts.single().status)
+        // A file without the fields never takes them away.
+        assertEquals(
+            ImportStatus.Unchanged,
+            plan(file(host(uri = null)), home.copy(fallbacks = back.fallbacks, tryOthers = false, tailnetAccount = "Work")).hosts.single().status,
+        )
+    }
+
+    @Test
+    fun anEntryIsMatchedToAHostByOneOfItsOtherAddressesToo() {
+        val saved = KnownHost("1", "old-name", importAddress("ssh://me@elsewhere.example.com:22"), null, true, fallbacks = listOf(importAddress("ssh://me@100.92.1.2:22")))
+        val p = plan(file(host(uri = "ssh://me@100.92.1.2:22")), saved).hosts.single()
+        assertEquals("1", p.existing?.id)
+    }
+
+    @Test
     fun anExportIsTheFileFormatsJson() {
         val export = HostListFormat.write(listOf(ExportedHost("agents", ImportAddress("me", "agents.example.ts.net", 22, true), fpA, "c")))
         val root = JSONObject(export.text)
@@ -384,6 +442,8 @@ class HostImportTest {
         assertEquals(fpA, entry.getString("hostKeyFingerprint"))
         assertEquals("c", entry.getString("keyComment"))
         assertEquals(0, entry.getJSONArray("otherUris").length())
+        assertTrue(entry.getBoolean("tryOthers"))
+        assertFalse(entry.has("tailnetAccount"))
         assertFalse(export.text.contains("PRIVATE"))
     }
 
@@ -422,7 +482,7 @@ class HostImportTest {
         assertEquals(ImportAddress("me", "vm.example.com", 2222, true), ssh.address)
         assertTrue(ssh.fallbacks.isEmpty())
 
-        val p = (ImportPlan.of(read, listOf(known("1", "studio", "wss://studio.example.ts.net:443"))) as HostImportPlan.Planned).plan
+        val p = (ImportPlan.of(read, listOf(known("1", "studio", "wss://studio.example.ts.net:443", fallbacks = listOf("ws://192.168.1.20:7297")))) as HostImportPlan.Planned).plan
         assertEquals(ImportStatus.Unchanged, p.hosts[0].status)
         assertFalse(p.hosts[0].needsKey)
         assertEquals(ImportStatus.New, p.hosts[1].status)

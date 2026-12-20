@@ -53,6 +53,7 @@ import me.leaver.rexpocket.core.HostImportParse
 import me.leaver.rexpocket.core.HostImportPlan
 import me.leaver.rexpocket.core.HostListExport
 import me.leaver.rexpocket.core.HostListFormat
+import me.leaver.rexpocket.core.HostRoutes
 import me.leaver.rexpocket.core.ImportAddress
 import me.leaver.rexpocket.core.ImportField
 import me.leaver.rexpocket.core.ImportPlan
@@ -64,6 +65,8 @@ import me.leaver.rexpocket.core.PlannedHost
 import me.leaver.rexpocket.core.PublicKeyList
 import me.leaver.rexpocket.core.SettingsFormat
 import me.leaver.rexpocket.core.SshKeys
+import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.core.applyTo
 import me.leaver.rexpocket.data.HostStore
 import me.leaver.rexpocket.data.SavedHost
@@ -105,6 +108,8 @@ class HostImporter(
     private val onChanged: () -> Unit,
     /** Reads the host list of the Rex behind this saved host's connection; null when not connected. */
     private val rexHosts: suspend (hostId: String) -> HostImportParse?,
+    /** The tailnet accounts, to name a host's account in a list and find it again. */
+    private val profiles: () -> TailnetProfiles = { TailnetProfiles() },
     /** A file or text that is a settings backup, not a host list, goes to Settings › Backup (its settings, its sealed keys, its Unlock). */
     private val toBackupFile: (Uri) -> Unit = {},
     private val toBackupText: (String) -> Unit = {},
@@ -194,7 +199,7 @@ class HostImporter(
                 _step.value = HostImportStep.Source(problem = parse.problem)
             }
             // The list, not the opened secrets: a plan needs only whether a host can sign in.
-            is HostImportParse.Parsed -> when (val planned = ImportPlan.of(parse, store.list().map { it.known() })) {
+            is HostImportParse.Parsed -> when (val planned = ImportPlan.of(parse, store.list().map { it.known(profiles()) })) {
                 is HostImportPlan.Failed -> _step.value = HostImportStep.Source(problem = planned.problem)
                 is HostImportPlan.Planned -> {
                     Diagnostics.event(TAG, "import read: ${parse.hosts.size} hosts, ${parse.skipped.size} skipped")
@@ -214,6 +219,7 @@ class HostImporter(
     fun apply() {
         val preview = _step.value as? HostImportStep.Preview ?: return
         val result = preview.plan.confirm(preview.confirmed)
+        val accounts = profiles()
         _step.value = HostImportStep.Source(reading = true)
         scope.launch {
             val keyed = (result.creates + result.updates).filter { it.needsKey }
@@ -224,10 +230,10 @@ class HostImporter(
                     result.applyTo(
                         store.listWithSecrets(),
                         id = { it.id },
-                        update = { h, p -> h.imported(p, keys[p.imported.name]) },
+                        update = { h, p -> h.imported(p, keys[p.imported.name], accounts) },
                         create = { p ->
                             SavedHost(id = HostStore.newId(), label = p.imported.name, host = "", port = 0, plaintext = true)
-                                .imported(p, keys[p.imported.name])
+                                .imported(p, keys[p.imported.name], accounts)
                         },
                     ),
                 )
@@ -254,9 +260,10 @@ class HostImporter(
      * main thread, once the sheet shows what was left out.
      */
     fun export(ready: (HostListExport) -> Unit) {
+        val accounts = profiles()
         scope.launch {
             val written = withContext(Dispatchers.Default) {
-                HostListFormat.write(store.listWithSecrets().map { it.exported() })
+                HostListFormat.write(store.listWithSecrets().map { it.exported(accounts) })
             }
             Diagnostics.event(TAG, "export: ${written.written.size} hosts, ${written.left.size} left out")
             _step.value = HostImportStep.Source(exported = written)
@@ -282,16 +289,35 @@ class HostImporter(
 internal fun SavedHost.importAddress(): ImportAddress =
     if (viaSsh) ImportAddress(sshUser, host, port, plaintext = true) else ImportAddress(null, host, port, plaintext)
 
+/**
+ * The other addresses a connection would try, in order, as [HostRoutes] reads them: an `ssh://`
+ * address without an account takes the host's own, and one the connection would skip (unreadable,
+ * of the other kind, weaker, the host's own again) is not an address of this host here either.
+ */
+internal fun SavedHost.otherAddresses(): List<ImportAddress> {
+    val main = mainRoute()
+    return fallbacks.mapNotNull { HostRoutes.fallback(it, main, sshUser).first }
+        .map { r -> ImportAddress(r.endpoint.sshUser?.takeIf { r.endpoint.viaSsh }, r.endpoint.host, r.endpoint.port, r.endpoint.viaSsh || r.endpoint.plaintext) }
+        .distinctBy { it.toString().lowercase() }
+}
+
+/** The name of the tailnet account this host names, or null when it follows the active one (or is no tailnet host). */
+internal fun SavedHost.accountName(profiles: TailnetProfiles): String? =
+    tailnetProfile.takeIf { viaTailscale && it.isNotBlank() }?.let { profiles.find(it)?.name }
+
 /** This host as a host list writes it: public data only, never a password or key. */
-internal fun SavedHost.exported(): ExportedHost = ExportedHost(
+internal fun SavedHost.exported(profiles: TailnetProfiles = TailnetProfiles()): ExportedHost = ExportedHost(
     name = label,
     address = importAddress(),
     fingerprint = sshHostKey.ifBlank { null },
     keyComment = sshPrivateKey.takeIf { it.isNotBlank() }?.let(SshKeys::commentOf),
+    fallbacks = otherAddresses(),
+    tryOthers = tryOthers,
+    tailnetAccount = accountName(profiles),
 )
 
 /** This host as an import sees it. Reads the list's sealed secrets as they are: no keystore call. */
-internal fun SavedHost.known(): KnownHost = KnownHost(
+internal fun SavedHost.known(profiles: TailnetProfiles = TailnetProfiles()): KnownHost = KnownHost(
     id = id,
     name = label,
     address = importAddress(),
@@ -299,21 +325,39 @@ internal fun SavedHost.known(): KnownHost = KnownHost(
     // A secret the keystore could not open is still the host's: no fresh key over it.
     hasCredentials = !viaSsh || sshPassword.isNotEmpty() || sshPrivateKey.isNotBlank() ||
         stored?.password != null || stored?.privateKey != null || secretsUnreadable,
+    fallbacks = otherAddresses(),
+    tryOthers = tryOthers,
+    tailnetAccount = accountName(profiles),
 )
 
+/** The id of the account called [name] (any backend, ignoring case), if this phone has one. */
+internal fun TailnetProfiles.idOf(name: String): String? =
+    TailnetBackend.entries.flatMap { of(it) }.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }?.id
+
 /**
- * This host as the import leaves it: the entry's name and address, the pinned key the plan says, and
- * [key] (a fresh one of its own) when it gets one. Its password or key stays otherwise, unless it is
- * no SSH host any more.
+ * This host as the import leaves it: the entry's name and addresses, the pinned key the plan says,
+ * and [key] (a fresh one of its own) when it gets one. Its password or key stays otherwise, unless it
+ * is no SSH host any more. Its other addresses, Try other addresses and the tailnet account follow
+ * the entry when it names them; an account this phone does not have leaves the host following the
+ * active one.
  */
-internal fun SavedHost.imported(p: PlannedHost, key: GeneratedKey?): SavedHost {
+internal fun SavedHost.imported(p: PlannedHost, key: GeneratedKey?, profiles: TailnetProfiles = TailnetProfiles()): SavedHost {
     val a = p.imported.address
+    val tailnet = HostAddressParser.isTailnet(a.host)
+    val account = when {
+        !tailnet -> ""
+        p.imported.tailnetAccount != null -> profiles.idOf(p.imported.tailnetAccount!!) ?: ""
+        else -> tailnetProfile
+    }
     return copy(
+        tryOthers = p.imported.tryOthers ?: tryOthers,
+        tailnetProfile = account,
+        fallbacks = if (p.imported.fallbacks.isEmpty()) fallbacks else p.imported.fallbacks.map { it.toString() },
         label = p.imported.name,
         host = a.host,
         port = a.port,
         plaintext = a.plaintext,
-        viaTailscale = HostAddressParser.isTailnet(a.host),
+        viaTailscale = tailnet,
         sshUser = a.user.orEmpty(),
         sshPassword = if (!a.ssh || key != null) "" else sshPassword,
         sshPrivateKey = key?.privateKey ?: if (a.ssh) sshPrivateKey else "",
@@ -507,11 +551,21 @@ internal fun PlannedRow(host: PlannedHost, confirmed: Boolean, held: Boolean, cr
         }
         if (host.existing == null) {
             Text(host.imported.address.toString(), color = Colors.muted, fontSize = TextStyles.label)
+            if (host.imported.fallbacks.isNotEmpty()) {
+                Text(fieldName(ImportField.Fallbacks) + ": " + host.imported.fallbacks.joinToString(", "), color = Colors.muted, fontSize = TextStyles.label)
+            }
         }
         val none = stringResource(R.string.import_none)
+        val on = stringResource(R.string.alerts_on)
+        val off = stringResource(R.string.alerts_off)
         host.changes.forEach { c ->
+            fun value(v: String?): String = when {
+                v == null -> none
+                c.field == ImportField.TryOthers -> if (v.toBoolean()) on else off
+                else -> v
+            }
             Text(
-                stringResource(R.string.import_change, fieldName(c.field), c.old ?: none, c.new ?: none),
+                stringResource(R.string.import_change, fieldName(c.field), value(c.old), value(c.new)),
                 color = Colors.ink,
                 fontSize = TextStyles.label,
                 lineHeight = labelLeading,
@@ -572,6 +626,9 @@ private fun fieldName(field: ImportField): String = stringResource(
     when (field) {
         ImportField.Name -> R.string.import_field_name
         ImportField.Address -> R.string.import_field_address
+        ImportField.Fallbacks -> R.string.other_addresses_title
+        ImportField.TryOthers -> R.string.other_addresses_try
+        ImportField.TailnetAccount -> R.string.tailnet_account_label
     },
 )
 
@@ -623,6 +680,7 @@ internal fun importProblemText(p: ImportProblem): String {
         ImportProblem.Kind.BadPort -> stringResource(R.string.import_problem_port, field)
         ImportProblem.Kind.BadFingerprint -> stringResource(R.string.import_problem_fingerprint)
         ImportProblem.Kind.BadKeyComment -> stringResource(R.string.import_problem_comment)
+        ImportProblem.Kind.BadOption -> stringResource(R.string.import_problem_option, field)
         ImportProblem.Kind.AmbiguousMatch -> stringResource(R.string.import_problem_ambiguous, p.detail.orEmpty())
     }
     val entry = p.entry ?: return why

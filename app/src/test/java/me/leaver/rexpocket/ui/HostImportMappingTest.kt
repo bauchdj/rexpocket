@@ -4,9 +4,13 @@ import me.leaver.rexpocket.core.HostImportParse
 import me.leaver.rexpocket.core.HostImportPlan
 import me.leaver.rexpocket.core.HostListFormat
 import me.leaver.rexpocket.core.ImportAddress
+import me.leaver.rexpocket.core.ImportField
 import me.leaver.rexpocket.core.ImportPlan
 import me.leaver.rexpocket.core.RexHostList
 import me.leaver.rexpocket.core.SshKeys
+import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetProfile
+import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.data.SavedHost
 import me.leaver.rexpocket.data.Sealed
 import me.leaver.rexpocket.data.StoredSecrets
@@ -106,6 +110,48 @@ class HostImportMappingTest {
         val keyed = saved.imported(host, key)
         assertEquals("", keyed.sshPassword)
         assertEquals(key.privateKey, keyed.sshPrivateKey)
+    }
+
+    @Test
+    fun otherAddressesTryOthersAndTheTailnetAccountGoInWithAnImportAndOutWithAnExport() {
+        val profiles = TailnetProfiles().add(TailnetProfile("tailscale-w", TailnetBackend.Tailscale, "Work"))
+        val saved = ssh(key = "the-private-key")
+        val text = """{"format":"rexpocket-hosts/1","hosts":[{"name":"agents","dnsUri":"ssh://me@agents.example.ts.net:22","uri":"ssh://me@100.92.1.2:22",
+            "otherUris":["ssh://me@100.92.1.2:22","ssh://me@10.0.0.5:2200"],"tryOthers":false,"tailnetAccount":"work"}]}""".trimIndent()
+        val parsed = HostListFormat.parse(text) as HostImportParse.Parsed
+        val plan = (ImportPlan.of(parsed, listOf(saved.known(profiles))) as HostImportPlan.Planned).plan
+        val host = plan.hosts.single()
+        assertEquals(listOf(ImportField.Fallbacks, ImportField.TryOthers, ImportField.TailnetAccount), host.changes.map { it.field })
+
+        val imported = saved.imported(host, key = null, profiles = profiles)
+        assertEquals(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200"), imported.fallbacks)
+        assertFalse(imported.tryOthers)
+        assertEquals("tailscale-w", imported.tailnetProfile)
+        assertEquals("the-private-key", imported.sshPrivateKey)
+
+        // The same host is unchanged now, and an export writes the three as the file named them.
+        val again = (ImportPlan.of(parsed, listOf(imported.known(profiles))) as HostImportPlan.Planned).plan
+        assertTrue(again.hosts.single().changes.isEmpty())
+        val entry = JSONObject(HostListFormat.write(listOf(imported.exported(profiles))).text).getJSONArray("hosts").getJSONObject(0)
+        assertEquals(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200"), List(entry.getJSONArray("otherUris").length()) { entry.getJSONArray("otherUris").getString(it) })
+        assertFalse(entry.getBoolean("tryOthers"))
+        assertEquals("Work", entry.getString("tailnetAccount"))
+    }
+
+    @Test
+    fun anAccountThisPhoneDoesNotHaveLeavesTheHostFollowingTheActiveOne() {
+        val saved = ssh().copy(tailnetProfile = "tailscale-w")
+        val parsed = HostListFormat.parse(file("agents", "ssh://me@agents.example.ts.net:22").replace("\"uri\":null", "\"uri\":null,\"tailnetAccount\":\"Gone\"")) as HostImportParse.Parsed
+        val host = (ImportPlan.of(parsed, listOf(saved.known())) as HostImportPlan.Planned).plan.hosts.single()
+        assertEquals("", saved.imported(host, key = null).tailnetProfile)
+    }
+
+    @Test
+    fun anAddressTheConnectionWouldSkipIsNotAnOtherAddressOfTheHost() {
+        val host = ssh().copy(fallbacks = listOf("ws://192.168.1.20:7297", "ssh://100.92.1.2:22", "ssh://me@agents.example.ts.net:22", "ssh://me@10.0.0.5:2200"))
+        // Another kind and the host's own again: skipped; an ssh:// address with no account takes the host's own.
+        assertEquals(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200"), host.known().fallbacks.map { it.toString() })
+        assertEquals(listOf("ssh://me@100.92.1.2:22", "ssh://me@10.0.0.5:2200"), host.exported().fallbacks.map { it.toString() })
     }
 
     @Test

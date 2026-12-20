@@ -855,6 +855,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         onChanged = ::hostsImported,
         rexHosts = { id -> connections[id]?.session?.hostList() },
+        profiles = { connections.profiles.value },
         toBackupFile = { settingsBackup.readUri(it) },
         toBackupText = { settingsBackup.readText(it) },
     )
@@ -884,6 +885,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         showKeys = hostImport::showKeys,
         hostList = hostImport,
         backgroundMode = { Alerts.enabled.value },
+        accounts = { connections.profiles.value },
     )
 
     private fun phoneSettings() = PhoneSettings(
