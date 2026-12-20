@@ -1,9 +1,11 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyEvent
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.keyPressFor
+import me.leaver.rexpocket.core.metaState
 import me.leaver.rexpocket.terminal.TerminalSession
 
 /**

@@ -2,9 +2,11 @@ package me.leaver.rexpocket.ui
 
 import android.view.KeyEvent
 import androidx.compose.ui.unit.dp
+import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.Mod
-import me.leaver.rexpocket.data.CtrlCKey
+import me.leaver.rexpocket.core.metaState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -2,10 +2,10 @@ package me.leaver.rexpocket.terminal
 
 import android.view.KeyEvent
 import java.util.Base64
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.Mod
-import me.leaver.rexpocket.ui.DeskKey
-import me.leaver.rexpocket.ui.metaState
+import me.leaver.rexpocket.core.metaState
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
