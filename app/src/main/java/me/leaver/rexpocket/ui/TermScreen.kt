@@ -295,6 +295,9 @@ internal fun TermScreen(
     onMuteTab: (windowId: String, muted: Boolean) -> Unit = { _, _ -> },
     /** The host's last pane pictures, held by whoever outlives this screen (the app, across the home); see [PanePictures]. */
     panePictures: PanePictures? = null,
+    /** A terminal navigation captured keyboard intent before retiring the preceding screen. */
+    restoreKeyboard: Boolean = false,
+    onKeyboardRestored: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // The last pictures of this host's panes, so a tab shown again is drawn at once; see PanePictures.
@@ -611,8 +614,23 @@ internal fun TermScreen(
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
-    // A pane switch replaces its editor view, not the person's decision to keep typing.
-    var restoreIme by remember(activeSessionId, shown) { mutableStateOf(imeUp && keyboard?.hasFocus() == true) }
+    // Keep an unconsumed handoff through a temporarily missing pane as well as a direct switch.
+    var restoreIme by remember { mutableStateOf(false) }
+    var previousSession by remember { mutableStateOf(activeSessionId) }
+    var previousPane by remember { mutableStateOf(shown) }
+    if (previousSession != activeSessionId || previousPane != shown) {
+        previousSession = activeSessionId
+        previousPane = shown
+        if (imeUp && keyboard?.hasFocus() == true) restoreIme = true
+    }
+    LaunchedEffect(restoreIme, keyboard, restoreKeyboard) {
+        val editor = keyboard
+        if (editor != null && (restoreIme || restoreKeyboard)) {
+            restoreIme = false
+            if (restoreKeyboard) onKeyboardRestored()
+            editor.showIme()
+        }
+    }
     val density = LocalDensity.current
     val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
     val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
@@ -708,13 +726,7 @@ internal fun TermScreen(
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
                         onGrid = { columns, rows -> grid = columns to rows },
                         onSession = { termSession = it },
-                        onKeyboard = { editor ->
-                            keyboard = editor
-                            if (editor != null && restoreIme) {
-                                restoreIme = false
-                                editor.showIme()
-                            }
-                        },
+                        onKeyboard = { keyboard = it },
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
                         autocorrect = autocorrect,
