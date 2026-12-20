@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: nothing goes to a cloud backup or to a new phone. See AndroidManifest.xml. -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Tailscale state holds private machine/node keys and must stay on this device. -->
-        <exclude domain="file" path="tailscale" />
-        <exclude domain="file" path="tailscale-profiles" />
-        <!-- Diagnostic journals and recordings are unmasked on disk until exported. -->
-        <exclude domain="file" path="diagnostics" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="file" path="tailscale" />
-        <exclude domain="file" path="tailscale-profiles" />
-        <exclude domain="file" path="diagnostics" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>
