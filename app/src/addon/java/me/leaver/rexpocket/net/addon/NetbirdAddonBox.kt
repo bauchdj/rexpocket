@@ -108,7 +108,6 @@ internal class NetbirdAddonBox(
     /** The add-on removes the account's registration, binding it for that if need be; off the caller's thread. */
     override fun forgetProfile(profile: String) {
         val addon = addonProfile(profile)
-        if (addon == NetbirdAddon.FIRST_PROFILE) return
         Thread({ client.forget(addon) }, "netbird-addon-forget").start()
         Diagnostics.event(LOG_TAG, "$name: an account's login is being removed")
     }

@@ -37,9 +37,12 @@ class InterfaceTest {
     @Test
     fun theBaseVersionStaysWhileCallsAreOnlyAdded() {
         assertEquals(1, NetbirdAddon.VERSION)
-        assertEquals(3, NetbirdAddon.REVISION)
+        assertEquals(4, NetbirdAddon.REVISION)
         assertEquals(2, NetbirdAddon.REVISION_ACCOUNTS)
-        assertEquals(NetbirdAddon.REVISION, NetbirdAddon.REVISION_IDENTITY)
+        assertEquals(3, NetbirdAddon.REVISION_IDENTITY)
+        // Revision 4 added no call: its forgetProfile also deletes the first account's registration.
+        assertEquals(4, NetbirdAddon.REVISION_FORGET_FIRST)
+        assertEquals(NetbirdAddon.REVISION, NetbirdAddon.REVISION_FORGET_FIRST)
     }
 
     @Test

@@ -124,16 +124,14 @@ class NodesTest {
     }
 
     @Test
-    fun neitherTheRunningAccountNorTheFirstIsRemoved() {
+    fun theRunningAccountIsNotRemoved() {
         val nodes = nodes()
         nodes.start("work", "phone", "KEY", "")
-        for (profile in listOf("work", NetbirdAddon.FIRST_PROFILE)) {
-            try {
-                nodes.forget(profile)
-                fail("removed $profile")
-            } catch (e: IllegalStateException) {
-                assertTrue(e.message!!.isNotBlank())
-            }
+        try {
+            nodes.forget("work")
+            fail("removed the running account")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("running"))
         }
         assertTrue(File(tmp.root, "netbird-profiles/work/config.json").isFile)
         nodes.stop()
@@ -141,6 +139,39 @@ class NodesTest {
         nodes.forget("work")
         assertFalse(File(tmp.root, "netbird-profiles/work").exists())
     }
+
+    @Test
+    fun theFirstAccountsRegistrationIsDeletedWhenItDoesNotRun() {
+        val nodes = nodes()
+        nodes.start(NetbirdAddon.FIRST_PROFILE, "phone", "KEY", "")
+        nodes.start("work", "phone", "KEY2", "")
+        val first = File(tmp.root, "netbird")
+        assertTrue(File(first, "config.json").isFile)
+        nodes.forget(NetbirdAddon.FIRST_PROFILE)
+        assertFalse(first.exists())
+        // The running account and its registration stay.
+        assertEquals(started[1], nodes.node)
+        assertTrue(File(tmp.root, "netbird-profiles/work/config.json").isFile)
+        // Nothing kept is no failure.
+        nodes.forget(NetbirdAddon.FIRST_PROFILE)
+    }
+
+    @Test
+    fun theFirstAccountIsNotRemovedWhileItRuns() {
+        val nodes = nodes()
+        nodes.start(NetbirdAddon.FIRST_PROFILE, "phone", "KEY", "")
+        try {
+            nodes.forget(NetbirdAddon.FIRST_PROFILE)
+            fail("removed the running first account")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.contains("running"))
+        }
+        assertTrue(File(tmp.root, "netbird/config.json").isFile)
+        nodes.stop()
+        nodes.forget(NetbirdAddon.FIRST_PROFILE)
+        assertFalse(File(tmp.root, "netbird").exists())
+    }
+
     private val config = """{"PrivateKey":"cHJpdmF0ZQ==","ManagementURL":{"Host":"nb.example"}}"""
 
     @Test

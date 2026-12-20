@@ -24,7 +24,8 @@ internal fun interface Engine {
  * account keeps its registration. The first account ([NetbirdAddon.FIRST_PROFILE]) is in
  * `files/netbird`, as before accounts, so an add-on that joined keeps its registration; another is
  * in `files/netbird-profiles/<name>`, under a name [NetbirdAddon.profileDirectory] cleaned, so no
- * caller can reach outside that directory. One account runs at a time.
+ * caller can reach outside that directory. One account runs at a time, and any account but the one
+ * running can be removed, the first too.
  *
  * Kept apart from the service so the JVM tests run it without the Go library.
  */
@@ -73,10 +74,10 @@ internal class Nodes(
 
     /**
      * Deletes account [profile]'s registration: its node key and config go, and nothing of them is
-     * read or logged. Not the first account, nor the one running.
+     * read or logged. Never the account running; the first account's `files/netbird` goes as any
+     * other account's directory when it does not run.
      */
     fun forget(profile: String) = synchronized(lock) {
-        if (profile == NetbirdAddon.FIRST_PROFILE) throw IllegalStateException("the first account cannot be removed")
         val dir = directoryFor(profile)
         if (node != null && running?.directory == dir) throw IllegalStateException("the account is running: switch to another first")
         if (dir.exists() && !dir.deleteRecursively()) throw IllegalStateException("the account's registration could not be removed")
