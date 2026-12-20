@@ -73,6 +73,7 @@ import me.leaver.rexpocket.core.SettingsProblem
 import me.leaver.rexpocket.core.SettingsSnapshot
 import me.leaver.rexpocket.core.SshKeys
 import me.leaver.rexpocket.core.TailnetIdentity
+import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.WrongPassphraseException
 import me.leaver.rexpocket.core.applyTo
@@ -235,6 +236,8 @@ class SettingsBackupper(
     private val backgroundMode: () -> Boolean,
     /** What this phone says of each of a file's identities: in use, already held, or not supported here. */
     private val planRestore: suspend (List<TailnetIdentity>) -> List<PlannedIdentity> = { planIdentityRestore(Connections.of(app), it) },
+    /** The tailnet accounts: a host's account goes in by name and comes back by name. */
+    private val accounts: () -> TailnetProfiles = { TailnetProfiles() },
 ) {
     private val _step = MutableStateFlow<BackupStep?>(null)
     val step: StateFlow<BackupStep?> = _step
@@ -307,7 +310,7 @@ class SettingsBackupper(
                 includeIdle = now.activity.includeIdle,
                 hostOrder = hosts.map { it.label },
             ),
-            hosts = hosts.map { it.exported() },
+            hosts = hosts.map { it.exported(accounts()) },
             hostBackground = now.background.hosts.mapNotNull { (id, b) -> label[id]?.let { it to b } }.toMap(),
             secrets = if (!withSecrets) emptyList() else hosts.filter { it.viaSsh }.map { h ->
                 HostSecret(h.label, h.sshPassword.ifEmpty { null }, h.sshPrivateKey.ifBlank { null }, h.sshPassphrase.ifEmpty { null })
@@ -445,7 +448,8 @@ class SettingsBackupper(
                     if (font != null && font != SYSTEM_FONT && FontCatalog.find(font) == null) b.copy(terminalFont = null) else b
                 }
                 val hosts = store.listWithSecrets()
-                when (val planned = ImportPlan.of(HostImportParse.Parsed(backup.hosts), hosts.map { it.known() })) {
+                val profiles = accounts()
+                when (val planned = ImportPlan.of(HostImportParse.Parsed(backup.hosts), hosts.map { it.known(profiles) })) {
                     is HostImportPlan.Failed -> _step.value = BackupStep.Menu(
                         problem = SettingsProblem(SettingsProblem.Kind.Plan, "hosts", hosts = planned.problem),
                     )
@@ -478,7 +482,7 @@ class SettingsBackupper(
             homeFilter = now.filter.name,
             activityBySession = now.activity.bySession,
             includeIdle = now.activity.includeIdle,
-            hosts = hosts.map { it.known() },
+            hosts = hosts.map { it.known(accounts()) },
             hostBackground = now.background.hosts,
             terminalFont = now.terminalFont,
             keyBarAlways = now.keyBarAlways,
@@ -585,6 +589,7 @@ class SettingsBackupper(
         val replace = preview.replaceKeys
         val identities = if (preview.restoreIdentity) (preview.secrets as? BackupSecrets.Opened)?.tailnets.orEmpty() else emptyList()
         val held = result.held.map { it.imported.name.lowercase() }.toSet()
+        val profiles = accounts()
         _step.value = BackupStep.Menu(busy = true)
         scope.launch {
             // Identities first, each checked again: one in use here or already held is refused, never overwritten.
@@ -599,10 +604,10 @@ class SettingsBackupper(
             var all = result.applyTo(
                 store.listWithSecrets(),
                 id = { it.id },
-                update = { h, p -> h.imported(p, keys[p.imported.name]).signedInWith(credentialsFor(p, secrets, replace)) },
+                update = { h, p -> h.imported(p, keys[p.imported.name], profiles).signedInWith(credentialsFor(p, secrets, replace)) },
                 create = { p ->
                     SavedHost(id = HostStore.newId(), label = p.imported.name, host = "", port = 0, plaintext = true)
-                        .imported(p, keys[p.imported.name]).signedInWith(credentialsFor(p, secrets, replace))
+                        .imported(p, keys[p.imported.name], profiles).signedInWith(credentialsFor(p, secrets, replace))
                         .also { ids[p.imported.name.lowercase()] = it.id }
                 },
             )

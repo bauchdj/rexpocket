@@ -30,6 +30,9 @@ object HostListFormat {
     /** The most other addresses an entry's `otherUris` may hold. */
     const val MAX_OTHER_URIS = 16
 
+    /** The longest tailnet account name an entry may name. */
+    const val MAX_ACCOUNT = 64
+
     private val NAME = Regex("[A-Za-z0-9._-]{1,$MAX_NAME}")
 
     /** `SHA256:` and 43 characters of base64 without padding: 32 bytes, as [SshFingerprint] writes it. */
@@ -51,8 +54,8 @@ object HostListFormat {
     /**
      * Reads a host list. Everything is checked before anything is returned; one bad entry fails the
      * list. An entry's `uri` and `dnsUri` are its addresses (the name is the one to connect by), and
-     * `otherUris` the rest; they only help to recognise a host the phone has, as the phone keeps one
-     * address per host. Fields this phone has no use for (`tryOthers`, `tailnetAccount`) are ignored.
+     * `otherUris` the rest, which become the host's other addresses; `tryOthers` and `tailnetAccount`
+     * (an account by its name) are carried too.
      */
     fun parse(text: String): HostImportParse {
         if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) return fail(ImportProblem.Kind.TooLarge)
@@ -115,13 +118,25 @@ object HostListFormat {
                     readUri(raw, rules).let { it.address ?: return problem(it.problem!!, "otherUris") }
                 }
             }
+            val tryOthers = o.opt("tryOthers").let { v ->
+                if (v == null || v == JSONObject.NULL) null else v as? Boolean ?: return problem(ImportProblem.Kind.BadOption, "tryOthers")
+            }
+            val account = o.opt("tailnetAccount").let { v ->
+                if (v == null || v == JSONObject.NULL) {
+                    null
+                } else {
+                    val t = v as? String ?: return problem(ImportProblem.Kind.BadOption, "tailnetAccount")
+                    if (t.isBlank() || t.length > MAX_ACCOUNT || t.any { it.isISOControl() }) return problem(ImportProblem.Kind.BadOption, "tailnetAccount")
+                    t.trim()
+                }
+            }
 
             // The name is the address to connect by; the bare address is kept beside it.
             val primary = dns ?: uri!!
             val fallbacks = (otherList ?: listOfNotNull(uri))
                 .filter { !it.sameAs(primary) }
                 .fold(emptyList<ImportAddress>()) { acc, a -> if (acc.any { it.sameAs(a) }) acc else acc + a }
-            hosts += ImportedHost(name, primary, fallbacks, fingerprint, comment?.takeIf { it.isNotBlank() })
+            hosts += ImportedHost(name, primary, fallbacks, fingerprint, comment?.takeIf { it.isNotBlank() }, tryOthers, account)
         }
         return HostImportParse.Parsed(hosts)
     }
@@ -187,14 +202,23 @@ object HostListFormat {
         fit.drop(rules.maxHosts).forEach { why.putIfAbsent(it.name, HostListExport.Reason.TooMany) }
         val list = JSONArray()
         written.forEach { h ->
+            val others = h.fallbacks.filter { (it.ssh || rules.rexPorts) && !it.sameAs(h.address) }
+                .fold(emptyList<ImportAddress>()) { acc, a -> if (acc.any { it.sameAs(a) }) acc else acc + a }
+                .take(MAX_OTHER_URIS)
             list.put(
                 JSONObject()
                     .put("name", h.name)
-                    .put("uri", JSONObject.NULL)
+                    // The first other address, for a reader from before `otherUris`.
+                    .put("uri", others.firstOrNull()?.toString() ?: JSONObject.NULL)
                     .put("dnsUri", h.address.toString())
                     .put("hostKeyFingerprint", h.fingerprint?.takeIf { h.address.ssh && validFingerprint(it) } ?: JSONObject.NULL)
                     .put("keyComment", h.keyComment?.takeIf { c -> c.isNotBlank() && c.length <= MAX_KEY_COMMENT && c.none { it.isISOControl() } } ?: JSONObject.NULL)
-                    .put("otherUris", JSONArray()),
+                    .put("otherUris", JSONArray(others.map { it.toString() }))
+                    .put("tryOthers", h.tryOthers)
+                    .apply {
+                        h.tailnetAccount?.trim()?.takeIf { a -> a.isNotEmpty() && a.length <= MAX_ACCOUNT && a.none { it.isISOControl() } }
+                            ?.let { put("tailnetAccount", it) }
+                    },
             )
         }
         val root = JSONObject().put("format", FORMAT).put("hosts", list)
@@ -345,13 +369,14 @@ data class ImportedHost(
     val name: String,
     /** The address to connect by: a file's `dnsUri` when it has one, else its `uri`; Rex's first endpoint. */
     val address: ImportAddress,
-    /**
-     * The other addresses of the entry. The phone keeps one address per host, so these only help to
-     * recognise a host it has under another of them; they are not saved.
-     */
+    /** The other addresses, in the order to try them: a file's `uri` beside its `dnsUri`; Rex's other endpoints. */
     val fallbacks: List<ImportAddress>,
     val fingerprint: String?,
     val keyComment: String?,
+    /** Try Other addresses; null leaves the host's choice as it is (a file from before the field). */
+    val tryOthers: Boolean? = null,
+    /** The tailnet account the host is on, by its name; null leaves the host's as it is. */
+    val tailnetAccount: String? = null,
 ) {
     /** The comment of the key the phone makes for this host. */
     val commentForKey: String get() = keyComment ?: "rexpocket:$name"
@@ -368,6 +393,11 @@ data class ExportedHost(
     val address: ImportAddress,
     val fingerprint: String?,
     val keyComment: String?,
+    /** Every other address, in the order a connection tries them. */
+    val fallbacks: List<ImportAddress> = emptyList(),
+    val tryOthers: Boolean = true,
+    /** The name of the tailnet account the host names; null when it follows the active one. */
+    val tailnetAccount: String? = null,
 )
 
 /**
@@ -396,6 +426,9 @@ data class ImportProblem(
         DuplicateName, NoAddress, BadUri, NotSsh, UriHasPassword, UriHasPath, UriHasQuery, UriNoUser,
         BadPort, BadFingerprint, BadKeyComment,
 
+        /** A `tryOthers` or `tailnetAccount` that is not what the field holds. */
+        BadOption,
+
         /** Planning: two of the phone's hosts fit one entry, or one of them fits two entries. */
         AmbiguousMatch,
     }
@@ -420,6 +453,11 @@ data class KnownHost(
     val address: ImportAddress,
     val hostKey: String?,
     val hasCredentials: Boolean,
+    /** The host's other addresses, in the order a connection tries them. */
+    val fallbacks: List<ImportAddress> = emptyList(),
+    val tryOthers: Boolean = true,
+    /** The name of the tailnet account it names; null when it follows the active one. */
+    val tailnetAccount: String? = null,
 )
 
 /** What the import does with an entry's host key. */
@@ -439,7 +477,7 @@ sealed interface KeyChange {
 
 enum class ImportStatus { New, Unchanged, Changed }
 
-enum class ImportField { Name, Address }
+enum class ImportField { Name, Address, Fallbacks, TryOthers, TailnetAccount }
 
 data class FieldChange(val field: ImportField, val old: String?, val new: String?)
 
@@ -509,8 +547,8 @@ data class ImportPlan(val hosts: List<PlannedHost>, val skipped: List<SkippedHos
     companion object {
         /**
          * Matches each entry to a host the phone has: first by name (ignoring case), then by address
-         * (any address of the entry against the host's). More than one candidate, or one host
-         * fitting two entries, fails the whole plan.
+         * (the entry's address or a fallback against the host's address or a fallback). More than
+         * one candidate, or one host fitting two entries, fails the whole plan.
          */
         fun of(parsed: HostImportParse.Parsed, known: List<KnownHost>): HostImportPlan {
             val taken = HashMap<String, String>()
@@ -519,7 +557,7 @@ data class ImportPlan(val hosts: List<PlannedHost>, val skipped: List<SkippedHos
                 val byName = known.filter { it.name.equals(host.name, ignoreCase = true) }
                 val candidates = byName.ifEmpty {
                     val mine = listOf(host.address) + host.fallbacks
-                    known.filter { k -> mine.any { it.sameAs(k.address) } }
+                    known.filter { k -> (listOf(k.address) + k.fallbacks).any { a -> mine.any { it.sameAs(a) } } }
                 }
                 if (candidates.size > 1) {
                     return HostImportPlan.Failed(
@@ -547,6 +585,24 @@ data class ImportPlan(val hosts: List<PlannedHost>, val skipped: List<SkippedHos
                 if (existing.name != host.name) add(FieldChange(ImportField.Name, existing.name, host.name))
                 if (!host.address.sameAs(existing.address)) {
                     add(FieldChange(ImportField.Address, existing.address.toString(), host.address.toString()))
+                }
+                // A source without fallbacks leaves the host's as they are: it never removes anything.
+                val same = host.fallbacks.size == existing.fallbacks.size &&
+                    host.fallbacks.zip(existing.fallbacks).all { (a, b) -> a.sameAs(b) }
+                if (host.fallbacks.isNotEmpty() && !same) {
+                    add(
+                        FieldChange(
+                            ImportField.Fallbacks,
+                            existing.fallbacks.joinToString(", ").ifEmpty { null },
+                            host.fallbacks.joinToString(", "),
+                        ),
+                    )
+                }
+                if (host.tryOthers != null && host.tryOthers != existing.tryOthers) {
+                    add(FieldChange(ImportField.TryOthers, existing.tryOthers.toString(), host.tryOthers.toString()))
+                }
+                if (host.tailnetAccount != null && !host.tailnetAccount.equals(existing.tailnetAccount, ignoreCase = true)) {
+                    add(FieldChange(ImportField.TailnetAccount, existing.tailnetAccount, host.tailnetAccount))
                 }
             }
             val pinned = existing.hostKey?.takeIf { it.isNotBlank() }

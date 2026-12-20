@@ -808,6 +808,7 @@
     <string name="import_status_unchanged">不变</string>
     <string name="import_field_name">名称</string>
     <string name="import_field_address">地址</string>
+    <string name="import_problem_option">%1$s 的值不对：tryOthers 应为 true 或 false，tailnetAccount 应为不超过 64 个字符的一行文字。</string>
     <string name="import_change">%1$s：%2$s → %3$s</string>
     <string name="import_none">无</string>
     <string name="import_key_old">当前固定</string>

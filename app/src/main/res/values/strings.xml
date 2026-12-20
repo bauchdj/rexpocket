@@ -840,6 +840,7 @@
     <string name="import_status_unchanged">Unchanged</string>
     <string name="import_field_name">Name</string>
     <string name="import_field_address">Address</string>
+    <string name="import_problem_option">%1$s is not what the field holds: true or false for tryOthers, one line of at most 64 characters for tailnetAccount.</string>
     <string name="import_change">%1$s: %2$s → %3$s</string>
     <string name="import_none">none</string>
     <string name="import_key_old">Pinned now</string>
