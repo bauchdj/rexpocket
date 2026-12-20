@@ -32,7 +32,6 @@ import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.TextSize
 import org.junit.Assert.assertEquals
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,30 +97,23 @@ class LargeFontTest {
         assertNothingCutOff()
     }
 
-    // The ignored cases fail on this build: its sheet rows keep a label to one line and a detail
-    // beside it, so "Double-tap time",
-    // "Long-press time", "Wait for a double tap" and "Resize terminal with keyboard" are ellipsized.
-    // The fork wraps the rows (labels to three lines, details to two) and puts a detail that no longer
-    // fits under its label: fork commits c4ede2ce (terminal controls: quicker times, wrapping rows)
-    // and 378b3fdf (large text). Enable these with that change to the sheet rows.
-    @Ignore("sheet rows do not wrap here yet: fork c4ede2ce, 378b3fdf")
+    // A sheet row wraps its label to three lines and its detail to two, and puts a detail that no
+    // longer fits beside the label under it (SheetItem); an Arrange keys row's name wraps as far as it
+    // needs. So "Double-tap time", "Long-press time", "Wait for a double tap" and "Resize terminal
+    // with keyboard" read whole.
     @Test fun controls13() = controls(1.3f)
 
-    @Ignore("sheet rows do not wrap here yet: fork c4ede2ce, 378b3fdf")
     @Test fun controls15() = controls(1.5f)
 
     @Test fun arrangeKeys13() = arrangeKeys(1.3f)
 
     @Test fun arrangeKeys15() = arrangeKeys(1.5f)
 
-    @Ignore("sheet rows do not wrap here yet: fork c4ede2ce, 378b3fdf")
     @Test fun controlsLargest13() = controls(1.3f, TextSize.Percent150)
 
-    @Ignore("sheet rows do not wrap here yet: fork c4ede2ce, 378b3fdf")
     @Test fun arrangeKeysLargest13() = arrangeKeys(1.3f, TextSize.Percent150)
 
     /** A choice row's picker, open over Terminal controls: every option's words and what it does. */
-    @Ignore("sheet rows do not wrap here yet: fork c4ede2ce, 378b3fdf")
     @Test
     fun tapPicker15() {
         show(1.5f) { Controls() }

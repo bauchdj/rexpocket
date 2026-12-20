@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">RexPocket</string>
 
-    <string name="home_no_hosts">還沒有主機</string>
+    <string name="home_no_hosts">連線你的 Rex</string>
     <string name="host_filter_title">篩選主機</string>
     <string name="host_filter_all">全部主機</string>
     <string name="host_filter_online">線上主機</string>
@@ -12,7 +12,7 @@
     <string name="host_filter_no_online">目前沒有線上主機</string>
     <string name="host_filter_no_selected">未選擇任何主機</string>
     <string name="host_filter_reset">重設篩選</string>
-    <string name="home_no_hosts_body">在電腦上只對信任的網路開放：\nrex server start --extra-listen :7297 --allow-anonymous\n再把 IP 加到這裡。明文連線擁有這台 Rex 的全部權限。</string>
+    <string name="home_no_hosts_body">Rex 是你電腦上的終端機伺服器。有三種方式連上它。</string>
     <string name="host_transport_plain">明文</string>
     <string name="host_transport_tls">TLS</string>
     <string name="host_transport_ssh">SSH</string>
@@ -706,7 +706,6 @@
     <string name="update_channel_switched_stable">穩定通道：僅接收正式版</string>
     <string name="update_channel_switched_preview">嘗鮮通道：包含 alpha 與 beta</string>
     <string name="update_checking">檢查中…</string>
-    <string name="update_current">已是最新</string>
     <string name="update_available">有 %1$s</string>
     <string name="update_downloading">正在下載 %1$s · %2$d%%</string>
     <string name="update_ready">%1$s 已下載</string>
@@ -1222,4 +1221,16 @@
     <string name="backup_part_home_folds">首頁上摺疊的主機和「重新開啟上次的分頁」</string>
     <string name="backup_problem_bad_name">主機名稱必須是 1 到 64 個字元，兩端不能有空格，也不能含有控制字元。</string>
     <string name="backup_setting_muted_tabs">%1$d 個已靜音的分頁</string>
+    <string name="home_route_ssh">SSH</string>
+    <string name="home_route_ssh_body">不用開放連接埠：應用程式透過電腦自己的 SSH 登入並在那裡執行 Rex。</string>
+    <string name="home_route_tailnet">Tailnet</string>
+    <string name="home_route_tailnet_body">在電腦上用 rex server tailscale on 開啟 Rex 的 Tailscale，再在這裡加入同一個 tailnet。</string>
+    <string name="home_route_local">區域網路</string>
+    <string name="home_route_local_body">讓 Rex 開放一個連接埠，只在信任的網路上這樣做：能連到它的人擁有全部權限。</string>
+    <string name="action_add_ssh_host">新增 SSH 主機</string>
+    <string name="action_join_tailnet">加入 tailnet</string>
+    <string name="action_copy_command">複製指令</string>
+    <string name="toast_command_copied">已複製指令</string>
+    <string name="update_current_checked">已是最新版本 · %1$s檢查</string>
+    <string name="update_current_just_now">已是最新版本 · 剛剛檢查</string>
 </resources>

@@ -1343,7 +1343,9 @@ private fun TermCommandPalette(
             add(PaletteCommand(termGroup, stringResource(R.string.palette_font_reset), icon = R.drawable.ic_text_fields, keywords = "reset default text font size zoom") { onResetTabScale() })
         }
         if (state.phase == Phase.Live && closed == null) {
-            add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = R.drawable.ic_host, keywords = "take over release holder") {
+            // A hand handing the pane back, or one reaching out for it.
+            val holderIcon = if (state.owning) R.drawable.ic_back_hand else R.drawable.ic_front_hand
+            add(PaletteCommand(termGroup, stringResource(if (state.owning) R.string.action_release else R.string.action_take_over), icon = holderIcon, keywords = "take over release holder") {
                 if (state.owning) onAct { releasePane() } else onAct { takeOver() }
             })
         }

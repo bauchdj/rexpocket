@@ -3,6 +3,7 @@ package me.leaver.rexpocket.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,11 +37,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -246,14 +253,27 @@ private fun GroupRows(scope: SheetScope, inset: Dp, content: @Composable SheetSc
     }
 }
 
+/** The most a row's detail takes beside its label, so a long one wraps rather than crowding it out. */
+private val DETAIL_MAX = 152.dp
+
+/** The chevron that ends a row which [opens][SheetItem] another page or dialog, for the screen tests. */
+internal const val ROW_CHEVRON_TAG = "sheet-row-chevron"
+
 /**
  * One row of a sheet: an optional leading icon, the label, a detail or a check at the end. The row is
- * 56 dp high, the platform's one-line list item. A group's rows either all have icons or none do,
- * so their labels share one keyline.
+ * at least 56 dp high, the platform's one-line list item, and grows as its text wraps: a label takes
+ * up to three lines and a detail two, so neither is cut off on a narrow phone or with large text.
+ * The detail keeps to the end, at most [DETAIL_MAX] wide, so the label always has the most room;
+ * once it would wrap, or the label would have to break a word beside it, the detail goes under the
+ * label instead. A label with [keepPathEnd] stays on one line and keeps the path's end in view. A
+ * group's rows either all have icons or none do, so their labels share one keyline.
  *
  * A row that only changes what its own detail shows - a switch, a pick between two - stays open
  * ([keepOpen]): closing the sheet would take away the one place the change is visible. A
- * [supporting] line says more under the label, in up to two lines.
+ * [supporting] line says more under the label, in up to four lines.
+ *
+ * A row that [opens] another page or dialog - Terminal controls, Arrange keys, the two times - ends in
+ * a chevron, as "Double-tap time ›"; a row that steps through values or acts at once has none.
  */
 @Composable
 internal fun SheetScope.SheetItem(
@@ -268,49 +288,81 @@ internal fun SheetScope.SheetItem(
     /** A line under the label, for what the row leads to or why it is as it is. */
     supporting: String? = null,
     leading: (@Composable () -> Unit)? = null,
+    /** Whether the row opens another page or dialog, and so ends in a chevron. */
+    opens: Boolean = false,
     /** For a modifier that marks the row, such as Help's guideTarget. */
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .alpha(if (enabled) 1f else 0.6f)
-            .clickable(enabled = enabled) { if (keepOpen) onClick() else close(onClick) }
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            leading()
-        } else if (icon != null) {
-            Glyph(icon, if (color == Colors.ink) Colors.muted else color, size = 24.dp)
+    val weight = if (marked) FontWeight.SemiBold else FontWeight.Normal
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Beside the label while both fit there; under it once the detail would wrap or the label would
+        // have to break a word to make room for it, as large text on a narrow phone makes them.
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val stacked = detail != null && with(density) {
+            val trailing = (if (marked) 32.dp else 0.dp) + (if (opens) 28.dp else 0.dp)
+            val room = maxWidth - 32.dp - (if (leading != null || icon != null) 40.dp else 0.dp) - trailing
+            val detailWidth = measurer.measure(detail, TextStyle(fontSize = TextStyles.label), maxLines = 1).size.width.toDp()
+            val labelRoom = room - 12.dp - detailWidth
+            val labelStyle = TextStyle(fontSize = TextStyles.body, fontWeight = weight)
+            val widestWord = label.split(' ').maxOf { word -> measurer.measure(word, labelStyle, maxLines = 1).size.width }.toDp()
+            detailWidth > minOf(DETAIL_MAX, room / 2) || widestWord > labelRoom ||
+                measurer.measure(label, labelStyle, constraints = Constraints(maxWidth = labelRoom.roundToPx().coerceAtLeast(1))).lineCount > 3
         }
-        if (leading != null || icon != null) Spacer(Modifier.width(16.dp))
-        if (supporting == null) {
-            SingleLineLabel(
-                label,
-                color = color,
-                fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
-                keepPathEnd = keepPathEnd,
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                SingleLineLabel(
-                    label,
-                    color = color,
-                    fontWeight = if (marked) FontWeight.SemiBold else FontWeight.Normal,
-                    keepPathEnd = keepPathEnd,
-                )
-                Text(supporting, color = Colors.muted, fontSize = TextStyles.label, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .alpha(if (enabled) 1f else 0.6f)
+                .clickable(enabled = enabled) { if (keepOpen) onClick() else close(onClick) }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leading != null) {
+                leading()
+            } else if (icon != null) {
+                Glyph(icon, if (color == Colors.ink) Colors.muted else color, size = 24.dp)
             }
-        }
-        if (detail != null) {
-            Spacer(Modifier.width(12.dp))
-            Text(detail, color = Colors.muted, fontSize = TextStyles.label, maxLines = 1)
-        }
-        if (marked) {
-            Spacer(Modifier.width(12.dp))
-            Glyph(R.drawable.ic_check, Colors.accent, size = 20.dp)
+            if (leading != null || icon != null) Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                if (keepPathEnd) {
+                    SingleLineLabel(label, color = color, fontWeight = weight, keepPathEnd = true)
+                } else {
+                    Text(
+                        label,
+                        color = color,
+                        fontSize = TextStyles.body,
+                        fontWeight = weight,
+                        maxLines = if (stacked) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (supporting != null) {
+                    Text(supporting, color = Colors.muted, fontSize = TextStyles.label, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
+                if (stacked && detail != null) {
+                    Text(detail, color = Colors.muted, fontSize = TextStyles.label)
+                }
+            }
+            if (detail != null && !stacked) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    detail,
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    textAlign = TextAlign.End,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = DETAIL_MAX),
+                )
+            }
+            if (marked) {
+                Spacer(Modifier.width(12.dp))
+                Glyph(R.drawable.ic_check, Colors.accent, size = 20.dp)
+            }
+            if (opens) {
+                Spacer(Modifier.width(8.dp))
+                Glyph(R.drawable.ic_chevron_right, Colors.muted, Modifier.testTag(ROW_CHEVRON_TAG), size = 20.dp)
+            }
         }
     }
 }
