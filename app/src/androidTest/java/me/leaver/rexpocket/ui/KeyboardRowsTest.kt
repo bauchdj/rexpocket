@@ -1,10 +1,12 @@
 package me.leaver.rexpocket.ui
 
 import android.app.UiAutomation
+import android.content.res.Configuration
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -48,9 +50,7 @@ class KeyboardRowsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val desk = RexOnDesk(sessions = 1).apply {
-        rex.snapshot = requireNotNull(javaClass.getResourceAsStream("/rex-snapshot.bin")).use { it.readBytes() }
-    }
+    private val desk = RexOnDesk(labels = listOf("build"))
     private lateinit var model: RexViewModel
     private lateinit var block: String
     private var statusPx = 0
@@ -68,8 +68,8 @@ class KeyboardRowsTest {
         // The emulator reports a keyboard on the desk, which takes the key bar away; keep it, as on a phone.
         compose.runOnUiThread { model.setKeyBar(true) }
         compose.setContent { RexPocketApp(model) }
-        compose.awaitThat { model.route.value == Route.Term && model.pocket.value.view?.focusedBlock() != null }
-        block = requireNotNull(model.pocket.value.view?.focusedBlock()).id
+        compose.awaitThat { session()?.frame() != null }
+        block = desk.paneOf(desk.ids[0], 0)
         compose.awaitThat { session()?.frame() != null }
         val insets = ViewCompat.getRootWindowInsets(content)!!
         statusPx = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top
@@ -84,7 +84,7 @@ class KeyboardRowsTest {
             return
         }
         desk.rex.release("data.connect")
-        compose.runOnUiThread { model.disconnect() }
+        compose.runOnUiThread { model.disconnect(desk.host.id) }
         desk.close()
     }
 
@@ -150,17 +150,21 @@ class KeyboardRowsTest {
     /** The rows the phone last told Rex the pane has. */
     private fun ptyRows(): Int? = desk.rex.sizes.lastOrNull { it.block == block }?.rows
 
+    /** Waits for [condition], which reads a pane that may be replaced or resized under it: a miss is not yet. */
+    private fun settled(ms: Long = 10_000, condition: () -> Boolean) =
+        compose.awaitThat(ms) { runCatching(condition).getOrDefault(false) }
+
     /** The program is told its window's size and redraws itself for it, as nvim does on SIGWINCH. */
     private fun redrawAfterResize(rows: Int) {
         compose.awaitThat(10_000) { ptyRows() == rows }
         send(editor(frame().rows.coerceAtMost(rows)))
-        compose.awaitThat { frame().rowText(0).startsWith("line 1") }
+        settled { frame().rowText(0).startsWith("line 1") }
     }
 
     private fun openEditor(): Int {
         val rows = frame().rows
         send(editor(rows))
-        compose.awaitThat { frame().alternateScreen && frame().rowText(rows - 1).startsWith("-- INSERT --") }
+        settled { frame().alternateScreen && frame().rowText(rows - 1).startsWith("-- INSERT --") }
         return rows
     }
 
@@ -201,10 +205,19 @@ class KeyboardRowsTest {
     private fun rotate(landscape: Boolean) {
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .setRotation(if (landscape) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0)
+        // The test's own activity does not handle the configuration change as the app's does: it is made
+        // again, with the model kept in its view model store, and its content set again.
+        settled(15_000) { compose.activity.resources.configuration.orientation == if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT }
+        compose.activityRule.scenario.onActivity { activity ->
+            if (activity.findViewById<ViewGroup>(android.R.id.content).childCount == 0) activity.setContent { RexPocketApp(model) }
+        }
         compose.waitForIdle()
         // The window settles - the keyboard too - before the rows are looked at.
         Thread.sleep(2_000)
         compose.waitForIdle()
+        // The new pane starts from the picture Rex has, not from the editor the old one drew: run it again.
+        settled(15_000) { terminal()?.session?.frame() != null }
+        if (!frame().alternateScreen) openEditor()
     }
 
     // ---- Cases ------------------------------------------------------------------------------
@@ -215,7 +228,7 @@ class KeyboardRowsTest {
     private fun assertRowsAreTheRowsOnScreen(situation: String) {
         // The pty is told the rows that are on screen, once the size has held still.
         try {
-            compose.awaitThat(15_000) { geometry().visibleRows >= 4 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
+            settled(15_000) { geometry().visibleRows >= 4 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
         } catch (e: AssertionError) {
             throw AssertionError("$situation: the pty was not given the visible rows: ${describe()}", e)
         }
@@ -265,7 +278,7 @@ class KeyboardRowsTest {
     fun aShellKeepsItsGridAndShowsItsBottom() {
         // The normal screen: long output, the prompt on the last row. No resize for the keyboard.
         send((1..frame().rows * 2).joinToString("\r\n") { "output $it" }.toByteArray() + "\r\n% ".toByteArray())
-        compose.awaitThat { frame().rowText(frame().cursorY).startsWith("%") }
+        settled { frame().rowText(frame().cursorY).startsWith("%") }
         val rows = frame().rows
         // Let the first size, from the pane's own layout, reach Rex.
         Thread.sleep(500)
@@ -279,7 +292,7 @@ class KeyboardRowsTest {
         assertEquals("the grid is whole (${describe()})", rows, frame().rows)
         assertEquals("no size was sent for the keyboard (${describe()})", sent, desk.rex.sizes.size)
         val g = geometry()
-        assertTrue("the pane is shorter than its held grid (${describe()})", g.viewBottom - g.viewTop < rows * g.row)
+        assertTrue("the pane is shorter than its held grid (${describe()})", g.viewBottom - g.viewTop < frame().rows * g.row)
         assertTrue("the prompt's row is above the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
     }
 
@@ -289,7 +302,7 @@ class KeyboardRowsTest {
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
         send("\u001b[?1049l\r\n% ".toByteArray())
-        compose.awaitThat { !frame().alternateScreen }
+        settled { !frame().alternateScreen }
         try {
             compose.awaitThat(10_000) { ptyRows() == full }
         } catch (e: AssertionError) {
@@ -349,14 +362,11 @@ class KeyboardRowsTest {
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
         // The other tab of the session holds a shell: it is not made smaller because the one before it was.
-        val view = requireNotNull(model.pocket.value.view)
-        val session = requireNotNull(model.pocket.value.activeSessionId)
-        val other = view.windows.first { w -> w.blocks.none { it.id == block } }
-        compose.runOnUiThread { model.openTabOn(requireNotNull(model.host), session, other.id) }
-        compose.awaitThat { model.pocket.value.view?.focusedBlock()?.id == other.blocks[0].id }
-        block = other.blocks[0].id
-        compose.awaitThat(15_000) { terminal()?.session?.frame() != null && ptyRows() != null }
-        compose.awaitThat { !frame().alternateScreen }
+        val session = desk.ids[0]
+        compose.runOnUiThread { model.openTabOn(desk.host, session, desk.tabIds(session)[1]) }
+        block = desk.paneOf(session, 1)
+        settled(15_000) { terminal()?.session?.frame() != null && ptyRows() != null }
+        settled { !frame().alternateScreen }
         Thread.sleep(500)
         compose.waitForIdle()
         shot("editor-8-other-tab-shell")
