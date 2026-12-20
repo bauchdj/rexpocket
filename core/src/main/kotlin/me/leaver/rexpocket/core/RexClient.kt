@@ -335,9 +335,7 @@ class RexClient(
     }
 
     private fun failPending(err: Throwable) {
-        val left = pending.values.toList()
-        pending.clear()
-        left.forEach { if (!it.isCompleted) it.completeExceptionally(err) }
+        pending.drain { it.completeExceptionally(err) }
     }
 
     companion object {
