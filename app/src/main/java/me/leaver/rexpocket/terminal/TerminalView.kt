@@ -182,6 +182,13 @@ internal class TerminalView(context: Context) : View(context) {
     var onContentBoundsChanged: ((contentBottomRow: Int, cellHeightPx: Float) -> Unit)? = null
 
     /**
+     * Reported when the program takes the alternate screen (nvim, htop, less) or leaves it, and once
+     * with the first frame. A program there fills every row of its grid and has no history, so the
+     * screen resizes the grid for the keyboard instead of hiding the top rows of it.
+     */
+    var onAlternateScreenChanged: ((alternate: Boolean) -> Unit)? = null
+
+    /**
      * True while the pane is scrolled back into its history, so the screen can offer the way back
      * to the newest output - the one thing scrolled back means it cannot see.
      */
@@ -209,6 +216,7 @@ internal class TerminalView(context: Context) : View(context) {
     private var lastReportedFrame: TerminalFrame? = null
     private var lastReportedBottomRow = Int.MIN_VALUE
     private var lastReportedCellHeight = -1f
+    private var lastReportedAlternate: Boolean? = null
 
     /** What the pane drew last, for the moment a session is being replaced and has nothing yet. */
     private var lastFrame: TerminalFrame? = null
@@ -477,6 +485,13 @@ internal class TerminalView(context: Context) : View(context) {
         callback(bottomRow, cellHeight)
     }
 
+    private fun reportAlternateScreen(frame: TerminalFrame) {
+        val alternate = frame.alternateScreen
+        if (alternate == lastReportedAlternate) return
+        lastReportedAlternate = alternate
+        onAlternateScreenChanged?.invoke(alternate)
+    }
+
     internal fun hiddenTopPx(frame: TerminalFrame): Float {
         return viewportHiddenTopPx(
             frameRows = frame.rows,
@@ -506,6 +521,7 @@ internal class TerminalView(context: Context) : View(context) {
         val frame = selection?.frame ?: currentFrame()
         canvas.drawColor(frame?.background ?: theme.background)
         if (frame == null) return
+        reportAlternateScreen(frame)
         reportContentBounds(frame)
         // Reported only when it changes: this runs on every frame, and the screen's state is not
         // worth writing sixty times a second.

@@ -55,9 +55,11 @@ sends with the window, so a pane that spans two rows is drawn that way.
   `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. Hold Tab and slide to `S-Tab`, `C-Tab` or `C-S-Tab`
   to send Shift+Tab, Ctrl+Tab or Ctrl+Shift+Tab. A split shows one pane at a time, with a bar to move between
   them, and for a moment after a switch a small map of where that
-  pane sits in the tab. **The keyboard never resizes the terminal** - the pane
+  pane sits in the tab. **The keyboard does not resize a shell or an agent** - the pane
   slides up under it only as far as needed to keep its lowest row of content in view, so a prompt
   near the top stays put and a program in it is never redrawn for the keyboard coming or going -
+  **but a full-screen program on the alternate screen (nvim, htop, less) is given the rows the keyboard leaves**,
+  since it fills every row and has no history to scroll the hidden ones back from -
   and **a keyboard on the desk takes the dock
   away**, since it has every key on it. Paste and attach stay in the menu.
 - **Links.** Long-press a link a program printed, or one it set as a hyperlink, to open, copy or
