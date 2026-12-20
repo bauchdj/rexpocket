@@ -27,6 +27,12 @@ name: upgrade-test
 #
 # Dispatch only (old_tag defaults to the newest published release, the one phones have):
 #   gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run id> [-f old_tag=<tag>]
+#
+# promote.yml publishes an android-apk run only after an upgrade-test of that very run, on its
+# commit, from the newest release: it finds the run by its name (run-name below) and reads what was
+# tested from the `upgrade-record` artifact the resolve job uploads (apk_run, apk_artifact, old_tag,
+# new_sha). The jobs install that very rexpocket-apks artifact, by its ID.
+run-name: upgrade-test of android-apk run ${{ inputs.apk_run }} from ${{ inputs.old_tag }}
 on:
   workflow_dispatch:
     inputs:
@@ -49,7 +55,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The old side is a published release; the new side is the commit the android-apk run built. One
+  # answer for all three jobs, recorded for promote.yml.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      old_tag: ${{ steps.resolve.outputs.old_tag }}
+      new_sha: ${{ steps.resolve.outputs.new_sha }}
+      apk_artifact: ${{ steps.resolve.outputs.apk_artifact }}
+    steps:
+      - name: Resolve the old release and the new build's commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_INPUT: ${{ inputs.old_tag }}
+          APK_RUN: ${{ inputs.apk_run }}
+        run: |
+          set -euo pipefail
+          [[ "$APK_RUN" =~ ^[0-9]+$ ]] || { echo "::error::apk_run must be a run ID"; exit 1; }
+          if [ "$OLD_INPUT" = latest ]; then
+            OLD_TAG=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          else
+            OLD_TAG=$OLD_INPUT
+          fi
+          [ -n "$OLD_TAG" ] || { echo "::error::no published release to upgrade from"; exit 1; }
+          RUN_JSON=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$APK_RUN")
+          NEW_SHA=$(jq -r .head_sha <<< "$RUN_JSON")
+          [ "$(jq -r .path <<< "$RUN_JSON")" = .github/workflows/android-apk.yml ] || {
+            echo "::error::run $APK_RUN is not an android-apk run"; exit 1;
+          }
+          # The one signed artifact the jobs below install; promote.yml publishes only this one.
+          APK_ARTIFACT=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$APK_RUN/artifacts?name=rexpocket-apks" \
+            --jq '[.artifacts[] | select(.expired | not) | .id] | if length == 1 then .[0] else empty end')
+          [ -n "$APK_ARTIFACT" ] || { echo "::error::run $APK_RUN has no single rexpocket-apks artifact (kept 3 days)"; exit 1; }
+          { echo "old_tag=$OLD_TAG"; echo "new_sha=$NEW_SHA"; echo "apk_artifact=$APK_ARTIFACT"; } >> "$GITHUB_OUTPUT"
+          mkdir -p record
+          jq -n --arg apk_run "$APK_RUN" --arg apk_artifact "$APK_ARTIFACT" --arg old_tag "$OLD_TAG" --arg new_sha "$NEW_SHA" \
+            '{apk_run: $apk_run, apk_artifact: $apk_artifact, old_tag: $old_tag, new_sha: $new_sha}' > record/upgrade-record.json
+          echo "Upgrade from $OLD_TAG to $NEW_SHA (android-apk run $APK_RUN); workflow at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-record
+          path: record/upgrade-record.json
+          if-no-files-found: error
+          retention-days: 30
+
   upgrade:
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 120
     name: upgrade (${{ matrix.job }})
@@ -64,30 +118,12 @@ jobs:
       ANDROID_HOME: /usr/local/lib/android/sdk
       NDK_VERSION: "27.2.12479018"
       GOTOOLCHAIN: auto
+      OLD_TAG: ${{ needs.resolve.outputs.old_tag }}
+      NEW_SHA: ${{ needs.resolve.outputs.new_sha }}
+      APK_ARTIFACT: ${{ needs.resolve.outputs.apk_artifact }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      # The old side is a published release; the new side is the commit the android-apk run built.
-      - name: Resolve the old release and the new build's commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OLD_INPUT: ${{ inputs.old_tag }}
-        run: |
-          set -euo pipefail
-          if [ "$OLD_INPUT" = latest ]; then
-            OLD_TAG=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
-          else
-            OLD_TAG=$OLD_INPUT
-          fi
-          [ -n "$OLD_TAG" ] || { echo "::error::no published release to upgrade from"; exit 1; }
-          RUN_JSON=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ inputs.apk_run }}")
-          NEW_SHA=$(jq -r .head_sha <<< "$RUN_JSON")
-          [ "$(jq -r .path <<< "$RUN_JSON")" = .github/workflows/android-apk.yml ] || {
-            echo "::error::run ${{ inputs.apk_run }} is not an android-apk run"; exit 1;
-          }
-          { echo "OLD_TAG=$OLD_TAG"; echo "NEW_SHA=$NEW_SHA"; } >> "$GITHUB_ENV"
-          echo "Upgrade from $OLD_TAG to $NEW_SHA (android-apk run ${{ inputs.apk_run }}); workflow at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch the old and the new APK
         if: matrix.source == 'release'
@@ -96,7 +132,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
           gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "${{ matrix.apk }}" -D "$RUNNER_TEMP/old"
-          gh run download "${{ inputs.apk_run }}" -R "$GITHUB_REPOSITORY" -n rexpocket-apks -D "$RUNNER_TEMP/new"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ARTIFACT/zip" > "$RUNNER_TEMP/new.zip"
+          unzip -q "$RUNNER_TEMP/new.zip" -d "$RUNNER_TEMP/new"
           ls -l "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
 
       - name: Checkout the old release's source

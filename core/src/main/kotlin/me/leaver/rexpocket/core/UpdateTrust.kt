@@ -3,11 +3,10 @@ package me.leaver.rexpocket.core
 import java.security.MessageDigest
 
 /**
- * Where this fork's builds are published, and the one key they are signed with. The CI workflow
- * (`android-apk`) publishes every green build of the working branch as a GitHub pre-release and every
- * `v<major>.<minor>.<patch>` tag as a finished release, all signed with the permanent signer in
- * docs/design/signing.md. Android refuses an update signed by another key, and the updater refuses
- * it first, so the person is never offered something the phone would reject.
+ * Where this fork's builds are published, and the one key they are signed with. CI's `promote`
+ * workflow publishes a tested `android-apk` run of the queue as a GitHub pre-release, signed with the
+ * permanent signer in docs/design/signing.md. Android refuses an update signed by another key, and
+ * the updater refuses it first, so the person is never offered something the phone would reject.
  */
 object ForkRelease {
     const val REPOSITORY = "bauchdj/rexpocket"

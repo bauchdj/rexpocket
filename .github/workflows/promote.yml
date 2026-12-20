@@ -1,0 +1,229 @@
+name: promote
+
+# Publishes one tested android-apk run of `queue` as the GitHub pre-release the app's updater reads
+# (docs/design/signing.md, "How updates flow"). Nothing else publishes: a push to `queue`, the weekly
+# rebase's force-push included, only builds and checks the APKs.
+#
+#   gh workflow run promote.yml -R bauchdj/rexpocket --ref queue -f apk_run=<android-apk run id>
+#     checks only (dry_run defaults to true) and writes the verdict to the job summary;
+#   gh workflow run promote.yml -R bauchdj/rexpocket --ref queue -f apk_run=<id> -f dry_run=false
+#     publishes, if every check passes.
+#
+# The check job (tools/ci/promote.sh) refuses, naming every missing or failed check, unless:
+#   - the run is a successful android-apk run of this repository on `queue`, by push or dispatch;
+#   - CI, device-test, netbird-e2e, rex-integration and rex-real each have a successful run on that
+#     run's very commit (push or dispatch, any branch), every job of its latest attempt green;
+#   - an upgrade-test of that very run (upgrade-test.yml's run-name and upgrade-record), on the same
+#     commit and from the release that is the newest now, succeeded in every job, and installed the
+#     run's `rexpocket-apks` artifact that is there now (a re-run of android-apk would replace it);
+#   - that artifact's rexpocket.apk, rexpocket-netbird.apk and rexpocket-netbird-addon.apk can still
+#     be downloaded (they are kept 3 days), verify with exactly the permanent signer, are the right
+#     packages, and carry one version, the run's `<upstream>-pocket.<run>` with versionCode 1000 + run;
+#   - `v<versionName>` is not published yet.
+# Only then, without dry_run and from `queue`'s own promote.yml, the publish job attaches those very
+# bytes (checked by SHA-256 against what the check job verified) to the pre-release `v<versionName>`,
+# tagged at the run's commit, with their original versionName and versionCode: nothing is rebuilt.
+# It is the one job that may write to the repository, and it holds no signing secret.
+run-name: promote android-apk run ${{ inputs.apk_run }} (${{ inputs.dry_run && 'dry run' || 'publish' }})
+on:
+  workflow_dispatch:
+    inputs:
+      apk_run:
+        description: android-apk run on queue whose APKs are published
+        required: true
+      dry_run:
+        description: check only; publish nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APK_RUN: ${{ inputs.apk_run }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    outputs:
+      sha: ${{ steps.runs.outputs.sha }}
+      apk_artifact: ${{ steps.runs.outputs.apk_artifact }}
+      old_tag: ${{ steps.runs.outputs.old_tag }}
+      run_ci: ${{ steps.runs.outputs.run_ci }}
+      run_device_test: ${{ steps.runs.outputs.run_device_test }}
+      run_netbird_e2e: ${{ steps.runs.outputs.run_netbird_e2e }}
+      run_rex_integration: ${{ steps.runs.outputs.run_rex_integration }}
+      run_rex_real: ${{ steps.runs.outputs.run_rex_real }}
+      run_upgrade_test: ${{ steps.runs.outputs.run_upgrade_test }}
+      tag: ${{ steps.apks.outputs.tag }}
+      version_name: ${{ steps.apks.outputs.version_name }}
+      version_code: ${{ steps.apks.outputs.version_code }}
+      sha256_app: ${{ steps.apks.outputs.sha256_app }}
+      sha256_netbird: ${{ steps.apks.outputs.sha256_netbird }}
+      sha256_addon: ${{ steps.apks.outputs.sha256_addon }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check what this promotion may do
+        run: tools/ci/promote.sh dispatch "$GITHUB_REF" "$DRY_RUN"
+
+      - name: Check the run, the tests on its commit and its upgrade-test
+        id: runs
+        run: tools/ci/promote.sh runs "$APK_RUN"
+
+      - name: Set up JDK 17
+        if: ${{ !cancelled() }}
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        if: ${{ !cancelled() }}
+        uses: android-actions/setup-android@v4
+
+      # The build-tools android-apk signs and checks with, not whichever the runner image ships.
+      - name: Install build-tools 36.1.0
+        if: ${{ !cancelled() }}
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "build-tools;36.1.0" >/dev/null
+
+      - name: Check the run's APKs
+        id: apks
+        if: ${{ !cancelled() }}
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner" AAPT2="$ANDROID_HOME/build-tools/36.1.0/aapt2" \
+            tools/ci/promote.sh apks "$APK_RUN"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## promote android-apk run $APK_RUN ($([ "$DRY_RUN" = true ] && echo "dry run" || echo publish))"
+            echo
+            tools/ci/promote.sh summary
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Refuse unless every check passed
+        run: |
+          failed=$(tools/ci/promote.sh failures)
+          if [ "$failed" != 0 ]; then
+            echo "::error::refused: $failed check(s) missing or failed; the job summary names them"
+            exit 1
+          fi
+
+  publish:
+    needs: check
+    if: needs.check.result == 'success' && inputs.dry_run == false && github.ref == 'refs/heads/queue'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      APK_RUN: ${{ inputs.apk_run }}
+      SHA: ${{ needs.check.outputs.sha }}
+      TAG: ${{ needs.check.outputs.tag }}
+      NAME: ${{ needs.check.outputs.version_name }}
+      CODE: ${{ needs.check.outputs.version_code }}
+      OLD_TAG: ${{ needs.check.outputs.old_tag }}
+      REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
+    steps:
+      # Only for the git credentials that push the tag; nothing is built from this checkout.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
+      - name: Download the bytes the check job verified
+        env:
+          APK_ARTIFACT: ${{ needs.check.outputs.apk_artifact }}
+          SHA256_APP: ${{ needs.check.outputs.sha256_app }}
+          SHA256_NETBIRD: ${{ needs.check.outputs.sha256_netbird }}
+          SHA256_ADDON: ${{ needs.check.outputs.sha256_addon }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/$APK_ARTIFACT/zip" > apks.zip
+          unzip -q apks.zip -d out
+          same() {
+            [ -n "$2" ] && [ "$(sha256sum "out/$1" | awk '{print $1}')" = "$2" ] || {
+              echo "::error::out/$1 is not the file the check job verified"; exit 1;
+            }
+          }
+          same rexpocket.apk "$SHA256_APP"
+          same rexpocket-netbird.apk "$SHA256_NETBIRD"
+          same rexpocket-netbird-addon.apk "$SHA256_ADDON"
+
+      - name: Publish the release
+        env:
+          RUN_CI: ${{ needs.check.outputs.run_ci }}
+          RUN_DEVICE_TEST: ${{ needs.check.outputs.run_device_test }}
+          RUN_NETBIRD_E2E: ${{ needs.check.outputs.run_netbird_e2e }}
+          RUN_REX_INTEGRATION: ${{ needs.check.outputs.run_rex_integration }}
+          RUN_REX_REAL: ${{ needs.check.outputs.run_rex_real }}
+          RUN_UPGRADE_TEST: ${{ needs.check.outputs.run_upgrade_test }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+              gh release delete "$TAG" --yes
+            else
+              echo "::error::$TAG is already published; a release's APKs are never replaced."; exit 1
+            fi
+          fi
+          runs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs"
+          {
+            echo "RexPocket $NAME, versionCode $CODE."
+            echo
+            echo "Built from $SHA by $runs/$APK_RUN and promoted by $runs/$GITHUB_RUN_ID, without rebuilding."
+            echo "Every APK is signed with the permanent fork key, certificate SHA-256 \`$REXPOCKET_SIGNER_SHA256\`."
+            echo
+            echo "Tested on that commit: CI $runs/$RUN_CI, device-test $runs/$RUN_DEVICE_TEST, netbird-e2e $runs/$RUN_NETBIRD_E2E,"
+            echo "rex-integration $runs/$RUN_REX_INTEGRATION, rex-real $runs/$RUN_REX_REAL; the upgrade from $OLD_TAG: $runs/$RUN_UPGRADE_TEST."
+            echo
+            echo "- \`rexpocket.apk\`: the app, which the in-app updater installs. Netbird through the add-on."
+            echo "- \`rexpocket-netbird-addon.apk\`: the Netbird add-on, a separate app."
+            echo "- \`rexpocket-netbird.apk\`: the app with Netbird embedded; it replaces rexpocket.apk."
+          } > notes.md
+          # The tag goes with git, as android-apk's release job did: GITHUB_TOKEN may not create it
+          # through the API at a commit that touches workflows. A rerun reuses the tag only if it is
+          # on this very commit.
+          REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
+          if [ -z "$REMOTE" ]; then
+            git tag "$TAG" "$SHA"
+            git push origin "refs/tags/$TAG"
+          elif [ "$REMOTE" != "$SHA" ]; then
+            echo "::error::tag $TAG exists on $REMOTE, not on $SHA"; exit 1
+          fi
+          # A draft until every asset is attached, so the updater never sees a release half uploaded.
+          gh release create "$TAG" out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk \
+            --draft --title "RexPocket $NAME" --notes-file notes.md --prerelease --latest=false --verify-tag
+          gh release edit "$TAG" --draft=false
+          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The updater reads the newest 30 releases: the ten newest fork builds stay, the old line's
+      # `-preview.N` and the queue's `-pocket.N` alike, and older releases go. Their tags stay: the
+      # queue is rebased, so a published build's commit is reachable only through its tag, and tau's
+      # gitlink or a rebuild may still need it.
+      - name: Keep only the newest previews
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(preview|pocket)\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r old; do
+              echo "Deleting old preview $old (its tag stays)"
+              gh release delete "$old" --yes
+            done

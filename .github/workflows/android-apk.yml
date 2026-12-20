@@ -11,13 +11,13 @@ name: android-apk
 # artifact; R8's mapping.txt for each optimized APK is in rexpocket-mapping, for retracing a stack
 # trace from Diagnostics.
 #
-# The `release` job then publishes the same artifact's APKs (not the debug one) as a GitHub Release
-# that the app's updater reads (docs/design/signing.md, "How updates flow"):
-#   a green push to the working branch   a pre-release `v<upstream>-pocket.<run number>`
+# The run only builds and checks: no push publishes. promote.yml publishes a run's very APKs (not the
+# debug one) as the GitHub pre-release the app's updater reads (docs/design/signing.md, "How updates
+# flow"), on an explicit dispatch, once the run's commit has passed every required test and the
+# upgrade from the newest release. The run names the build `<upstream>-pocket.<run number>`:
 # <upstream> is upstream's own versionName in app/build.gradle.kts, which the queue's rebase brings
 # in; versionCode is 1000 + the run number, so it only ever grows. Every fork build is a pre-release:
-# a finished `v<upstream>` would be upstream's version, not the fork's. A push to `queue` builds and
-# checks the APKs but never publishes.
+# a finished `v<upstream>` would be upstream's version, not the fork's.
 on:
   workflow_dispatch:
   push:
@@ -33,17 +33,12 @@ jobs:
     env:
       NDK_VERSION: "27.2.12479018"
       REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      version_name: ${{ steps.version.outputs.name }}
-      version_code: ${{ steps.version.outputs.code }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # One name and one code for every APK of the run, and for the release that follows.
+      # One name and one code for every APK of the run, which promote.yml publishes as they are.
       - name: Derive the version
-        id: version
         run: |
           set -euo pipefail
           # Upstream's versionName, the one `versionName = "x.y.z"` line in defaultConfig.
@@ -51,9 +46,6 @@ jobs:
           [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/build.gradle.kts has no single versionName x.y.z"; exit 1; }
           CODE=$((1000 + GITHUB_RUN_NUMBER))
           NAME="$BASE-pocket.$GITHUB_RUN_NUMBER"
-          {
-            echo "name=$NAME"; echo "code=$CODE"; echo "tag=v$NAME"
-          } >> "$GITHUB_OUTPUT"
           {
             echo "REXPOCKET_VERSION_NAME=$NAME"; echo "REXPOCKET_VERSION_CODE=$CODE"
             echo "REXPOCKET_VERSION_ARGS=-Prexpocket.versionName=$NAME -Prexpocket.versionCode=$CODE"
@@ -189,7 +181,7 @@ jobs:
 
       # Further APKs of the same run slot in here: build each, copy it to out/ under its release
       # name (and its mapping.txt to mapping/), then add it to the lists in the checks below and
-      # in the release job.
+      # to the assets of tools/ci/promote.sh and promote.yml.
 
       - name: Check the APKs carry the permanent key
         run: |
@@ -256,7 +248,7 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
           # Anyone signed in can fetch a public repo's artifacts: a signed build is kept 3 days, long
-          # enough for the release job and an upgrade-test run; the release itself keeps its APKs.
+          # enough for the tests, an upgrade-test run and promote.yml; a release keeps its APKs.
           retention-days: 3
 
       - uses: actions/upload-artifact@v7
@@ -268,108 +260,3 @@ jobs:
       - name: Remove the decoded signing material
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
-
-  # Publishes the artifact the apk job just proved, byte for byte, as a GitHub pre-release. It runs
-  # only after the apk job is green, only for the working branch, and is the one job that may write
-  # to the repository. It has no signing secrets: it can publish what was signed, never sign.
-  release:
-    needs: apk
-    if: github.ref == 'refs/heads/ccr-30ee0e05-w78lcg'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
-      TAG: ${{ needs.apk.outputs.tag }}
-      NAME: ${{ needs.apk.outputs.version_name }}
-      CODE: ${{ needs.apk.outputs.version_code }}
-    steps:
-      # Only for the git credentials that push the preview's tag; nothing is built from this checkout.
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Download the APKs
-        uses: actions/download-artifact@v8
-        with:
-          name: rexpocket-apks
-          path: out
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      # The debug APK stays an artifact: the updater must never meet a debuggable build in the feed.
-      - name: Check the files to publish have exactly the permanent signer
-        run: |
-          set -eu
-          # The same build-tools as the apk job's own check, not whichever the runner image ships.
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "build-tools;36.1.0" >/dev/null
-          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
-          for apk in out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk; do
-            CERTS=$("$APKSIGNER" verify --print-certs "$apk")
-            GOT=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$CERTS")
-            echo "$apk $GOT"
-            [ "$GOT" = "$REXPOCKET_SIGNER_SHA256" ] || { echo "$CERTS"; echo "::error::$apk does not have exactly the permanent signer"; exit 1; }
-          done
-
-      - name: Publish the release
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
-              gh release delete "$TAG" --yes
-            else
-              echo "::error::$TAG is already published; a release's APK is never replaced. Delete the release deliberately, or push a new commit."; exit 1
-            fi
-          fi
-          {
-            echo "RexPocket $NAME, versionCode $CODE."
-            echo
-            echo "Built from $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
-            echo "Every APK is signed with the permanent fork key, certificate SHA-256 \`$REXPOCKET_SIGNER_SHA256\`."
-            echo
-            echo "- \`rexpocket.apk\`: the app, which the in-app updater installs. Netbird through the add-on."
-            echo "- \`rexpocket-netbird-addon.apk\`: the Netbird add-on, a separate app."
-            echo "- \`rexpocket-netbird.apk\`: the app with Netbird embedded; it replaces rexpocket.apk."
-          } > notes.md
-          # Create the tag with git, not through the release API: the API would create it at a commit
-          # that may by now be behind the branch, which GITHUB_TOKEN may not do when that commit
-          # touches workflows. A rerun reuses the tag only if it is on this very commit.
-          REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
-          if [ -z "$REMOTE" ]; then
-            git tag "$TAG" "$GITHUB_SHA"
-            git push origin "refs/tags/$TAG"
-          elif [ "$REMOTE" != "$GITHUB_SHA" ]; then
-            echo "::error::tag $TAG exists on $REMOTE, not on $GITHUB_SHA"; exit 1
-          fi
-          KIND=(--prerelease --latest=false --verify-tag)
-          # A draft until every asset is attached, so the updater never sees a release half uploaded.
-          gh release create "$TAG" out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk \
-            --draft --title "RexPocket $NAME" --notes-file notes.md "${KIND[@]}"
-          gh release edit "$TAG" --draft=false
-          echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # The updater reads the newest 30 releases: the ten newest fork builds stay, the old line's
-      # `-preview.N` and the queue's `-pocket.N` alike, and older releases go. Their tags stay: the
-      # queue is rebased, so a published build's commit is reachable only through its tag, and tau's
-      # gitlink or a rebuild may still need it.
-      - name: Keep only the newest previews
-        run: |
-          set -euo pipefail
-          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(preview|pocket)\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
-            while read -r old; do
-              echo "Deleting old preview $old (its tag stays)"
-              gh release delete "$old" --yes
-            done
