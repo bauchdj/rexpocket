@@ -16,10 +16,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test the upstream keyboard policy
-        run: |
-          mkdir -p native/.build/host
-          ./gradlew --no-daemon -x :app:buildGhostty -x :app:buildGhosttyHost :app:testDebugUnitTest --tests 'me.leaver.rexpocket.ui.KeyboardTest'
+      - name: Test keyboard policy and native held-grid cancellation
+        run: ./gradlew --no-daemon -x :app:buildGhostty :app:testDebugUnitTest --tests 'me.leaver.rexpocket.ui.KeyboardTest' --tests 'me.leaver.rexpocket.terminal.TerminalSessionTest.cancelledLayoutResizeLeavesTheGridAndCursorAlone' --tests 'me.leaver.rexpocket.terminal.TerminalSessionTest.sameSizeCallDoesNotCancelUnsentInitialRemoteResize'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
