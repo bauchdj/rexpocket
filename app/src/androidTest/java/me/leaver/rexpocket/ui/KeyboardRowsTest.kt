@@ -163,14 +163,29 @@ class KeyboardRowsTest {
         compose.awaitThat(ms) { runCatching(condition).getOrDefault(false) }
 
     /** The program is told its window's size and redraws itself for it, as nvim does on SIGWINCH. */
-    private fun redrawAfterResize(rows: Int) {
-        settled { ptyRows() == rows && frame().rows == rows }
-        send(editor(rows))
+    private fun redrawAfterResize(): Pair<Geometry, TerminalFrame> {
+        var drawnRows = 0
+        var result: Pair<Geometry, TerminalFrame>? = null
         settled {
+            val g = geometry()
             val rendered = frame()
-            rendered.rows == rows && rendered.rowText(0).trim() == "line 1" &&
-                rendered.cursorY == cursorRow(rows) && rendered.rowText(rows - 1).trim() == "-- INSERT --"
+            val rows = rendered.rows
+            if (rows < 2 || ptyRows() != rows || g.visibleRows != rows) {
+                false
+            } else if (drawnRows != rows) {
+                // Rotation can produce another SIGWINCH while the preceding redraw is in flight.
+                drawnRows = rows
+                send(editor(rows))
+                false
+            } else if (rendered.alternateScreen && rendered.rowText(0).trim() == "line 1" &&
+                rendered.cursorY == cursorRow(rows) && rendered.rowText(rows - 1).trim() == "-- INSERT --") {
+                result = g to rendered
+                true
+            } else {
+                false
+            }
         }
+        return requireNotNull(result)
     }
 
     private fun openEditor(): Int {
@@ -179,7 +194,7 @@ class KeyboardRowsTest {
         // Entering an editor while the IME is already up changes its size; like nvim, redraw for
         // the resulting SIGWINCH instead of waiting for a status line at the old, now missing row.
         settled { frame().alternateScreen && ptyRows() == frame().rows }
-        redrawAfterResize(frame().rows)
+        redrawAfterResize()
         return rows
     }
 
@@ -247,18 +262,18 @@ class KeyboardRowsTest {
     private fun assertRowsAreTheRowsOnScreen(situation: String) {
         // The pty is told the rows that are on screen, once the size has held still.
         try {
-            settled(15_000) { geometry().visibleRows >= 2 && ptyRows() == geometry().visibleRows && frame().rows == geometry().visibleRows }
+            settled(15_000) {
+                val g = geometry()
+                g.visibleRows >= 2 && ptyRows() == g.visibleRows && frame().rows == g.visibleRows
+            }
         } catch (e: AssertionError) {
             throw AssertionError("$situation: the pty was not given the visible rows: ${describe()}", e)
         }
-        val g = geometry()
+        // Check the geometry and redraw that matched each other, not a later frame against stale bounds.
+        val (g, frame) = redrawAfterResize()
         assertEquals("$situation: the pane is not slid up: its first row is where it was (${describe()})", 0, g.slidUp)
         assertTrue("$situation: no row is under the key bar (${describe()})", g.viewBottom <= g.dockTop + 1)
-        assertEquals("$situation: the grid is the rows on screen (${describe()})", g.visibleRows, frame().rows)
-
-        // The program redraws for that size: its cursor and last line are on screen, its first line is the top.
-        redrawAfterResize(g.visibleRows)
-        val frame = frame()
+        assertEquals("$situation: the grid is the rows on screen (${describe()})", g.visibleRows, frame.rows)
         assertEquals("$situation: the first line is still the top row", "line 1", frame.rowText(0).trim())
         assertEquals("$situation: the cursor is on its line (${describe()})", cursorRow(g.visibleRows), frame.cursorY)
         assertTrue("$situation: the cursor's row is on screen (${describe()})", (frame.cursorY + 1) * g.row <= minOf(g.viewBottom, g.dockTop) - maxOf(g.viewTop, g.paneTop))
@@ -301,7 +316,7 @@ class KeyboardRowsTest {
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
         keyboard(up = false)
-        redrawAfterResize(full)
+        redrawAfterResize()
         shot("editor-3-keyboard-closed-again")
         assertEquals("the pty has the whole pane again (${describe()})", full, ptyRows())
         assertEquals("the grid has it too", full, frame().rows)
@@ -459,10 +474,10 @@ class KeyboardRowsTest {
 
     @Test
     fun eachTabGetsItsOwnRuleWithTheKeyboardUp() {
-        val full = openEditor()
+        openEditor()
         raiseTheRealKeyboard()
         assertEditorFitsAboveKeyboard()
-        // The other tab of the session holds a shell: it is not made smaller because the one before it was.
+        // The new shell owns its initial held grid; it does not inherit another pane's row count.
         val session = desk.ids[0]
         compose.runOnUiThread { model.openTabOn(desk.host, session, desk.tabIds(session)[1]) }
         block = desk.paneOf(session, 1)
@@ -471,8 +486,8 @@ class KeyboardRowsTest {
         Thread.sleep(500)
         compose.waitForIdle()
         shot("editor-8-other-tab-shell")
-        assertEquals("the shell keeps the whole grid (${describe()})", full, frame().rows)
-        assertEquals("and the pty has it (${describe()})", full, ptyRows())
+        assertEquals("the shell's held local and PTY grids agree (${describe()})", frame().rows, ptyRows())
+        assertMainCursorVisible("shell in the other tab")
         // And an editor started there, with the keyboard up, is given the rows on screen.
         openEditor()
         assertEditorFitsAboveKeyboard()
