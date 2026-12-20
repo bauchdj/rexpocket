@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyEvent
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress

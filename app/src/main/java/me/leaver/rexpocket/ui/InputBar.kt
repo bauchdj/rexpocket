@@ -89,7 +89,8 @@ import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Latch
 import me.leaver.rexpocket.core.Mod
 import me.leaver.rexpocket.core.symbolPress
-import me.leaver.rexpocket.data.CtrlCKey
+import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.DeskKey
 import kotlin.math.abs
 
 // The bar under the terminal: the keys a phone keyboard does not have, in floating groups.

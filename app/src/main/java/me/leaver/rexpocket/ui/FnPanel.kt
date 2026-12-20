@@ -1,6 +1,5 @@
 package me.leaver.rexpocket.ui
 
-import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,42 +37,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import me.leaver.rexpocket.R
-import me.leaver.rexpocket.core.KeyModifiers
+import me.leaver.rexpocket.core.DeskKey
 import me.leaver.rexpocket.core.KeyPress
-import me.leaver.rexpocket.core.Latch
-import me.leaver.rexpocket.core.Mod
 import me.leaver.rexpocket.core.symbolPress
-
-/**
- * The keys of a desk keyboard the phone has none of: Android's key code for each, which the pane's
- * terminal encodes in the modes the program set, as it does for a keyboard on the desk.
- */
-internal enum class DeskKey(val keyCode: Int) {
-    Home(KeyEvent.KEYCODE_MOVE_HOME),
-    End(KeyEvent.KEYCODE_MOVE_END),
-    PageUp(KeyEvent.KEYCODE_PAGE_UP),
-    PageDown(KeyEvent.KEYCODE_PAGE_DOWN),
-    Insert(KeyEvent.KEYCODE_INSERT),
-    Delete(KeyEvent.KEYCODE_FORWARD_DEL),
-    F1(KeyEvent.KEYCODE_F1),
-    F2(KeyEvent.KEYCODE_F2),
-    F3(KeyEvent.KEYCODE_F3),
-    F4(KeyEvent.KEYCODE_F4),
-    F5(KeyEvent.KEYCODE_F5),
-    F6(KeyEvent.KEYCODE_F6),
-    F7(KeyEvent.KEYCODE_F7),
-    F8(KeyEvent.KEYCODE_F8),
-    F9(KeyEvent.KEYCODE_F9),
-    F10(KeyEvent.KEYCODE_F10),
-    F11(KeyEvent.KEYCODE_F11),
-    F12(KeyEvent.KEYCODE_F12),
-}
-
-/** The modifiers the key row holds, as the meta state of an Android key event: shift, alt, ctrl. */
-internal fun KeyModifiers.metaState(): Int =
-    (if (get(Mod.Shift) != Latch.Off) KeyEvent.META_SHIFT_ON else 0) or
-        (if (get(Mod.Alt) != Latch.Off) KeyEvent.META_ALT_ON else 0) or
-        (if (get(Mod.Ctrl) != Latch.Off) KeyEvent.META_CTRL_ON else 0)
 
 /** Where a pinned pad goes: centred over its key, and kept off the screen's edge, where the system's back gesture lives. */
 internal fun popupAbove(edge: Int) = object : PopupPositionProvider {

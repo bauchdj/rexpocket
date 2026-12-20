@@ -104,7 +104,7 @@ import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.Phase
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.PocketSession
-import me.leaver.rexpocket.data.CtrlCKey
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.PanePlacement
 import me.leaver.rexpocket.core.PaneProgress
 import me.leaver.rexpocket.core.PocketState
