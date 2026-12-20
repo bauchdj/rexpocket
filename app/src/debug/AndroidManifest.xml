@@ -2,12 +2,14 @@
 <!--
   The empty activity the Compose UI tests put a screen in. Not exported: only the app itself, and
   the tests that run in its process, can open it. (ui-test-manifest declares it exported, and the
-  debug APK is the one people install.)
+  debug APK is the one people install.) Match MainActivity's rotation and IME handling.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity
             android:name="androidx.activity.ComponentActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
     </application>
 </manifest>
