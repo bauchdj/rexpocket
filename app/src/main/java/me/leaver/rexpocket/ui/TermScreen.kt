@@ -339,6 +339,8 @@ internal fun TermScreen(
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
+    // A pane switch replaces its editor view, not the person's decision to keep typing.
+    var restoreIme by remember(activeSessionId, shown) { mutableStateOf(imeUp && keyboard?.hasFocus() == true) }
     val density = LocalDensity.current
     val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
     val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
@@ -404,7 +406,13 @@ internal fun TermScreen(
                         onLink = { link = it },
                         onResize = { cols, rows, cw, ch -> onAct { setSize(cols, rows, cw, ch) } },
                         onSession = { termSession = it },
-                        onKeyboard = { keyboard = it },
+                        onKeyboard = { editor ->
+                            keyboard = editor
+                            if (editor != null && restoreIme) {
+                                restoreIme = false
+                                editor.showIme()
+                            }
+                        },
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
                         autocorrect = autocorrect,

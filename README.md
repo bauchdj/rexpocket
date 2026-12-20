@@ -58,6 +58,7 @@ sends with the window, so a pane that spans two rows is drawn that way.
   since it fills every row and has no history to scroll the hidden ones back from. A shell resumed
   from an editor keeps that last grid while the keyboard stays up; hiding it restores the whole pane.
   Even two or three landscape rows are sent unchanged, not rounded up.
+  An open keyboard follows a tab or split-pane switch.
   Keyboard focus is not handed back to the pane merely because its window rotates or loses focus;
   explicitly hiding the screen keyboard hands typing back to a connected hardware keyboard.
   **A keyboard on the desk takes the dock
