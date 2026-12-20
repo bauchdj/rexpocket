@@ -85,34 +85,42 @@ Upstream's own changes come in with the rebase: read `git log queue-before-rebas
 for anything that overlaps a topic (a duplicate feature means the topic shrinks or goes; same name
 is not enough, read the code).
 
-**This publication.** The owner authorized replacing `origin/queue` only after CI, android-apk,
-device-test, netbird-e2e, rex-integration, rex-real and all three upgrade-test jobs pass on one
-head. The expected old queue is `60873caff34c1c3f8e830308e236aa0523f9cc33`; publish with
-`git push --force-with-lease=queue:60873caff34c1c3f8e830308e236aa0523f9cc33 origin HEAD:queue`.
-A changed lease is a stop, not permission to overwrite another change. The release branch and
-tau's gitlink remain held until the owner returns. `keyboard-rows` waits for tau's separate go-ahead.
+**This publication.** `origin/queue` is replaced only after CI, android-apk, device-test (API 30,
+API 34 and API 34 minified), netbird-e2e, rex-integration, rex-real and all three upgrade-test jobs
+(from the release phones have, `v0.1.4-preview.205`) pass on one head. The expected old queue is
+`3e14541a3cf9e66d030fb11cd2c00f2fae9e1c39`; publish with
+`git push --force-with-lease=queue:3e14541a3cf9e66d030fb11cd2c00f2fae9e1c39 origin HEAD:queue`.
+A changed lease is a stop, not permission to overwrite another change. The release switch and
+tau's gitlink are tau's to move, after one review of the switch proposal.
 
 ## Releases
 
 CI's `android-apk` workflow builds the phone APKs from the queue with the permanent key
-(`signing.md`) and checks them. `versionCode` is 1000 + the workflow's run number, which `queue` and
-`ccr-30ee0e05-w78lcg` share (same workflow file), so neither a rebase nor a branch change ever lowers
-it. Until the switch below, only `ccr-30ee0e05-w78lcg` and stable tags publish; `queue` builds and
-checks the same APKs without publishing.
+(`signing.md`) and checks them. A build is named `<upstream versionName>-pocket.<run>`
+(`0.3.10-pocket.N`), read from upstream's own `versionName` line, which the rebase keeps current;
+`versionCode` is 1000 + the workflow's run number, which `queue` and `ccr-30ee0e05-w78lcg` share
+(same workflow name), so neither a rebase nor a branch change ever lowers it. Every `-pocket.N`
+ranks above the old line's `0.1.4-preview.N` in the updater, and every fork build is a pre-release.
+Until the switch below, only `ccr-30ee0e05-w78lcg` publishes; `queue` builds and checks the same
+APKs without publishing.
 
 **The switch** is one reviewed commit in the `fork-release` carry that changes the `release` job's
 branch from `ccr-30ee0e05-w78lcg` to `queue`. It is made only when the queue has every owner-visible
-behaviour of the old fork, CI is green on all five fork workflows (android-apk, device-test,
-netbird-e2e, rex-integration, rex-real), and an in-place upgrade on the emulator from
-`rollback-baseline-20261219`'s APKs keeps the hosts, keys, settings and the Netbird node identity.
-After it, tau's `clients/rexpocket` gitlink follows `queue`.
+behaviour of the old fork, the whole matrix above is green on one head, and an in-place upgrade on
+the emulator from the release phones have keeps the hosts, keys, settings and the Netbird node
+identity. After it, tau's `clients/rexpocket` gitlink follows `queue` at published builds, whose
+tags are never deleted.
 
 **Rollback.** Android never installs a lower `versionCode` over a higher one, so a rollback is a
-new build of the old tree, not the old APK. `ccr-30ee0e05-w78lcg` stays at the baseline and is never
-rebased. To roll back: revert the switch commit on `queue` (so the queue stops publishing), then run
-`gh workflow run android-apk.yml -R bauchdj/rexpocket --ref ccr-30ee0e05-w78lcg`; that run's number is
-above every queue build's, so its preview installs over them. Before the switch there is nothing to
-roll back: the phone only ever gets `ccr-30ee0e05-w78lcg` builds.
+new build of the old tree, not the old APK. `ccr-30ee0e05-w78lcg` stays where it is and is never
+rebased. To roll back: revert the switch commit on `queue` (so the queue stops publishing), delete
+the `-pocket.N` releases (`gh release delete <tag> --yes`, tags kept) so the old line's updater is
+not offered them again, then run `gh workflow run android-apk.yml -R bauchdj/rexpocket --ref
+ccr-30ee0e05-w78lcg`. That run's `versionCode` is above every queue build's, so Android installs
+it over them in place, but its name `0.1.4-preview.M` ranks below `0.3.10-pocket.N`, so the
+running queue build's updater does not offer it: it is installed by hand from the release page
+(or `adb install -r`). Before the switch there is nothing to roll back: the phone only ever gets
+`ccr-30ee0e05-w78lcg` builds.
 
 ## Topics
 
@@ -187,6 +195,11 @@ roll back: the phone only ever gets `ccr-30ee0e05-w78lcg` builds.
 | 66 | this document | carry | no | in queue |
 | 67 | fix in `ci-workflows`: an old-build upgrade never accepts input through an ANR; only Pixel Launcher's unrelated dialog is closed, unresolved or app ANRs fail, and the launcher is stopped before first opening the old app; dialog fixtures run in CI | carry | no | in queue |
 | 68 | queue regression coverage: a refused primary reaches a real Rex handshake through the add-on alternate's zero-proxy dialer; applying queue and release settings snapshots restores and re-exports every carried part, including persisted active account and per-account policy | carry | no | in queue |
+| 69 | `keyboard-rows`: a full-screen program gets the rows the keyboard leaves, with its first line and cursor in view; a shell keeps its grid and its cursor in view; keyboard intent survives pane, tab and window changes; a held grid is held from the first layout that has the keyboard (the 50-to-28 rows race below) | carry for now | not yet | in queue |
+| 70 | queue glue: the keyboard-row device tests on the queue's harness (`KeyboardRowsTest` and `KeyboardShiftTest` registered in device-test, the launcher stopped before each class, a 4-core 4 GB AVD; ScriptedRex records pane sizes; the debug manifest resizes for the keyboard), the hotfix's one-turn viewport read, and a real pane's grid held by a layout with the keyboard | carry | no | in queue |
+| 71 | fix in `fork-release`: builds are named `<upstream versionName>-pocket.<run>`, every fork build is a pre-release (no stable tag path), the prune keeps the ten newest of both lines and never deletes a tag | carry | no | in queue |
+| 72 | fix in `ci-workflows`: upgrade-test's `old_tag` defaults to the newest published release, and the netbird-x86_64 job builds its new side from the android-apk run's own commit | carry | no | in queue |
+| 73 | `pane-edge`: a program's own background reaches the pane's edges: the part of a row and of a column the grid does not fill, and the pane's margins, take the colour the program paints its last row (nvim's colour scheme), so no black bands frame an editor; the gap to the key bar is measured on the device | upstreamable later | not yet | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -200,15 +213,16 @@ rebuilt on the new base when it goes upstream, and the conflicts it then has wit
 panel and key sending (`PaneInput`) are the ones the queue's rebase already resolved.
 
 **The upgrade check.** Before the release moves, `upgrade-test` runs on the queue's head:
-`gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref queue -f apk_run=<android-apk run>`.
-It installs the release that phones have and seeds it through its own screens: a host from a
-`rexpocket://add` link and an SSH host that signs in with a private key (against an sshd on the
-runner). Then it installs the queue's APK (the android-apk run's, signed there) over it and checks
-that the host is there and that the saved key signs in again without a new host-key prompt. The
-released APKs are arm64 only, and the emulator's ARM translation stops the Go Netbird node, so a
-third job builds the Netbird APK for x86_64 from the release's tag and from the queue, joins the
-old build to netbird-e2e's control plane, and checks that the same Netbird peer comes back online
-after the update with no new registration. It holds no secret.
+`gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run>`
+(`-f old_tag=<tag>` for another release than the newest published one). It installs the release
+that phones have and seeds it through its own screens: a host from a `rexpocket://add` link and an
+SSH host that signs in with a private key (against an sshd on the runner). Then it installs the
+queue's APK (the android-apk run's, signed there) over it and checks that the host is there and
+that the saved key signs in again without a new host-key prompt. The released APKs are arm64 only,
+and the emulator's ARM translation stops the Go Netbird node, so a third job builds the Netbird APK
+for x86_64 from the release's tag and from the android-apk run's own commit (whatever ref the
+workflow ran on), joins the old build to netbird-e2e's control plane, and checks that the same
+Netbird peer comes back online after the update with no new registration. It holds no secret.
 
 **Parity regression coverage.** Row 61 is checked at the `Connections` boundary by
 `ConnectionsRoutesTest.anAlternateAddressConnectsThroughTheAddonsDialerWithoutAProxy`, not only
@@ -246,6 +260,13 @@ proofs; their mutations and proof workflow are not part of the queue.
   and refuses app or unresolved ANRs instead of claiming a tap succeeded. Dialog fixtures in CI
   exercise successful recovery, an app ANR, and a persistent launcher ANR. All identity, SSH,
   signing and update checks remain unchanged. Fork CI is push/dispatch only, with no PR trigger.
+- `KeyboardRowsTest.aHeldShellKeepsItsTopCursorVisibleBeforeAndAfterClear` went from 50 rows to
+  28 (device-test run 50617382532). Not the test's timing: a product race. The keyboard's inset
+  reached layout a frame before composition, so the pane shrank while its grid was still unfrozen
+  and scheduled its 80 ms settled resize; on that run's ~470 ms frames the freeze came after it, and
+  the PTY was resized to 56x28 (logcat: show at 39.086, resize at 39.249). Fixed in `keyboard-rows`
+  (row 69): the view asks, as it is measured, whether that layout holds the grid. Covered by
+  `KeyboardTest` and two `KeyboardShiftTest` cases on a real pane.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),
