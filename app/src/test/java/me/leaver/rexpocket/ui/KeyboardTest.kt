@@ -335,13 +335,38 @@ class KeyboardTest {
             0.01f,
         )
 
-        // Held at the full grid, as before, its first 16 rows were taken off the top: the cursor's among them.
+        // A held shell keeps all its rows, but its cursor wins over older output below it.
         val held = gridRows(alternateScreen = false)
         assertEquals(40, held)
         assertEquals(
-            1000f,
-            viewportHiddenTopPx(frameRows = held, contentBottomRow = held - 1, cellHeightPx = cell, viewportHeightPx = viewport),
+            0f,
+            viewportHiddenTopPx(frameRows = held, contentBottomRow = held - 1, cellHeightPx = cell, viewportHeightPx = viewport, cursorRow = 0),
             0.01f,
         )
+    }
+
+    @Test
+    fun `a held viewport keeps every cursor row visible above older output`() {
+        for (cursor in 0 until 40) {
+            val hidden = viewportHiddenTopPx(40, 39, 60f, 1400, cursorRow = cursor)
+            val top = cursor * 60f - hidden
+            assertTrue("cursor $cursor is above the viewport", top >= 0f)
+            assertTrue("cursor $cursor is below the viewport", top + 60f <= 1400)
+        }
+        assertEquals(0f, viewportHiddenTopPx(40, 0, 60f, 1400, cursorRow = 0), 0.01f)
+    }
+
+    @Test
+    fun `a hidden cursor does not change content following`() {
+        assertEquals(1000f, viewportHiddenTopPx(40, 39, 60f, 1400, cursorRow = -1), 0.01f)
+        assertEquals(1000f, viewportHiddenTopPx(40, 39, 60f, 1400, cursorRow = 40), 0.01f)
+        assertEquals(0f, viewportHiddenTopPx(40, -1, 60f, 1400), 0.01f)
+    }
+
+    @Test
+    fun `an unmeasured viewport cannot pan`() {
+        assertEquals(0f, viewportHiddenTopPx(0, 0, 60f, 1400), 0.01f)
+        assertEquals(0f, viewportHiddenTopPx(40, 39, 0f, 1400), 0.01f)
+        assertEquals(0f, viewportHiddenTopPx(40, 39, 60f, 0), 0.01f)
     }
 }
