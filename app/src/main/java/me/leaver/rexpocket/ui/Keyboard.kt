@@ -56,17 +56,18 @@ internal fun shouldFreezeTerminalGrid(
 }
 
 /**
- * Whether the session header and pane bar step aside so a pane that resizes with the software
- * keyboard keeps those rows. Tied to a docked software keyboard ([imeVisible] with non-zero
- * [imeBottomPx]) and [dock] so Compose Input or a hardware keyboard never leaves the screen without
- * navigation or a way to toggle the mode back off.
+ * Whether the session header and pane bar step aside for a docked software keyboard. A resizing
+ * pane keeps those rows; a window below 480dp needs them even while its shell grid stays held.
+ * The compact header stays hidden until the closing inset clears, so it cannot cover the cursor.
+ * [dock] keeps navigation reachable when a hardware keyboard takes the key bar away.
  */
 internal fun shouldHideTerminalChrome(
     resizeOnKeyboard: Boolean,
     imeVisible: Boolean,
     imeBottomPx: Int,
     dock: Boolean,
-): Boolean = resizeOnKeyboard && dock && imeVisible && imeBottomPx > 0
+    windowHeightDp: Int,
+): Boolean = dock && imeBottomPx > 0 && (resizeOnKeyboard && imeVisible || windowHeightDp < 480)
 
 /**
  * How far the pane slides up while the keyboard covers it. The terminal is not resized for the
