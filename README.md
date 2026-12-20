@@ -60,7 +60,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   Even two or three landscape rows are sent unchanged, not rounded up.
   In a compact window the header also steps aside for a held shell: it must leave room for the
   cursor, not consume the whole viewport above the keyboard.
-  An open keyboard follows a tab or split-pane switch.
+  An open keyboard follows a tab or split-pane switch, even through a tab's reconnect or briefly
+  missing pane metadata. A keyboard hidden before the switch is not reopened.
   Keyboard focus is not handed back to the pane merely because its window rotates or loses focus;
   explicitly hiding the screen keyboard hands typing back to a connected hardware keyboard.
   **A keyboard on the desk takes the dock
