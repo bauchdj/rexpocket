@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -31,6 +33,7 @@ import me.leaver.rexpocket.terminal.TerminalSession
 import me.leaver.rexpocket.terminal.TerminalView
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -249,6 +252,48 @@ class KeyboardRowsTest {
                 "windowFocus=${content.hasWindowFocus()}: ${shell("dumpsys input_method | grep -E 'mCurFocusedWindow|mServedView|mShowRequested|mInputShown|mServedConnecting|mCurClient|mHaveConnection|mCurAttribute'")}")
         }
     }
+
+    /**
+     * Types [marker] as the screen keyboard does and checks that it reaches the pane [target] and not
+     * the pane [left]. The keyboard being up proves nothing if its keys go to the pane that was left,
+     * or to no pane at all. So the view the input method serves now must be the keyboard view of the
+     * pane on screen (with a keyboard on the desk the pane itself may hold the focus, and injected key
+     * events would reach it while the screen keyboard types into nothing), and text committed through
+     * that view's input connection, the way the input method commits it, must reach Rex for [target].
+     */
+    private fun assertTypingReaches(target: String, left: String, marker: String, situation: String) {
+        val methods = compose.activity.getSystemService(InputMethodManager::class.java)
+        var editor: TerminalImeView? = null
+        var seen = ""
+        try {
+            settled {
+                compose.runOnUiThread {
+                    val focus = compose.activity.currentFocus
+                    val onScreen = find(compose.activity.window.decorView)
+                    val served = focus is TerminalImeView && methods.isActive(focus)
+                    val ours = focus is TerminalImeView && focus.pane != null && focus.pane === onScreen
+                    seen = "focus=${focus?.javaClass?.simpleName}, served by the input method=$served, its pane is the one on screen=$ours"
+                    editor = (focus as? TerminalImeView)?.takeIf { served && ours }
+                }
+                editor != null
+            }
+        } catch (e: AssertionError) {
+            throw AssertionError("$situation: the screen keyboard does not type into the pane on screen: $seen", e)
+        }
+        compose.runOnUiThread { requireNotNull(editor).onCreateInputConnection(EditorInfo()).commitText(marker, 1) }
+        try {
+            settled { marker in desk.rex.screenOf(target) }
+        } catch (e: AssertionError) {
+            throw AssertionError(
+                "$situation: what was typed did not reach the pane on screen; written to it " +
+                    "${desk.rex.screenOf(target).takeLast(80).quoted()}, to the pane left ${desk.rex.screenOf(left).takeLast(80).quoted()}",
+                e,
+            )
+        }
+        assertFalse("$situation: what was typed reached the pane that was left", marker in desk.rex.screenOf(left))
+    }
+
+    private fun String.quoted() = "\"" + replace("\u001b", "\\e") + "\""
 
     private fun rotate(landscape: Boolean) {
         InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -537,6 +582,7 @@ class KeyboardRowsTest {
         assertEditorFitsAboveKeyboard()
         // The new shell owns its initial held grid; it does not inherit another pane's row count.
         val session = desk.ids[0]
+        val first = block
         compose.runOnUiThread { model.openTabOn(desk.host, session, desk.tabIds(session)[1]) }
         block = desk.paneOf(session, 1)
         settled(15_000) { terminal()?.session?.frame() != null && ptyRows() != null }
@@ -552,6 +598,7 @@ class KeyboardRowsTest {
         shot("editor-9-other-tab-editor")
         assertTrue("switching tabs leaves the keyboard open",
             ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
+        assertTypingReaches(block, left = first, marker = "zqtabtyped", situation = "the other tab")
     }
 
     @Test
@@ -613,13 +660,17 @@ class KeyboardRowsTest {
         compose.onNodeWithTag(PANE_TAG).performTouchInput {
             swipe(start = Offset(width * 0.9f, swipeY), end = Offset(width * 0.1f, swipeY))
         }
+        val first = block
         block = other
-        settled { session() !== previous && ptyRows() != null }
+        // The new pane's view, with its session drawn: on the way the pane has no session at all,
+        // which is not the previous one either.
+        settled { session().let { it != null && it !== previous && it.frame() != null } && ptyRows() != null }
         openEditor()
         assertRowsAreTheRowsOnScreen("split pane")
         shot("editor-12-split-pane")
         assertTrue("switching split panes leaves the keyboard open",
             ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
+        assertTypingReaches(block, left = first, marker = "zqsplittyped", situation = "the split pane")
     }
 
     @Test
