@@ -271,6 +271,15 @@ class PocketSession(
     // This flag is protected by ownership and remains set until the client is swept or abandoned.
     private var possibleScriptClaims = false
 
+    /**
+     * The pane a new tab or split of this phone made, as (session, pane), from Rex's answer until
+     * the view that shows it is in. Rex made it this phone's; a claim on another pane of that
+     * session meanwhile (the pane on screen before, still being taken) would sweep the session's
+     * claims and take the new pane's with them, which the phone, already showing it as its own,
+     * would then read as its own let-go. Set under [ownership].
+     */
+    @Volatile private var arriving: Pair<String, String>? = null
+
     // Serialize structural snapshots and event application on this host only. Other hosts have
     // independent locks. A delayed attach/view cannot resurrect a session removed by an event.
     private val structure = Mutex()
@@ -913,12 +922,16 @@ class PocketSession(
                 ),
             )
         template?.tabLabel?.takeIf { it.isNotEmpty() }?.let { body.put("window_label", it) }
-        val made = rpc("session.new_window", body)
-        val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
-        places[sid] = block
-        _state.update { it.copy(closed = null) }
-        // The view event that announces the tab may already have come; this one surely has it.
-        refreshView(sid)
+        try {
+            val made = rpc("session.new_window", body)
+            val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
+            places[sid] = block
+            _state.update { it.copy(closed = null) }
+            // The view event that announces the tab may already have come; this one surely has it.
+            refreshView(sid)
+        } finally {
+            if (arriving?.first == sid) arriving = null
+        }
     }
 
     suspend fun split(vertical: Boolean) {
@@ -938,12 +951,16 @@ class PocketSession(
                 ),
             )
         if (anchor != null) body.put("anchor_id", anchor)
-        val made = rpc("session.new_split", body)
-        // The new pane is shown here; the desktop keeps the focus it has.
-        val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
-        places[sid] = block
-        _state.update { it.copy(closed = null) }
-        refreshView(sid)
+        try {
+            val made = rpc("session.new_split", body)
+            // The new pane is shown here; the desktop keeps the focus it has.
+            val block = made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() } ?: return
+            places[sid] = block
+            _state.update { it.copy(closed = null) }
+            refreshView(sid)
+        } finally {
+            if (arriving?.first == sid) arriving = null
+        }
     }
 
     /**
@@ -2567,6 +2584,9 @@ class PocketSession(
         }
         val client = liveClient()
         if (state.value.activeSessionId != sid) throw NotReadyException("Terminal session changed")
+        // The claim is for the pane a new one of this phone replaces; it is asked again once the
+        // new pane is on screen, and then for whatever is shown.
+        arriving?.let { (s, b) -> if (s == sid && b != block) throw NotReadyException("A new pane is on its way") }
         if (ownedBlock != block || ownedSession != sid) {
             releaseAllClaims(client, keepSession = sid)
         }
@@ -3042,7 +3062,9 @@ class PocketSession(
                     val sid = payload?.optNullableString("session_id")
                         ?: throw NotReadyException("Missing session for layout mutation")
                     possibleImplicitClaims += sid
-                    mutationCall(client, method, payload).payload
+                    mutationCall(client, method, payload).payload.also { made ->
+                        made.optJSONArray("block_ids")?.optString(0)?.takeIf { it.isNotEmpty() }?.let { arriving = sid to it }
+                    }
                 }
                 "block.close", "session.close_window", "session.set_label",
                 "session.set_window_label", "session.set_block_label" ->
