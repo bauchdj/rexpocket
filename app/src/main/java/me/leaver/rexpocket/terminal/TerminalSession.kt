@@ -97,6 +97,13 @@ internal class TerminalSession private constructor(
         private set
     var rows = 0
         private set
+
+    /**
+     * Whether the terminal has been given a grid. A new one has only the size it was made with,
+     * which no program was told: there is nothing yet for a held grid to keep.
+     */
+    val sized: Boolean get() = synchronized(lock) { columns > 0 }
+
     private var cellWidthPx = 1
     private var cellHeightPx = 1
     // A restored terminal is not the terminal's to resize until its scrollback is in: a size given
