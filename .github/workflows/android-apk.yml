@@ -13,11 +13,11 @@ name: android-apk
 #
 # The `release` job then publishes the same artifact's APKs (not the debug one) as a GitHub Release
 # that the app's updater reads (docs/design/signing.md, "How updates flow"):
-#   a green push to the working branch   a pre-release `v<upstream>-pocket.<run number>`
+#   a green push to `queue`   a pre-release `v<upstream>-pocket.<run number>`
 # <upstream> is upstream's own versionName in app/build.gradle.kts, which the queue's rebase brings
 # in; versionCode is 1000 + the run number, so it only ever grows. Every fork build is a pre-release:
-# a finished `v<upstream>` would be upstream's version, not the fork's. A push to `queue` builds and
-# checks the APKs but never publishes.
+# a finished `v<upstream>` would be upstream's version, not the fork's. A push to
+# `ccr-30ee0e05-w78lcg`, the old line kept for a rollback, runs that branch's own workflow file.
 on:
   workflow_dispatch:
   push:
@@ -270,11 +270,11 @@ jobs:
         run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
 
   # Publishes the artifact the apk job just proved, byte for byte, as a GitHub pre-release. It runs
-  # only after the apk job is green, only for the working branch, and is the one job that may write
+  # only after the apk job is green, only for `queue`, and is the one job that may write
   # to the repository. It has no signing secrets: it can publish what was signed, never sign.
   release:
     needs: apk
-    if: github.ref == 'refs/heads/ccr-30ee0e05-w78lcg'
+    if: github.ref == 'refs/heads/queue'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

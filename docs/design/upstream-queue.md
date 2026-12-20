@@ -101,8 +101,8 @@ CI's `android-apk` workflow builds the phone APKs from the queue with the perman
 `versionCode` is 1000 + the workflow's run number, which `queue` and `ccr-30ee0e05-w78lcg` share
 (same workflow name), so neither a rebase nor a branch change ever lowers it. Every `-pocket.N`
 ranks above the old line's `0.1.4-preview.N` in the updater, and every fork build is a pre-release.
-Until the switch below, only `ccr-30ee0e05-w78lcg` publishes; `queue` builds and checks the same
-APKs without publishing.
+Since the switch below, `queue` publishes; `ccr-30ee0e05-w78lcg` is the old line, kept untouched
+for a rollback.
 
 **The switch** is one reviewed commit in the `fork-release` carry that changes the `release` job's
 branch from `ccr-30ee0e05-w78lcg` to `queue`. It is made only when the queue has every owner-visible

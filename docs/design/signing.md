@@ -74,7 +74,7 @@ another key and could never install over the fork.
 ### What CI publishes
 
 The `release` job of the [android-apk workflow](../../.github/workflows/android-apk.yml) runs only
-after the `apk` job is green, and only for the working branch. It is the one job
+after the `apk` job is green, and only for `queue`. It is the one job
 with `contents: write`; the `apk` job and the rest of the workflow keep `contents: read`. The
 release job holds no signing secrets: it downloads the very `rexpocket-apks` artifact the `apk` job
 built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk` and
@@ -85,8 +85,8 @@ published after every asset is attached, so the updater never sees it half uploa
 
 | Trigger | Release | Channel | `versionName` | `versionCode` |
 | --- | --- | --- | --- | --- |
-| green push (or dispatch) on the working branch | pre-release `v<upstream>-pocket.<run>` | Preview | `<upstream>-pocket.<run>` | `1000 + run` |
-| push (or dispatch) on any other branch, `queue` until the switch | none: the APKs are built and checked, nothing is published | | `<upstream>-pocket.<run>` | `1000 + run` |
+| green push (or dispatch) on `queue` | pre-release `v<upstream>-pocket.<run>` | Preview | `<upstream>-pocket.<run>` | `1000 + run` |
+| push (or dispatch) on any other branch (`trial/*`, `topic/*`) | none: the APKs are built and checked, nothing is published | | `<upstream>-pocket.<run>` | `1000 + run` |
 
 `<upstream>` is upstream's own `versionName` in `app/build.gradle.kts` (`0.3.10`), which the
 queue's weekly rebase brings in with upstream's commits; `<run>` is the workflow's run number, which
