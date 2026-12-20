@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import me.leaver.rexpocket.alerts.Alerts
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +38,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -65,6 +68,14 @@ fun RexPocketApp(model: RexViewModel) {
     val pocket = terminal.pocket
     val selectedHostId = terminal.hostId
     val terminalEpoch = terminal.epoch
+    val windowView = LocalView.current
+    // Capture before the retired screen clears focus; a tab open briefly visits Home.
+    var restoreKeyboard by remember(terminalEpoch) {
+        mutableStateOf(
+            windowView.findFocus() is TerminalImeView &&
+                ViewCompat.getRootWindowInsets(windowView)?.isVisible(WindowInsetsCompat.Type.ime()) == true,
+        )
+    }
     val hosts by model.hosts.collectAsState()
     val hostStates by model.hostStates.collectAsState()
     val font by model.fontScale.collectAsState()
@@ -219,9 +230,11 @@ fun RexPocketApp(model: RexViewModel) {
                     delay(PANE_HINT_MS)
                     paneHint = false
                 }
-                // Pane resources are keyed inside TermScreen; keep its keyboard intent across tabs and splits.
-                key(epoch, target?.hostId, target?.sessionId) { TermScreen(
+                // Epoch owns navigation identity; transient missing pane metadata must not retire the screen.
+                key(epoch) { TermScreen(
                     embedded = embedded,
+                    restoreKeyboard = restoreKeyboard && route == Route.Term,
+                    onKeyboardRestored = { restoreKeyboard = false },
                     hostLabel = hostLabel,
                     targetSessionId = target?.sessionId,
                     targetBlockId = target?.blockId,
