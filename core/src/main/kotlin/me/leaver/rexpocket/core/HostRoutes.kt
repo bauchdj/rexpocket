@@ -173,6 +173,9 @@ class RouteCursor(val routes: List<HostRoute>, private val onLive: (HostRoute) -
         if (round == 0 && index < routes.lastIndex) HostRoutes.ROUTE_CONNECT_MS else HostRoutes.FULL_CONNECT_MS
 }
 
+/** How a route goes through the tailnet: the built-in node's SOCKS port, or the add-on's dialer. */
+data class RouteVia(val socksPort: Int = 0, val dialer: StreamDialer? = null)
+
 /**
  * The transports of one host's connection over a [RouteCursor]: a direct or tailnet HTTP client
  * for a Rex port, an SSH tunnel per SSH address, made when that address is first dialed and kept
@@ -181,31 +184,31 @@ class RouteCursor(val routes: List<HostRoute>, private val onLive: (HostRoute) -
  */
 class HostDialer(
     val cursor: RouteCursor,
-    /** The SSH settings for a route and the tailnet SOCKS port it goes through, or null for a host on Rex's port. */
-    private val sshSettings: (HostRoute, Int) -> SshSettings?,
+    /** The SSH settings for a route and how it goes through the tailnet, or null for a host on Rex's port. */
+    private val sshSettings: (HostRoute, RouteVia) -> SshSettings?,
     private val trace: (String) -> Unit = {},
 ) : Closeable {
-    private val socksPorts = ConcurrentHashMap<String, Int>()
-    private val tunnels = ConcurrentHashMap<String, Pair<Int, SshTunnel>>()
+    private val vias = ConcurrentHashMap<String, RouteVia>()
+    private val tunnels = ConcurrentHashMap<String, Pair<RouteVia, SshTunnel>>()
 
-    /** The app's tailnet SOCKS port [route] goes through, set before it is dialed; 0 for the phone's own network. */
-    fun setSocksPort(route: HostRoute, port: Int) {
-        socksPorts[route.key] = port
+    /** How [route] goes through the tailnet, set before it is dialed; `RouteVia()` for the phone's own network. */
+    fun setVia(route: HostRoute, via: RouteVia) {
+        vias[route.key] = via
     }
 
-    private fun socksPort(route: HostRoute) = socksPorts[route.key] ?: 0
+    private fun viaOf(route: HostRoute) = vias[route.key] ?: RouteVia()
 
     /** The SSH tunnel of the address in use, or null for a host on Rex's port. */
     @Synchronized
     fun tunnel(): SshTunnel? {
         val route = cursor.current
-        val port = socksPort(route)
-        tunnels[route.key]?.let { (made, t) -> if (made == port) return t else t.close() }
-        val settings = sshSettings(route, port) ?: return null
-        return SshTunnel(settings, trace).also { tunnels[route.key] = port to it }
+        val via = viaOf(route)
+        tunnels[route.key]?.let { (made, t) -> if (made == via) return t else t.close() }
+        val settings = sshSettings(route, via) ?: return null
+        return SshTunnel(settings, trace).also { tunnels[route.key] = via to it }
     }
 
-    fun http(): OkHttpClient = tunnel()?.http() ?: RexClient.defaultHttp(socksPort(cursor.current))
+    fun http(): OkHttpClient = tunnel()?.http() ?: viaOf(cursor.current).let { RexClient.defaultHttp(it.socksPort, it.dialer) }
 
     /** A Rex client for the address in use, with its time limit for the hello. */
     fun client(apiRevision: Int = SERVER_ACTIONS_API_REVISION, info: ClientInfo = ClientInfo()): RexClient {

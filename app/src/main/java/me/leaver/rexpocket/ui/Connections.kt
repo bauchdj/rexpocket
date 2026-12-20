@@ -69,6 +69,7 @@ import me.leaver.rexpocket.core.Problem
 import me.leaver.rexpocket.core.ProblemException
 import me.leaver.rexpocket.core.RexClient
 import me.leaver.rexpocket.core.RouteCursor
+import me.leaver.rexpocket.core.RouteVia
 import me.leaver.rexpocket.core.SshCredentials
 import me.leaver.rexpocket.core.SshSettings
 import me.leaver.rexpocket.core.SshTunnel
@@ -1029,7 +1030,7 @@ internal class Connections private constructor(private val app: Application) {
             // Every SSH address is checked against the one host key the person confirmed for the host.
             val dialer = HostDialer(
                 cursor,
-                sshSettings = { route, socksPort ->
+                sshSettings = { route, via ->
                     if (!route.endpoint.viaSsh) null
                     else SshSettings(
                         host = route.endpoint.host,
@@ -1041,7 +1042,8 @@ internal class Connections private constructor(private val app: Application) {
                             passphrase = opened.sshPassphrase.takeIf { it.isNotEmpty() },
                         ),
                         hostKey = target.sshHostKey.takeIf { it.isNotEmpty() },
-                        socksPort = socksPort,
+                        socksPort = via.socksPort,
+                        dialer = via.dialer,
                     )
                 },
                 trace = trace,
@@ -1066,7 +1068,7 @@ internal class Connections private constructor(private val app: Application) {
                 prepare = { route ->
                     c.route.value = route
                     Diagnostics.event(CONN_TAG, "dial ${route.endpoint.label()} (${routes.indexOf(route) + 1} of ${routes.size})")
-                    dialer.setSocksPort(route, readyTailnetFor(route))
+                    dialer.setVia(route, readyTailnetFor(route))
                 },
                 cachedSessions = cached,
                 trace = trace,
@@ -1078,13 +1080,13 @@ internal class Connections private constructor(private val app: Application) {
 
     /**
      * Readies the tailnet for [route] as a connection does for its host, and returns the node's
-     * SOCKS port, or 0 for an address on the phone's own network. A failure is the problem of the
-     * connection, which then moves on to the next address.
+     * SOCKS port and dialer, or none for an address on the phone's own network. A failure is the
+     * problem of the connection, which then moves on to the next address.
      */
-    private suspend fun readyTailnetFor(route: HostRoute): Int {
+    private suspend fun readyTailnetFor(route: HostRoute): RouteVia {
         val settings = storedTailscale()
         when (tailnetRoute(route.viaTailnet, settings.mode, settings.enabled)) {
-            TailnetRoute.Direct -> return 0
+            TailnetRoute.Direct -> return RouteVia()
             TailnetRoute.NeedsBuiltInJoin -> throw ProblemException(Problem(Trouble.TailnetNotJoined, null))
             TailnetRoute.BuiltIn -> Unit
         }
@@ -1104,7 +1106,7 @@ internal class Connections private constructor(private val app: Application) {
         if (settled?.backendState == "Running" && !node.awaitPeer(route.endpoint.host, PEER_READY_MS)) {
             Diagnostics.event(CONN_TAG, "${route.endpoint.host} is not in the netmap yet; dialing anyway")
         }
-        return port
+        return RouteVia(port, node.dialer)
     }
 
     private suspend fun follow(c: HostConnection, s: PocketSession) = coroutineScope {
