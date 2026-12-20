@@ -212,7 +212,7 @@ internal fun TerminalPane(
     // without the screen keyboard having to be raised first. The screen keyboard's turn comes from
     // a tap on the pane, which still moves the focus to its own view.
     LaunchedEffect(hardwareKeyboard) {
-        if (hardwareKeyboard && !keyboard.hasFocus()) pane.requestFocus()
+        pane.requestHardwareFocus()
     }
     // Terminal taps follow the keyboard activation setting. In double-tap mode, a single tap stays
     // available to mouse-aware programs; a double tap opens the software keyboard.
