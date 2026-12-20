@@ -361,13 +361,15 @@ jobs:
           echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The updater reads the newest 30 releases: the ten newest fork builds stay, the old line's
-      # `-preview.N` and the queue's `-pocket.N` alike, and older ones and their tags go.
+      # `-preview.N` and the queue's `-pocket.N` alike, and older releases go. Their tags stay: the
+      # queue is rebased, so a published build's commit is reachable only through its tag, and tau's
+      # gitlink or a rebuild may still need it.
       - name: Keep only the newest previews
         run: |
           set -euo pipefail
           gh release list --limit 200 --json tagName,isPrerelease,createdAt \
             --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(preview|pocket)\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
             while read -r old; do
-              echo "Deleting old preview $old"
-              gh release delete "$old" --cleanup-tag --yes
+              echo "Deleting old preview $old (its tag stays)"
+              gh release delete "$old" --yes
             done

@@ -102,8 +102,9 @@ every build of the old line (`0.1.4-preview.N`), whose base was lower. The fork 
 finished release: a `v<upstream>` would be upstream's version, not the fork's, so every fork build
 is a pre-release and the Preview channel is the fork's channel.
 
-Only the ten newest fork pre-releases (`-preview.N` and `-pocket.N`) are kept; older ones and
-their tags are deleted, so the feed's page of 30 always holds the newest.
+Only the ten newest fork pre-releases (`-preview.N` and `-pocket.N`) are kept, so the feed's page of
+30 always holds the newest. Older releases are deleted but their tags stay: the queue is rebased, so
+a published build's commit stays reachable only through its tag.
 
 ### What the app does with it
 
