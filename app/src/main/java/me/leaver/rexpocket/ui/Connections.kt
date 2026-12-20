@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -35,6 +36,7 @@ import me.leaver.rexpocket.alerts.AlertAction
 import me.leaver.rexpocket.alerts.AlertOutcome
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
+import me.leaver.rexpocket.alerts.ProgressNote
 import me.leaver.rexpocket.alerts.BackgroundTile
 import me.leaver.rexpocket.alerts.alertText
 import me.leaver.rexpocket.alerts.noteText
@@ -89,6 +91,7 @@ import me.leaver.rexpocket.core.markCovers
 import me.leaver.rexpocket.core.PromptAnswer
 import me.leaver.rexpocket.core.mergeMarks
 import me.leaver.rexpocket.core.seenMark
+import me.leaver.rexpocket.core.tabsWithProgress
 import me.leaver.rexpocket.core.tailnetRoute
 import me.leaver.rexpocket.core.tailnetStage
 import me.leaver.rexpocket.data.BackgroundStore
@@ -1142,6 +1145,7 @@ internal class Connections private constructor(private val app: Application) {
         }
         if (BuildConfig.DEBUG) launch { logConnection(s) }
         launch { raiseAlerts(c, s) }
+        launch(Dispatchers.Default) { raiseProgress(c, s) }
         launch { followDeskLooks(c, s) }
         launch { s.signals.collect { onSignal(c, s, it) } }
     }
@@ -1200,6 +1204,52 @@ internal class Connections private constructor(private val app: Application) {
             }
         }
     }
+
+    /**
+     * Progress bars as notifications while away, when asked for (off by default): one per tab with
+     * a bar, changed as the bar moves - at most once a second, as Android drops updates that come
+     * faster - and gone with the bar, when its tab is muted, or when the app is back. It runs off
+     * the main thread, so the wait between two changes is the clock's and holds up nothing.
+     */
+    private suspend fun raiseProgress(c: HostConnection, s: PocketSession) {
+        val hostId = c.target.id
+        val posted = HashMap<String, ProgressNote>()
+        combine(s.state, foreground, Alerts.enabled, alertPrefs, background) { st, visible, on, prefs, bg ->
+            if (visible || !on || !prefs.progress || st.phase != Phase.Live) {
+                emptyMap()
+            } else {
+                progressNotes(c.target, st).filter { !bg.of(hostId).mutes(it.windowId) }.associateBy { Alerts.progressTag(hostId, it.windowId) }
+            }
+        }.distinctUntilChanged().conflate().collect { want ->
+            if (!withContext(Dispatchers.Main.immediate) { registry.isCurrent(c) }) return@collect
+            for ((tag, note) in posted.entries.toList()) {
+                if (tag !in want) {
+                    Alerts.clearProgress(app, hostId, note.windowId)
+                    posted.remove(tag)
+                }
+            }
+            for ((tag, note) in want) {
+                if (posted[tag] != note) {
+                    Alerts.progress(app, note)
+                    posted[tag] = note
+                }
+            }
+            delay(PROGRESS_NOTE_MS)
+        }
+    }
+
+    /** The progress notifications [st]'s tabs with a bar want, named as the home names a tab. */
+    private fun progressNotes(target: SavedHost, st: PocketState): List<ProgressNote> =
+        tabsWithProgress(st.views.values, st.progress).mapNotNull { tab ->
+            val view = st.views[tab.sessionId] ?: return@mapNotNull null
+            val window = view.windows.firstOrNull { it.id == tab.windowId } ?: return@mapNotNull null
+            val name = if (!GENERATED_WINDOW_LABEL.matches(window.label)) {
+                window.label
+            } else {
+                st.titles[tab.blockId] ?: st.programs[tab.blockId] ?: app.getString(R.string.tab_number, view.windows.indexOf(window) + 1)
+            }
+            ProgressNote(AlertTarget(target.id, tab.sessionId, tab.blockId), tab.windowId, "$name · ${view.label}", target.label, tab.progress)
+        }
 
     /**
      * What a desk looked at is seen here too: marked, and its notification goes. A pane that was
@@ -1390,6 +1440,9 @@ internal val teardown = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /** How long after a connection goes live the path is measured: Tailscale needs a moment to go direct. */
 private const val PATH_SETTLE_MS = 3_000L
+
+/** The least time between two changes to the progress notifications. */
+private const val PROGRESS_NOTE_MS = 1_000L
 
 /** How long the app is away before the hosts that do not stay in the background are let go. */
 private const val PARK_MS = 60_000L

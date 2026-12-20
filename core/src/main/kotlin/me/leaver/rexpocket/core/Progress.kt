@@ -62,6 +62,22 @@ private fun ProgressState.rank(): Int = when (this) {
     ProgressState.Indeterminate -> 3
 }
 
+/** One tab with a progress bar, for the progress notification: where it is, the pane it is from, and what it shows. */
+data class TabProgress(val sessionId: String, val windowId: String, val blockId: String, val progress: PaneProgress)
+
+/** Every tab of [views] with a progress bar, in the views' order. */
+fun tabsWithProgress(views: Collection<SessionView>, progress: Map<String, PaneProgress>): List<TabProgress> {
+    if (progress.isEmpty()) return emptyList()
+    return views.flatMap { view ->
+        view.windows.mapNotNull { window ->
+            val shown = tabProgress(window, progress) ?: return@mapNotNull null
+            val block = window.focusedBlock()?.id?.takeIf { progress[it] == shown }
+                ?: window.blocks.first { progress[it.id] == shown }.id
+            TabProgress(view.sessionId, window.id, block, shown)
+        }
+    }
+}
+
 /**
  * How long a bar stays with no new report. A program that dies or forgets to remove its bar
  * would otherwise leave it for good; Ghostty's desktop app drops a bar after 15 s without a report,
