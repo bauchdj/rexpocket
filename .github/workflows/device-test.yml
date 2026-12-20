@@ -87,6 +87,9 @@ jobs:
           mkdir -p out/shots
           adb shell getprop ro.build.version.sdk
           ./gradlew --no-daemon -q $GRADLE_ARGS :app:installDebug :app:installDebugAndroidTest || exit 1
+          adb logcat -d > out/boot-logcat.txt
+          adb shell dumpsys activity lastanr > out/last-anr-before.txt
+          adb shell dumpsys dropbox --print system_app_anr > out/system-anr-before.txt
           status=0
           for class in me.leaver.rexpocket.ui.KeyboardShiftTest me.leaver.rexpocket.ui.KeyboardRowsTest; do
             adb logcat -c || true
@@ -94,6 +97,8 @@ jobs:
             if grep -q '^OK (' "out/$class.txt"; then echo "RESULT $class: passed"; else echo "RESULT $class: FAILED"; status=1; fi
             adb logcat -d > "out/$class.logcat.txt" || true
           done
+          adb shell dumpsys activity lastanr > out/last-anr-after.txt
+          adb shell dumpsys dropbox --print system_app_anr > out/system-anr-after.txt
           adb pull /data/local/tmp/shots/. out/shots/ || true
           ls -l out/shots
           exit $status
