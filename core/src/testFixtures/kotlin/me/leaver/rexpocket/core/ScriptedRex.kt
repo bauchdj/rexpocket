@@ -525,6 +525,18 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
             }
             "session.view" -> view(reached(client, payload))
             "session.list" -> JSONObject().put("sessions", list())
+            // Every pane of the session with its window and owner; nothing here is ever detached.
+            "session.list_blocks" -> {
+                val s = reached(client, payload)
+                val blocks = JSONArray()
+                for (tab in s.tabs) for (block in tab.blocks) {
+                    blocks.put(
+                        JSONObject().put("block_id", block).put("label", "").put("placement", "placed")
+                            .put("window_id", tab.id).apply { owners[block]?.let { put("owner", it) } },
+                    )
+                }
+                JSONObject().put("blocks", blocks)
+            }
             "session.create" -> {
                 val s = Session(next("session"), payload.optString("label").ifEmpty { "quiet-meadow" }, mutableListOf())
                 // Its first panes start with no owner: the caller cannot be attached to it yet.
