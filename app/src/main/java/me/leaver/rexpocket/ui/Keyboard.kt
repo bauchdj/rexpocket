@@ -56,6 +56,16 @@ internal fun shouldFreezeTerminalGrid(
 }
 
 /**
+ * Whether the layout being measured holds the grid on its own, from the keyboard inset that layout
+ * reads ([imeBottomPx], read when the view is measured). Layout sees a new inset a frame before
+ * composition does, so [shouldFreezeTerminalGrid] reaches the view only after a layout already
+ * shrank it for the keyboard. A grid that does not resize with the keyboard is held from that first
+ * layout; a resizing one ([resizeOnKeyboard]) is left to [shouldFreezeTerminalGrid].
+ */
+internal fun layoutHoldsTerminalGrid(resizeOnKeyboard: Boolean, imeBottomPx: Int): Boolean =
+    !resizeOnKeyboard && imeBottomPx > 0
+
+/**
  * Whether the session header and pane bar step aside. They do in [fullScreen], whatever the
  * keyboard does; a resizing pane keeps those rows with a docked software keyboard.
  * A window below 480dp needs them even while its shell grid stays held. Its compact header stays

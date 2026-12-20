@@ -351,6 +351,27 @@ class KeyboardTest {
     }
 
     @Test
+    fun `a held grid is held by the first layout that has the keyboard, before composition freezes it`() {
+        // Composition still has no keyboard (it reads the inset a frame after layout): not frozen yet.
+        assertFalse(
+            shouldFreezeTerminalGrid(
+                imeVisible = false,
+                imeBottomPx = 0,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+            ),
+        )
+        // The layout that already has the keyboard's inset holds the shell's grid by itself.
+        assertTrue(layoutHoldsTerminalGrid(resizeOnKeyboard = false, imeBottomPx = 1))
+        assertTrue(layoutHoldsTerminalGrid(resizeOnKeyboard = false, imeBottomPx = 1000))
+        // Without a keyboard, or for a grid that resizes with it, the layout holds nothing.
+        assertFalse(layoutHoldsTerminalGrid(resizeOnKeyboard = false, imeBottomPx = 0))
+        assertFalse(layoutHoldsTerminalGrid(resizeOnKeyboard = true, imeBottomPx = 1000))
+        assertFalse(layoutHoldsTerminalGrid(resizeOnKeyboard = true, imeBottomPx = 0))
+    }
+
+    @Test
     fun `with the keyboard up nvim gets the rows on screen and its first line is not hidden`() {
         // A 2400 px pane of 60 px rows, nvim drawing all 40 of them with its cursor on the first
         // line, and a keyboard covering the bottom 1000 px.

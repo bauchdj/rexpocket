@@ -583,7 +583,8 @@ internal fun TermScreen(
     val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
     val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
     keyBarTransition.targetState = showKeyBar
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val imeInsets = WindowInsets.ime
+    val imeBottomPx = imeInsets.getBottom(density)
     // A program on the alternate screen (nvim, htop, less) fills every row of its grid and has no
     // history to scroll to, so a grid held at the full height with the keyboard over it hides the
     // program's first rows - the line being typed into among them. It resizes with the keyboard
@@ -598,6 +599,8 @@ internal fun TermScreen(
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
         resizeOnKeyboard = resizeForKeyboard,
     )
+    // Read again as the pane is measured: the inset that layout uses arrives before this composition.
+    val holdGridAtLayout = { layoutHoldsTerminalGrid(resizeForKeyboard, imeInsets.getBottom(density)) }
     // The header and the pane row step aside in full screen, and while the docked software keyboard
     // is up and the pane resizes with it: a pane left at its own height (or without a key bar) keeps
     // its chrome. A compact held-grid viewport needs room for its cursor too; hiding chrome changes
@@ -684,6 +687,7 @@ internal fun TermScreen(
                         fullScreen = chrome.fullScreen,
                         onFullScreen = toggleFullScreen,
                         freezeGrid = freezeGrid,
+                        holdGrid = holdGridAtLayout,
                         onAlternateScreen = { alternateScreen = it },
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.

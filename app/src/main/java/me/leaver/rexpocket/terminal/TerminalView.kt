@@ -96,6 +96,15 @@ internal class TerminalView(context: Context) : View(context) {
         if (frozen) session?.cancelLayoutResize() else fitGrid(immediate = false)
         invalidate()
     }
+
+    /**
+     * Asked at the moment the view is measured, before the screen has recomposed for what changed:
+     * true when that layout already holds the grid. The keyboard's inset reaches layout a frame
+     * before it reaches composition, so [setGridFrozen] alone comes after a layout that already
+     * shrank the view for the keyboard; on a slow frame the debounced resize of that layout would
+     * run first and shrink a held grid.
+     */
+    var holdsGrid: () -> Boolean = { false }
     var beforeTerminalGesture: (() -> Unit)? = null
 
     var theme: TerminalTheme = TerminalTheme(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF3366FF.toInt(), 0xFFCCCCCC.toInt())
@@ -469,6 +478,10 @@ internal class TerminalView(context: Context) : View(context) {
 
     private fun fitGrid(immediate: Boolean = true) {
         if (gridFrozen) return
+        if (holdsGrid()) {
+            session?.cancelLayoutResize()
+            return
+        }
         val active = session ?: return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())
