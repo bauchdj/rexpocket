@@ -225,6 +225,11 @@ internal class TerminalSession private constructor(
         scheduleResizeSend(applied)
     }
 
+    /** A layout measured before the IME freeze must not resize the held grid afterwards. */
+    internal fun cancelLayoutResize() = synchronized(lock) {
+        if (pendingResizeIsLocal) cancelPendingResizeLocked()
+    }
+
     private fun cancelPendingResizeLocked() {
         pendingResize?.let(scheduler::cancel)
         pendingResize = null
