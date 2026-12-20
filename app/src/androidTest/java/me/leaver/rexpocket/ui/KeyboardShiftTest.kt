@@ -19,9 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * How far the screen keyboard moves a real pane, from what the pane reports as it draws - the
- * lowest row with content and the height of a row - through [imeShift], as TermScreen does. A real
- * libghostty-vt pane, so on a device only; KeyboardTest has the arithmetic alone.
+ * How far the screen keyboard moves a real pane, through [imeShift] and the held grid's actual
+ * viewport. A real libghostty-vt pane, so on a device only; KeyboardTest has the arithmetic alone.
  *
  * The pane's grid is the phone's either way: when the desk holds the pane's size Rex keeps the
  * program at the desk's size, but the phone's terminal is still the pane's own, so a short screen
@@ -159,6 +158,30 @@ class KeyboardShiftTest {
         val shift = shiftAfter((1..rows * 3).joinToString("\r\n") { "line $it" }, bottomInsetPx = nav)
         assertEquals(gridBelowKeyboard(ime - nav), shift, 1f)
         assertTrue("less than the whole keyboard", shift <= ime - nav)
+    }
+
+    @Test
+    fun aHeldViewportKeepsEveryCursorRowVisibleAboveOlderOutput() = onMain {
+        session.feedOutput(prompts(rows).toByteArray())
+        view.setGridFrozen(true)
+        view.measure(exactly(WIDTH), exactly(HEIGHT - ime))
+        view.layout(0, 0, WIDTH, HEIGHT - ime)
+
+        for (cursorRow in 0 until rows) {
+            session.feedOutput("\u001b[${cursorRow + 1};1H\u001b[2K% ".toByteArray())
+            val frame = requireNotNull(session.frame())
+            assertEquals("the shell's grid is held", rows, frame.rows)
+            assertEquals(cursorRow, frame.cursorY)
+            val cursorTop = frame.cursorY * row - view.hiddenTopPx(frame)
+            assertTrue("cursor row $cursorRow is above the viewport: $cursorTop", cursorTop >= 0f)
+            assertTrue("cursor row $cursorRow is below the viewport", cursorTop + row <= view.height)
+        }
+
+        session.feedOutput("\u001b[2J\u001b[H% ".toByteArray())
+        val cleared = requireNotNull(session.frame())
+        assertEquals(rows, cleared.rows)
+        assertEquals(0, cleared.cursorY)
+        assertEquals("clear leaves the prompt at the visible top", 0f, view.hiddenTopPx(cleared), 0.01f)
     }
 
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
