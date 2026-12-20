@@ -52,8 +52,8 @@ sends with the window, so a pane that spans two rows is drawn that way.
   to send Shift+Tab, Ctrl+Tab or Ctrl+Shift+Tab. A split shows one pane at a time, with a bar to move between
   them, and for a moment after a switch a small map of where that
   pane sits in the tab. **The keyboard does not resize a shell or an agent** - the pane
-  slides up under it only as far as needed to keep its lowest row of content in view, so a prompt
-  near the top stays put and a program in it is never redrawn for the keyboard coming or going -
+  follows its lowest content without ever pushing the cursor off the top: an old screenful below a
+  prompt cannot hide it, including after `clear`. The grid is never redrawn just for the keyboard -
   **but a full-screen program on the alternate screen (nvim, htop, less) is given the rows the keyboard leaves**,
   since it fills every row and has no history to scroll the hidden ones back from. A shell resumed
   from an editor keeps that last grid while the keyboard stays up; hiding it restores the whole pane.

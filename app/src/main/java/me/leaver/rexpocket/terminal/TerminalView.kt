@@ -34,13 +34,16 @@ internal fun viewportHiddenTopPx(
     contentBottomRow: Int,
     cellHeightPx: Float,
     viewportHeightPx: Int,
+    cursorRow: Int = -1,
 ): Float {
     if (frameRows <= 0 || contentBottomRow < 0 || cellHeightPx <= 0f || viewportHeightPx <= 0) return 0f
     val gridHeight = frameRows * cellHeightPx
     val maxOffset = (gridHeight - viewportHeightPx).coerceAtLeast(0f)
     if (maxOffset <= 0f) return 0f
     val contentBottomPx = (contentBottomRow + 1) * cellHeightPx
-    return (contentBottomPx - viewportHeightPx + cellHeightPx).coerceIn(0f, maxOffset)
+    val offset = (contentBottomPx - viewportHeightPx + cellHeightPx).coerceIn(0f, maxOffset)
+    // Content bounds include the cursor. Older output below it must not pan it off the top.
+    return if (cursorRow in 0 until frameRows) offset.coerceAtMost(cursorRow * cellHeightPx) else offset
 }
 
 /**
@@ -336,6 +339,7 @@ internal class TerminalView(context: Context) : View(context) {
             contentBottomRow = frame.contentBottomRow(),
             cellHeightPx = cellHeight,
             viewportHeightPx = height,
+            cursorRow = if (frame.cursorX in 0 until frame.columns) frame.cursorY else -1,
         )
     }
 
