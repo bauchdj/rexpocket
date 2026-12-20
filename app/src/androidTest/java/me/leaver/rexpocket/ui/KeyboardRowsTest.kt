@@ -386,8 +386,8 @@ class KeyboardRowsTest {
         send("\u001b[?1049l\r\n% ".toByteArray())
         settled { !frame().alternateScreen }
         assertEquals("the shell inherits the editor's last PTY grid", editorRows, ptyRows())
-        assertEquals("and its visible local grid", editorRows, frame().rows)
-        assertEquals("the shell fits the keyboard viewport", geometry().visibleRows, frame().rows)
+        assertEquals("and its held local grid", editorRows, frame().rows)
+        assertMainCursorVisible("shell resumed from the editor")
         shot("shell-after-editor")
         keyboard(up = false)
         settled { ptyRows() == full && frame().rows == full }
