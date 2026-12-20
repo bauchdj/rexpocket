@@ -66,7 +66,8 @@ interface INetbirdNode {
 
     /**
      * Deletes account profile's registration, the account was removed. Refused for the account
-     * running and for the first one; an account with nothing kept is no failure.
+     * running; the first account too before revision 4 (NetbirdAddon.REVISION_FORGET_FIRST). An
+     * account with nothing kept is no failure.
      */
     void forgetProfile(String profile);
 
