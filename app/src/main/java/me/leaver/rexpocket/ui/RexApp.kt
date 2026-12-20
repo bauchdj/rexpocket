@@ -333,6 +333,11 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                         },
                         onDismissHostNotice = model::dismissHostNotice,
                         onAddHost = { creatingHost = true },
+                        // The first run's SSH route: the dialog starts from `ssh://`, so it asks for an account.
+                        onAddSshHost = {
+                            prefilledHost = "" to "ssh://"
+                            creatingHost = true
+                        },
                         onImportHosts = model.hostImport::open,
                         onEditHost = { editingHost = it },
                         onOpenSettings = openSettings,

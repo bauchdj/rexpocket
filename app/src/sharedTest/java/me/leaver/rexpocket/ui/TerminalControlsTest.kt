@@ -30,6 +30,8 @@ import me.leaver.rexpocket.core.LongPressAction
 import me.leaver.rexpocket.core.TapAction
 import me.leaver.rexpocket.data.HostStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -197,6 +199,26 @@ class TerminalControlsTest {
         tapRow(R.string.keybar_ctrl_c)
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_tap))
         assertEquals(CtrlCKey.Tap, HostStore(app).keyBarCtrlC())
+    }
+
+    @Test
+    fun rowsThatOpenAPageEndInAChevronAndChoicesDoNot() = inSettings(controls = true) { _, _ ->
+        for (opens in listOf(R.string.gesture_double_tap_time, R.string.gesture_long_press_time)) {
+            assertTrue("${string(opens)} opens a page", compose.rowHasChevron(string(opens)))
+        }
+        for (steps in listOf(R.string.gesture_tap, R.string.gesture_double_tap, R.string.gesture_long_press, R.string.gesture_wait)) {
+            assertFalse("${string(steps)} steps through values", compose.rowHasChevron(string(steps)))
+        }
+    }
+
+    @Test
+    fun onKeyboardArrangeKeysEndsInAChevronAndTheKeyBarRowsDoNot() = inSettings(controls = false) { _, _ ->
+        for (opens in listOf(R.string.arrange_title, R.string.controls_title)) {
+            assertTrue("${string(opens)} opens a page", compose.rowHasChevron(string(opens)))
+        }
+        for (steps in listOf(R.string.keybar_title, R.string.keybar_ctrl_c)) {
+            assertFalse("${string(steps)} steps through values", compose.rowHasChevron(string(steps)))
+        }
     }
 
     @Test

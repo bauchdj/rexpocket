@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
@@ -58,6 +60,7 @@ import me.leaver.rexpocket.data.TailscaleSettings
  * there. `ssh://user@host` adds the account: Rex is then reached through that machine's SSH daemon,
  * with a password or a private key.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HostDialog(
     initial: SavedHost?,
@@ -301,12 +304,18 @@ internal fun HostDialog(
                     }
                     if (useKey) {
                         Field(stringResource(R.string.ssh_private_key), privateKey, password = true, singleLine = false, minLines = 3, focusRequester = keyField) { privateKey = it }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Wraps under the button when large text leaves no room beside it.
+                        FlowRow(verticalArrangement = Arrangement.Center) {
                             TextButton(onClick = { pickKey.launch(arrayOf("*/*")) }) {
                                 Text(stringResource(R.string.ssh_key_file), color = Colors.accent)
                             }
                             if (privateKey.isNotBlank()) {
-                                Text(stringResource(R.string.ssh_key_loaded), color = Colors.ok, fontSize = TextStyles.label)
+                                Text(
+                                    stringResource(R.string.ssh_key_loaded),
+                                    color = Colors.ok,
+                                    fontSize = TextStyles.label,
+                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                )
                             }
                         }
                         SshKeyActions(
