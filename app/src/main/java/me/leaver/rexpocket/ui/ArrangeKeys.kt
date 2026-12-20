@@ -244,7 +244,7 @@ private fun SheetScope.MainPage(
                 }
             }
             if (addAlways || arrangement.catalogue(pill).any { !arrangement.has(it) }) {
-                SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true) { onPage(ArrangePage.Add(pill)) }
+                SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true, opens = true) { onPage(ArrangePage.Add(pill)) }
             }
         }
     }
@@ -258,11 +258,12 @@ private fun SheetScope.MainPage(
                     icon = R.drawable.ic_command,
                     supporting = groupSummary(group, onBar = arrangement.has(group.key)),
                     keepOpen = true,
+                    opens = true,
                 ) { onPage(ArrangePage.Group(group.id)) }
             }
         }
         if (arrangement.canAddGroup) {
-            SheetItem(stringResource(R.string.arrange_new_group), icon = R.drawable.ic_add, keepOpen = true) { onPage(ArrangePage.NewGroup) }
+            SheetItem(stringResource(R.string.arrange_new_group), icon = R.drawable.ic_add, keepOpen = true, opens = true) { onPage(ArrangePage.NewGroup) }
         } else {
             UnavailableItem(
                 stringResource(R.string.arrange_new_group),
@@ -311,7 +312,7 @@ private fun SheetScope.GroupPage(
                 )
             }
         }
-        SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true) {
+        SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true, opens = true) {
             onPage(ArrangePage.Add(Pill.Keys, group.id))
         }
     }
@@ -323,7 +324,7 @@ private fun SheetScope.GroupPage(
             detail = stringResource(if (onBar) R.string.arrange_on else R.string.arrange_off),
             keepOpen = true,
         ) { change { if (onBar) it.remove(group.key) else it.add(group.key) } }
-        SheetItem(stringResource(R.string.arrange_rename), icon = R.drawable.ic_edit, keepOpen = true) { onPage(ArrangePage.Name(group.id)) }
+        SheetItem(stringResource(R.string.arrange_rename), icon = R.drawable.ic_edit, keepOpen = true, opens = true) { onPage(ArrangePage.Name(group.id)) }
         SheetItem(stringResource(R.string.arrange_delete), Colors.danger, icon = R.drawable.ic_delete, keepOpen = true) {
             onDialog(ArrangeDialog.Delete(group.id))
         }
@@ -343,6 +344,7 @@ private fun SheetScope.NewGroupPage(arrangement: KeyArrangement, change: Change,
                 supporting = faces.joinToString(" "),
                 detail = if (made) stringResource(R.string.arrange_preset_added) else null,
                 keepOpen = true,
+                opens = true,
             ) {
                 if (!made) change { it.addPreset(preset) }
                 onPage(ArrangePage.Group(preset.id))
@@ -350,7 +352,7 @@ private fun SheetScope.NewGroupPage(arrangement: KeyArrangement, change: Change,
         }
     }
     Group {
-        SheetItem(stringResource(R.string.arrange_empty_group), icon = R.drawable.ic_add, keepOpen = true) { onPage(ArrangePage.Name(null)) }
+        SheetItem(stringResource(R.string.arrange_empty_group), icon = R.drawable.ic_add, keepOpen = true, opens = true) { onPage(ArrangePage.Name(null)) }
     }
 }
 
@@ -482,7 +484,9 @@ private fun ArrangeRow(
             contentAlignment = Alignment.Center,
         ) { Glyph(R.drawable.ic_drag_handle, Colors.muted) }
         Column(Modifier.weight(1f).padding(start = 4.dp, top = 6.dp, bottom = 6.dp)) {
-            Text(name, color = Colors.ink, fontSize = TextStyles.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // A name wraps as far as it needs: a long one ("Resize terminal with keyboard") with large
+            // text on a phone takes four lines beside the row's three buttons, and none may be cut off.
+            Text(name, color = Colors.ink, fontSize = TextStyles.body)
             if (supporting != null) {
                 Text(supporting, color = Colors.muted, fontSize = TextStyles.label, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }

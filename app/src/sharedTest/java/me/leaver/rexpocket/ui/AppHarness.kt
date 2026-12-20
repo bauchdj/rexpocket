@@ -2,6 +2,7 @@ package me.leaver.rexpocket.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -9,6 +10,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import me.leaver.rexpocket.core.Desk
 import me.leaver.rexpocket.core.Phase
@@ -28,6 +30,30 @@ internal fun ghosttyLoads(): Boolean = runCatching { System.loadLibrary("ghostty
 
 /** True when the test runs on the JVM under Robolectric, not on a device. */
 internal val onRobolectric: Boolean get() = Build.FINGERPRINT == "robolectric"
+
+private const val READ_CLIPBOARD_IN_BACKGROUND = "android.permission.READ_CLIPBOARD_IN_BACKGROUND"
+
+/**
+ * Runs [block] holding READ_CLIPBOARD_IN_BACKGROUND, adopted from the shell, so that the clipboard
+ * reads in it do not depend on the window focus. From Android 13 a copy brings up the system's
+ * copied overlay, which takes the focus, and only the app in focus may read the clipboard
+ * ("Denying clipboard access ... not in focus"); on the API 34 emulator the focus sometimes does
+ * not come back for more than 30 s. The read is still the real one: only the focus rule is lifted.
+ * The JVM has no such rule and no shell.
+ */
+internal fun <T> clipboardInBackground(context: Context, block: () -> T): T {
+    if (onRobolectric || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return block()
+    val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+    ui.adoptShellPermissionIdentity(READ_CLIPBOARD_IN_BACKGROUND)
+    try {
+        check(context.checkSelfPermission(READ_CLIPBOARD_IN_BACKGROUND) == PackageManager.PERMISSION_GRANTED) {
+            "the shell did not lend $READ_CLIPBOARD_IN_BACKGROUND"
+        }
+        return block()
+    } finally {
+        ui.dropShellPermissionIdentity()
+    }
+}
 
 /**
  * True on the JVM under Robolectric, where a text field in a dialog never idles and the phone has
@@ -174,6 +200,22 @@ internal fun AppRule.assertStaysHome(model: RexViewModel, ms: Long = 2_000) {
 }
 
 internal const val CONNECT_MS = 15_000L
+
+/**
+ * Whether the sheet row whose label is [label] ends in a chevron, the mark of a row that opens
+ * another page: the chevron's nearest clickable ancestor is the row, and that row holds the label.
+ */
+internal fun AppRule.rowHasChevron(label: String): Boolean {
+    val chevrons = onAllNodes(androidx.compose.ui.test.hasTestTag(ROW_CHEVRON_TAG), useUnmergedTree = true).fetchSemanticsNodes()
+    fun texts(node: androidx.compose.ui.semantics.SemanticsNode): List<String> =
+        node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }.orEmpty().map { it.text } +
+            node.children.flatMap(::texts)
+    return chevrons.any { chevron ->
+        val row = generateSequence(chevron.parent) { it.parent }
+            .firstOrNull { androidx.compose.ui.semantics.SemanticsActions.OnClick in it.config } ?: return@any false
+        label in texts(row)
+    }
+}
 
 /** Drops every connection of [model], as a test's end does before its Rex goes. */
 internal fun AppRule.disconnectAll(model: RexViewModel) {
