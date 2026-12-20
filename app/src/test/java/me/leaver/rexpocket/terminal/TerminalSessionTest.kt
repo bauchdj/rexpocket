@@ -58,6 +58,21 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun aRowAProgramPaintedInOneColourReportsThatColour() {
+        // nvim's colour scheme: the screen erased on its background, then text on it; one cell of the
+        // last row goes back to the terminal's default.
+        val painted = terminal(10, 3, "\u001b[48;2;36;36;58m\u001b[2J\u001b[Hab\u001b[3;1H\u001b[0mx").frameOf()
+        assertEquals(0xFF24243A.toInt(), painted.rowBackground(0))
+        assertEquals(0xFF24243A.toInt(), painted.rowBackground(1))
+        assertNull("a cell on the default background", painted.rowBackground(2))
+
+        val shell = terminal(10, 2, "\$ ls").frameOf()
+        assertNull("a shell paints no background", shell.rowBackground(1))
+        val twoColours = terminal(4, 1, "\u001b[41m  \u001b[42m  ").frameOf()
+        assertNull("two colours are no one colour", twoColours.rowBackground(0))
+    }
+
+    @Test
     fun theAppsColoursReplaceTheDefaultsButNotTheProgramsOwn() {
         val session = terminal(10, 1, "a\u001b[31mb")
         session.theme = TerminalTheme(0xFF111111.toInt(), 0xFFFAFAF5.toInt(), 0xFF0000FF.toInt(), 0xFFCCCCCC.toInt())

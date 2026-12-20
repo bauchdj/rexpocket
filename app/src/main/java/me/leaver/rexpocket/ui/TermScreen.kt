@@ -590,6 +590,10 @@ internal fun TermScreen(
     // program's first rows - the line being typed into among them. It resizes with the keyboard
     // whatever the pane's switch says; the switch is for the programs that can do without the rows.
     var alternateScreen by remember(activeSessionId, shown) { mutableStateOf(false) }
+    // The colour around the pane's grid, which the view reports: the program's own background when
+    // it paints one (nvim's colour scheme), else the terminal's. The pane's margins take it, so they
+    // are not a black frame around an editor with a background of its own.
+    var paneEdge by remember(activeSessionId, shown) { mutableStateOf<Int?>(null) }
     val resizeForKeyboard = terminalResizesForKeyboard(resizeTerminalOnKeyboard, alternateScreen)
     val freezeGrid = shouldFreezeTerminalGrid(
         imeVisible = imeUp,
@@ -650,7 +654,7 @@ internal fun TermScreen(
             // way a terminal fills the screen. A terminal on it has the terminal's colours, which
             // Settings › Themes can set apart from the app's; the note in its place is the app's.
             // Banners float over it so they never resize the PTY.
-            val paper = if (closed != null && view != null) Colors.terminal else Colors.pane
+            val paper = if (closed != null && view != null) Colors.terminal else paneEdge?.let { Color(it) } ?: Colors.pane
             Box(Modifier.weight(1f).fillMaxWidth().background(paper).clipToBounds().testTag(PANE_TAG).guideTarget(GuideSpot.Pane.takeIf { focused != null })) {
                 if (closed != null && view != null) {
                     ClosedPaneNote(
@@ -689,6 +693,7 @@ internal fun TermScreen(
                         freezeGrid = freezeGrid,
                         holdGrid = holdGridAtLayout,
                         onAlternateScreen = { alternateScreen = it },
+                        onEdgeBackground = { paneEdge = it },
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->

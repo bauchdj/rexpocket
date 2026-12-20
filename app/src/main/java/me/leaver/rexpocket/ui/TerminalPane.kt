@@ -122,6 +122,8 @@ internal fun TerminalPane(
     onGrid: (columns: Int, rows: Int) -> Unit = { _, _ -> },
     /** Reported when the program takes the alternate screen or leaves it, and with the first frame. */
     onAlternateScreen: (Boolean) -> Unit = {},
+    /** The colour around the grid as it changes (TerminalView.onEdgeBackground), as an ARGB int. */
+    onEdgeBackground: (Int) -> Unit = {},
     /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
     canReadClipboard: () -> Boolean = { false },
     onError: (Exception) -> Unit = {},
@@ -150,6 +152,7 @@ internal fun TerminalPane(
     val currentContentBounds = rememberUpdatedState(onContentBounds)
     val currentGrid = rememberUpdatedState(onGrid)
     val currentAlternate = rememberUpdatedState(onAlternateScreen)
+    val currentEdge = rememberUpdatedState(onEdgeBackground)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
     val currentHoldGrid = rememberUpdatedState(holdGrid)
@@ -272,6 +275,7 @@ internal fun TerminalPane(
             }
             view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
             view.onAlternateScreenChanged = { currentAlternate.value(it) }
+            view.onEdgeBackground = { currentEdge.value(it) }
             view.onScrolledBack = { scrolledBack.value = it }
             view.onScrollActivity = { scrollTick.value++ }
         }

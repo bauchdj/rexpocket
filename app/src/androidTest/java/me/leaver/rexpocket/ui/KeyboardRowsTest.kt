@@ -2,11 +2,14 @@ package me.leaver.rexpocket.ui
 
 import android.app.UiAutomation
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -34,6 +37,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.abs
 import kotlin.math.floor
 
 /**
@@ -327,6 +331,57 @@ class KeyboardRowsTest {
         assertEquals("-- INSERT --", frame().rowText(full - 1).trim())
     }
 
+    /**
+     * The space between an editor's last row and the key bar, and the pane's margins beside it: with
+     * nvim's colour scheme they are the scheme's background, not a band of the terminal's own. The
+     * gap itself is only what no whole row fits in, plus the pane's 2 dp margin.
+     */
+    private fun assertNoBandAroundTheGrid(situation: String) {
+        send(PAINT + editor(frame().rows))
+        settled { frame().rowBackground(frame().rows - 1) == SCHEME }
+        compose.waitForIdle()
+        val (g, f) = viewport()
+        val picture = compose.onNodeWithTag(PANE_TAG).captureToImage().asAndroidBitmap()
+        val gridBottom = g.viewTop + (f.rows * g.row).toInt()
+        val gap = g.dockTop - gridBottom
+        val measured = "$situation: grid bottom $gridBottom, key bar top ${g.dockTop}, gap $gap px, row ${g.row} px (${describe()})"
+        println("KeyboardRowsTest gap: $measured")
+        val margin = 2 * compose.activity.resources.displayMetrics.density
+        assertTrue("$situation: no whole row is left empty above the key bar: $measured", gap >= 0 && gap < g.row + margin + 2)
+        fun near(pixel: Int) = maxOf(
+            abs(Color.red(pixel) - Color.red(SCHEME)),
+            abs(Color.green(pixel) - Color.green(SCHEME)),
+            abs(Color.blue(pixel) - Color.blue(SCHEME)),
+        ) <= 2
+        val xs = listOf(1, picture.width / 2, picture.width - 2)
+        for (y in (gridBottom - g.paneTop).coerceAtLeast(0) until picture.height) for (x in xs) {
+            assertTrue("$situation: pixel $x,$y below the last row is #${Integer.toHexString(picture.getPixel(x, y))}, not the editor's background: $measured", near(picture.getPixel(x, y)))
+        }
+        val middle = (g.viewTop - g.paneTop) + (f.rows / 2 * g.row).toInt()
+        for (x in listOf(1, picture.width - 2)) {
+            assertTrue("$situation: the pane's margin at $x,$middle is #${Integer.toHexString(picture.getPixel(x, middle))}, not the editor's background: $measured", near(picture.getPixel(x, middle)))
+        }
+    }
+
+    @Test
+    fun theSpaceAroundAnEditorIsItsOwnBackgroundWithAndWithoutTheKeyboard() {
+        compose.runOnUiThread { model.pinchHintSeen() }
+        openEditor()
+        keyboard(up = false)
+        try {
+            assertNoBandAroundTheGrid("keyboard down")
+        } finally {
+            shot("band-1-keyboard-down")
+        }
+        keyboard(up = true)
+        assertEditorFitsAboveKeyboard()
+        try {
+            assertNoBandAroundTheGrid("keyboard up")
+        } finally {
+            shot("band-2-keyboard-up")
+        }
+    }
+
     @Test
     fun aShellKeepsItsGridAndShowsItsBottom() {
         // The normal screen: long output, the prompt on the last row. No resize for the keyboard.
@@ -569,5 +624,9 @@ class KeyboardRowsTest {
 
     private companion object {
         const val SHOTS = "/data/local/tmp/shots"
+
+        /** nvim's colour scheme: its background on every cell, as `:colorscheme` with termguicolors paints it. */
+        val SCHEME = 0xFF24243A.toInt()
+        val PAINT = "\u001b[48;2;36;36;58m".toByteArray()
     }
 }

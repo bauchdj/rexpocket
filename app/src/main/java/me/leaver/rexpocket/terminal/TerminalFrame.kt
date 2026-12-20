@@ -88,6 +88,26 @@ internal class TerminalFrame(
         return lowest
     }
 
+    /**
+     * The one colour every cell of [row] is painted, as it draws: a program that paints its own
+     * background (nvim's colour scheme, on its command line) does so on every cell. Null when any
+     * cell is on the terminal's default background, or the row has more than one colour.
+     */
+    fun rowBackground(row: Int): Int? {
+        var colour = 0
+        for (column in 0 until columns) {
+            val i = index(column, row)
+            val f = flags[i]
+            val cell = when {
+                f and FLAG_INVERSE != 0 -> fg[i]
+                f and FLAG_BG_DEFAULT != 0 -> return null
+                else -> bg[i]
+            }
+            if (column == 0) colour = cell else if (cell != colour) return null
+        }
+        return if (columns > 0) colour else null
+    }
+
     /** The text of a cell as UTF-16, empty for a cell nothing was written to. */
     fun cellText(index: Int): String = String(text, textStart[index], textLength[index])
 

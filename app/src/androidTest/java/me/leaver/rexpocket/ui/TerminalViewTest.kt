@@ -125,6 +125,24 @@ class TerminalViewTest {
     }
 
     @Test
+    fun aProgramsOwnBackgroundReachesTheViewsEdgesPastTheGrid() {
+        var edge: Int? = null
+        onMain { view.onEdgeBackground = { edge = it } }
+        feed("Hi")
+        render()
+        assertEquals("a shell's edge is the terminal's paper", theme.background, edge)
+
+        // nvim with a colour scheme: every cell on its own background, the last row included.
+        val scheme = 0xFF24243A.toInt()
+        feed("\u001b[?1049h\u001b[48;2;36;36;58m\u001b[2J\u001b[Hline 1")
+        val picture = render()
+        assertEquals("the edge is the program's background", scheme, edge)
+        assertEquals("the part of a row below the grid is the program's", scheme, picture.getPixel(WIDTH / 2, HEIGHT - 1))
+        assertEquals("the part of a column past the grid is the program's", scheme, picture.getPixel(WIDTH - 1, HEIGHT / 2))
+        assertEquals("the corner too", scheme, picture.getPixel(WIDTH - 1, HEIGHT - 1))
+    }
+
+    @Test
     fun draggingTheFingerDownMovesBackThroughTheHistory() {
         feed((1..200).joinToString("\r\n") { "line $it" })
         assertTrue(frame().atBottom)

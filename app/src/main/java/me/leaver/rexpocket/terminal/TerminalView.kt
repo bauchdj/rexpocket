@@ -201,6 +201,14 @@ internal class TerminalView(context: Context) : View(context) {
     var onAlternateScreenChanged: ((alternate: Boolean) -> Unit)? = null
 
     /**
+     * The colour around the grid, each time it changes: the program's own background when it paints
+     * its last row in one colour (nvim's colour scheme), otherwise the terminal's. The view paints the
+     * part of a row and of a column that the grid does not fill with it; the screen paints the pane's
+     * margins around the view with it, so a program's background reaches the edges of the pane.
+     */
+    var onEdgeBackground: ((colour: Int) -> Unit)? = null
+
+    /**
      * True while the pane is scrolled back into its history, so the screen can offer the way back
      * to the newest output - the one thing scrolled back means it cannot see.
      */
@@ -229,6 +237,7 @@ internal class TerminalView(context: Context) : View(context) {
     private var lastReportedBottomRow = Int.MIN_VALUE
     private var lastReportedCellHeight = -1f
     private var lastReportedAlternate: Boolean? = null
+    private var lastReportedEdge: Int? = null
 
     /** What the pane drew last, for the moment a session is being replaced and has nothing yet. */
     private var lastFrame: TerminalFrame? = null
@@ -508,6 +517,12 @@ internal class TerminalView(context: Context) : View(context) {
         onAlternateScreenChanged?.invoke(alternate)
     }
 
+    private fun reportEdgeBackground(edge: Int) {
+        if (edge == lastReportedEdge) return
+        lastReportedEdge = edge
+        onEdgeBackground?.invoke(edge)
+    }
+
     internal fun hiddenTopPx(frame: TerminalFrame): Float {
         return viewportHiddenTopPx(
             frameRows = frame.rows,
@@ -540,6 +555,8 @@ internal class TerminalView(context: Context) : View(context) {
         if (frame == null) return
         reportAlternateScreen(frame)
         reportContentBounds(frame)
+        val programEdge = frame.rowBackground(frame.rows - 1)
+        reportEdgeBackground(programEdge ?: frame.background)
         // Reported only when it changes: this runs on every frame, and the screen's state is not
         // worth writing sixty times a second.
         val scrolledBack = !frame.atBottom
@@ -571,6 +588,14 @@ internal class TerminalView(context: Context) : View(context) {
         canvas.translate(0f, -hidden)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_BACKGROUND)
         for (row in firstRow until endRow) drawBackgrounds(canvas, frame, row, columns)
+        // The grid seldom ends on the view's last pixel: the part of a row below it takes the last
+        // row's own colour when the program painted that row in one, rather than a band of the
+        // terminal's default under the program's background.
+        val gridBottom = frame.rows * cellHeight
+        if (programEdge != null && endRow == frame.rows && gridBottom < height + hidden) {
+            fill.color = programEdge
+            canvas.drawRect(0f, gridBottom, width.toFloat(), height + hidden, fill)
+        }
         drawMatches(canvas, frame, firstRow, endRow)
         drawImages(canvas, frame, images, TerminalImage.LAYER_BELOW_TEXT)
         for (row in firstRow until endRow) drawText(canvas, frame, row, columns)
@@ -650,7 +675,9 @@ internal class TerminalView(context: Context) : View(context) {
         fun flush() {
             if (!open) return
             fill.color = color
-            canvas.drawRect(x(start).roundToInt().toFloat(), top, x(end).roundToInt().toFloat(), top + cellHeight, fill)
+            // The part of a column past the grid's last takes that cell's colour, as the row below does.
+            val right = if (end == frame.columns && !selected(end - 1, row)) maxOf(x(end), width.toFloat()) else x(end)
+            canvas.drawRect(x(start).roundToInt().toFloat(), top, right.roundToInt().toFloat(), top + cellHeight, fill)
             open = false
         }
         for (column in 0 until columns) {
