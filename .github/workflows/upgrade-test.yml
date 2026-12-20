@@ -22,10 +22,11 @@ name: upgrade-test
 # runs libghostty, but stops the Go Netbird node with SIGILL (run 50567915713; see device-test.yml),
 # and GitHub's arm64 runners have no KVM for an arm64 emulator. So the Netbird identity is checked
 # by the netbird-x86_64 job, which builds rexpocket-netbird.apk for x86_64 from the old release's
-# tag and from this ref (tools/ci/upgrade/build-x86_64.sh, both with the runner's debug key).
+# tag and from the very commit the android-apk run built (tools/ci/upgrade/build-x86_64.sh, both
+# with the runner's debug key), whatever ref this workflow was dispatched on.
 #
-# Dispatch only:
-#   gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run id>
+# Dispatch only (old_tag defaults to the newest published release, the one phones have):
+#   gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run id> [-f old_tag=<tag>]
 on:
   workflow_dispatch:
     inputs:
@@ -33,8 +34,8 @@ on:
         description: android-apk run whose rexpocket-apks artifact is the new build
         required: true
       old_tag:
-        description: release whose APK is installed first
-        default: v0.1.4-preview.172
+        description: release whose APK is installed first; "latest" is the newest published release
+        default: latest
       api_level:
         description: emulator API level
         default: "34"
@@ -67,13 +68,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # The old side is a published release; the new side is the commit the android-apk run built.
+      - name: Resolve the old release and the new build's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_INPUT: ${{ inputs.old_tag }}
+        run: |
+          set -euo pipefail
+          if [ "$OLD_INPUT" = latest ]; then
+            OLD_TAG=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          else
+            OLD_TAG=$OLD_INPUT
+          fi
+          [ -n "$OLD_TAG" ] || { echo "::error::no published release to upgrade from"; exit 1; }
+          RUN_JSON=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ inputs.apk_run }}")
+          NEW_SHA=$(jq -r .head_sha <<< "$RUN_JSON")
+          [ "$(jq -r .path <<< "$RUN_JSON")" = .github/workflows/android-apk.yml ] || {
+            echo "::error::run ${{ inputs.apk_run }} is not an android-apk run"; exit 1;
+          }
+          { echo "OLD_TAG=$OLD_TAG"; echo "NEW_SHA=$NEW_SHA"; } >> "$GITHUB_ENV"
+          echo "Upgrade from $OLD_TAG to $NEW_SHA (android-apk run ${{ inputs.apk_run }}); workflow at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Fetch the old and the new APK
         if: matrix.source == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
-          gh release download "${{ inputs.old_tag }}" -R "$GITHUB_REPOSITORY" -p "${{ matrix.apk }}" -D "$RUNNER_TEMP/old"
+          gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "${{ matrix.apk }}" -D "$RUNNER_TEMP/old"
           gh run download "${{ inputs.apk_run }}" -R "$GITHUB_REPOSITORY" -n rexpocket-apks -D "$RUNNER_TEMP/new"
           ls -l "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
 
@@ -81,15 +103,22 @@ jobs:
         if: matrix.source == 'build'
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.old_tag }}
+          ref: ${{ env.OLD_TAG }}
           path: old-src
+
+      - name: Checkout the new build's source
+        if: matrix.source == 'build'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.NEW_SHA }}
+          path: new-src
 
       # Ghostty's build reads `git describe` from the tree it sits in (old-src/native/.build/cache),
       # takes the release tag for a Ghostty release and stops: "tagged releases must be in vX.Y.Z
       # format" (run 50568766918). The tag goes from this checkout only; HEAD stays its commit.
       - name: Untag the old release's checkout
         if: matrix.source == 'build'
-        run: git -C old-src tag -d "${{ inputs.old_tag }}"
+        run: git -C old-src tag -d "$OLD_TAG"
 
       - name: Set up JDK 17
         if: matrix.source == 'build'
@@ -120,8 +149,8 @@ jobs:
       - name: Build the old and the new rexpocket-netbird.apk for x86_64
         if: matrix.source == 'build'
         run: |
-          tools/ci/upgrade/build-x86_64.sh old-src 1172 "${{ inputs.old_tag }}-x86_64" "$RUNNER_TEMP/old/${{ matrix.apk }}"
-          tools/ci/upgrade/build-x86_64.sh . "$((100000 + ${{ github.run_number }}))" "upgrade-check-${{ github.run_number }}" "$RUNNER_TEMP/new/${{ matrix.apk }}"
+          tools/ci/upgrade/build-x86_64.sh old-src 1172 "$OLD_TAG-x86_64" "$RUNNER_TEMP/old/${{ matrix.apk }}"
+          tools/ci/upgrade/build-x86_64.sh new-src "$((100000 + ${{ github.run_number }}))" "upgrade-check-${{ github.run_number }}" "$RUNNER_TEMP/new/${{ matrix.apk }}"
 
       - name: Same package, same signer, higher versionCode
         run: |
