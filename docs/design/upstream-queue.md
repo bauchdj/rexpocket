@@ -216,6 +216,11 @@ after the update with no new registration. It holds no secret.
   system's copied overlay sometimes kept the window focus for over 30 s, so the test's clipboard
   read was denied (device-test run 50577517306). It reads as the release's does, holding
   `READ_CLIPBOARD_IN_BACKGROUND` from the shell (`clipboardInBackground`), fixed in row 60.
+- `upgrade (netbird-x86_64)` stopped before updating the old .172 build: its Netbird node
+  never joined while Pixel Launcher repeatedly stopped responding (upgrade-test 50596860221;
+  the two released-APK jobs passed). Re-dispatched explicitly as 50599400937 against
+  `trial/rp3-rebase` at `4d9034d4`, with APK run 50592549313. This is not a pass or a silent
+  rerun; a repeated failure requires fixing the old-build/emulator setup before the final gates.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),
