@@ -304,7 +304,7 @@ class TailnetControlTest {
         assertFalse(control.run("t").running)
         node.startError = null
         onScope { control.retry("t") }
-        waitFor("started") { control.run("t").running && control.run("t").error == null }
-        assertEquals(2, node.starts.get())
+        // Running is set, and the error cleared, before the node's start: wait for that too.
+        waitFor("started") { node.starts.get() == 2 && control.run("t").running && control.run("t").error == null }
     }
 }
