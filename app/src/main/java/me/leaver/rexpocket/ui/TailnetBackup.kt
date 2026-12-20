@@ -1,22 +1,100 @@
 package me.leaver.rexpocket.ui
 
 import android.app.Application
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.alerts.TileStore
+import me.leaver.rexpocket.core.BackgroundKeep
+import me.leaver.rexpocket.core.Connectable
+import me.leaver.rexpocket.core.ConnectableKind
 import me.leaver.rexpocket.core.IdentityFacts
 import me.leaver.rexpocket.core.IdentityGap
 import me.leaver.rexpocket.core.IdentityStatus
 import me.leaver.rexpocket.core.IdentitySupport
 import me.leaver.rexpocket.core.PlannedIdentity
+import me.leaver.rexpocket.core.SettingChange
+import me.leaver.rexpocket.core.SettingKey
+import me.leaver.rexpocket.core.SettingsBackup
 import me.leaver.rexpocket.core.TailnetBackend
+import me.leaver.rexpocket.core.TailnetChoices
 import me.leaver.rexpocket.core.TailnetIdentity
 import me.leaver.rexpocket.core.TailnetIdentityRules
+import me.leaver.rexpocket.core.TailnetJoin
+import me.leaver.rexpocket.core.TailnetJoinNow
+import me.leaver.rexpocket.core.TailnetPolicy
+import me.leaver.rexpocket.core.TailnetSetup
+import me.leaver.rexpocket.core.TailnetUse
+import me.leaver.rexpocket.core.TailscaleMode
+import me.leaver.rexpocket.core.TileBinding
+import me.leaver.rexpocket.core.joinPrefill
 import me.leaver.rexpocket.core.planIdentities
+import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.data.TailscaleSettings
 import me.leaver.rexpocket.diagnostics.Diagnostics
 import me.leaver.rexpocket.net.TailnetException
 
-// The settings backup's tailnet identity on the phone: each account's node identity, read for an
-// export and put back by an import. Opt-in and sealed with the file's passphrase; nothing else of a
-// tailnet (its choices, its sign-in) is in a backup.
+// The settings backup's tailnet parts on the phone: each account's choices and the tiles, read for
+// an export and written by an import. Names and choices only: an account an import adds has no
+// sign-in until it is used. Each account's node identity is a part of its own, opt-in and sealed
+// with the file's passphrase.
+
+/** Whether the built-in node's tailnet is joined: the one the join flow is set up for. */
+private val TailscaleSettings.joined: Boolean get() = enabled && mode == TailscaleMode.BuiltIn
+
+/**
+ * Every tailnet account the phone has and its choices: each account kept by name, and a backend's
+ * first account where it was changed from the defaults or its tailnet is joined ([all]: every one, as an import compares them).
+ * The accounts of the backend the join flow is set up for carry that setup (the node's name, the
+ * Netbird management server), none of it secret; the one in use, whose tailnet is joined, says so.
+ */
+internal fun tailnetChoicesOf(connections: Connections, all: Boolean = false): List<TailnetChoices> {
+    val profiles = connections.profiles.value
+    val policies = connections.control.policies.value
+    val settings = connections.tailscale.value
+    val joined = settings.takeIf { it.joined }?.backend
+    return TailnetBackend.entries.flatMap { backend ->
+        profiles.of(backend).mapNotNull { p ->
+            val policy = policies.of(p.id)
+            val setup = if (backend == settings.backend) setupOf(settings, inUse = settings.joined && connections.accountOf(backend) == p.id) else null
+            val kept = all || !p.isFirst || !policy.isDefault || backend == joined || setup != null || profiles.profiles.any { it.id == p.id }
+            if (kept) TailnetChoices(backend.storageKey, p.name, p.isFirst, policy, setup) else null
+        }
+    }
+}
+
+/** What the join flow was set up with, for an account of [settings]' backend: null when nothing is set and it is not in use. */
+private fun setupOf(settings: TailscaleSettings, inUse: Boolean): TailnetSetup? {
+    val netbird = settings.backend != TailnetBackend.Tailscale
+    val setup = TailnetSetup(settings.hostname.trim(), if (netbird) settings.managementUrl.trim() else "", joined = inUse)
+    return setup.takeIf { it.joined || it.hostname.isNotEmpty() || it.managementUrl.isNotEmpty() }
+}
+
+/** The phone's join setup, as an import compares it with the file's. */
+internal fun tailnetJoinNow(connections: Connections): TailnetJoinNow {
+    val t = connections.tailscale.value
+    val running = connections.profiles.value.find(connections.accountOf(t.backend))
+    return TailnetJoinNow(t.backend.storageKey, t.hostname.trim(), t.managementUrl.trim(), t.joined, running?.name.orEmpty(), running?.isFirst == true)
+}
+
+/** The tiles' bindings, a host's by its name; a tile whose item is gone is left out. */
+internal fun tileBindingsOf(app: Application, hosts: List<SavedHost>): List<TileBinding> =
+    TileStore(app).all().mapIndexedNotNull { i, item ->
+        when (item?.kind) {
+            ConnectableKind.Host -> hosts.firstOrNull { it.id == item.id }?.let { TileBinding(i + 1, host = it.label) }
+            ConnectableKind.Tailnet -> TileBinding(i + 1, tailnet = item.id)
+            null -> null
+        }
+    }
+
+/** Writes each account's choices, adding an account by its name where the phone has none. */
+internal fun applyTailnetChoices(connections: Connections, tailnets: List<TailnetChoices>) {
+    for (t in tailnets) {
+        val backend = TailnetBackend.entries.firstOrNull { it.storageKey == t.backend } ?: continue
+        val id = connections.accountFor(backend, t.account, t.first)
+        connections.control.setAccountPolicy(id, t.policy)
+    }
+}
 
 /** A backend this build runs and whether its node can hand its identity over here: the Include tailnet identity lines. */
 class BackendIdentity(val backend: TailnetBackend, val support: IdentitySupport)
@@ -116,4 +194,87 @@ internal fun identityMessage(app: Application, r: IdentityRestore): String {
     }
     if (r.failed.isNotEmpty()) lines += app.getString(R.string.backup_identity_failed, r.failed.joinToString(", ") { it.label() })
     return lines.joinToString("\n")
+}
+
+/**
+ * What an import does for the join flow: the account the file had joined (else its first with a setup)
+ * becomes the one its backend runs, and its node's name and management server are set, so the join
+ * asks only for a setup key or a sign-in. With that account's identity put back it is joined at once.
+ * Nothing on a phone whose tailnet is joined, and nothing for a backend this build does not run.
+ */
+internal fun joinWrite(connections: Connections, backup: SettingsBackup, restore: IdentityRestore?): TailnetJoinWrite? {
+    val p = joinPrefill(backup.tailnets) ?: return null
+    val setup = p.setup ?: return null
+    val backend = TailnetBackend.entries.firstOrNull { it.storageKey == p.backend } ?: return null
+    if (backend !in connections.tailnetBackends || connections.tailscale.value.joined) return null
+    connections.findAccount(backend, p.account, p.first)?.let(connections::activateAccount)
+    val restored = restore?.restored?.any { it.backend == p.backend && it.sameAccount(p.backend, p.account, p.first) } == true
+    return TailnetJoinWrite(backend, setup.hostname, setup.managementUrl, join = restored && setup.joined)
+}
+
+/** Binds each tile of [tiles]: a host by [idOf] its name (none: the tile is left as it is). */
+internal fun applyTiles(app: Application, tiles: List<TileBinding>, idOf: (String) -> String?) {
+    for (t in tiles) {
+        val host = t.host
+        val tailnet = t.tailnet
+        val item = when {
+            host != null -> idOf(host)?.let { Connectable.host(it) }
+            tailnet != null -> Connectable.tailnet(tailnet)
+            else -> null
+        } ?: continue
+        TileStore.assign(app, t.slot, item)
+    }
+}
+
+/** A tailnet account's choices in one line, as the import's preview shows them. */
+@Composable
+private fun policyText(p: TailnetPolicy): String {
+    val use = stringResource(if (p.use == TailnetUse.WhileOpen) R.string.tailnet_use_open else R.string.tailnet_use_needed)
+    val linger = stringResource(R.string.tailnet_linger) + " " + stringResource(
+        when (p.lingerMs) {
+            60_000L -> R.string.linger_1
+            15 * 60_000L -> R.string.linger_15
+            null -> R.string.linger_never
+            else -> R.string.linger_5
+        },
+    )
+    val keep = stringResource(
+        when (p.keep) {
+            BackgroundKeep.Follow -> R.string.bg_keep_tailnet_follow
+            BackgroundKeep.Always -> R.string.bg_keep_tailnet_always
+            BackgroundKeep.Off -> R.string.bg_keep_tailnet_off
+        },
+    )
+    val notify = stringResource(R.string.tailnet_notify) + " " + stringResource(if (p.notify) R.string.alerts_on else R.string.alerts_off)
+    return listOf(use, linger, keep, notify).joinToString(" · ")
+}
+
+/** What a tile shows, as the import's preview names it. */
+@Composable
+private fun tileText(t: TileBinding?): String = when {
+    t == null -> stringResource(R.string.tile_free)
+    t.host != null -> t.host.orEmpty()
+    else -> TailnetBackend.entries.firstOrNull { it.storageKey == t.tailnet }?.displayName ?: t.tailnet.orEmpty()
+}
+
+/** The preview's old and new for a tailnet account's choices, its join setup or a tile. */
+@Composable
+internal fun tailnetChangeText(c: SettingChange): String = when (c.key) {
+    SettingKey.TailnetChoices -> {
+        val new = policyText(c.new as TailnetPolicy)
+        val old = c.old as? TailnetPolicy
+        if (old == null) stringResource(R.string.backup_tailnet_new_account, new)
+        else stringResource(R.string.import_change_short, policyText(old), new)
+    }
+    SettingKey.TailnetSetup -> stringResource(R.string.import_change_short, joinText(c.old as TailnetJoin), joinText(c.new as TailnetJoin))
+    else -> stringResource(R.string.import_change_short, tileText(c.old as? TileBinding), tileText(c.new as? TileBinding))
+}
+
+/** What the join flow is filled with, in one line: the backend, the node's name, the management server. */
+@Composable
+private fun joinText(j: TailnetJoin): String {
+    val backend = TailnetBackend.entries.firstOrNull { it.storageKey == j.backend }
+    val name = j.hostname.ifEmpty { stringResource(R.string.backup_setup_device_name) }
+    val server = if (backend == TailnetBackend.Tailscale) "" else j.managementUrl.ifEmpty { stringResource(R.string.backup_setup_cloud) }
+    return listOfNotNull(backend?.displayName ?: j.backend, name, server.ifEmpty { null }).joinToString(" · ")
 }

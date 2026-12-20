@@ -756,6 +756,16 @@ internal class Connections private constructor(private val app: Application) {
         return all.named(backend, name)?.id
     }
 
+    /**
+     * Makes account [id] the one its backend runs, without starting or stopping a node: a settings
+     * import on a phone whose tailnet is off, so the join that follows is for that account.
+     */
+    fun activateAccount(id: String) {
+        val p = profiles.value.find(id) ?: return
+        if (accountOf(p.backend) == id) return
+        setProfiles(profiles.value.activate(id))
+    }
+
     /** Switches made by connecting a host on another account, for the home's snackbar and its Undo. */
     val accountSwitches = MutableSharedFlow<AccountSwitch>(extraBufferCapacity = 4)
 

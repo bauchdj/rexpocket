@@ -58,10 +58,12 @@ import me.leaver.rexpocket.core.ImportProblem
 import me.leaver.rexpocket.core.ImportStatus
 import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarPrefs
+import me.leaver.rexpocket.core.LaunchTemplate
 import me.leaver.rexpocket.core.NotRestored
 import me.leaver.rexpocket.core.OpenedSecrets
 import me.leaver.rexpocket.core.PlannedIdentity
 import me.leaver.rexpocket.core.PublicKeyList
+import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.SecurityPrefs
 import me.leaver.rexpocket.core.SettingChange
 import me.leaver.rexpocket.core.SettingKey
@@ -72,6 +74,7 @@ import me.leaver.rexpocket.core.SettingsParse
 import me.leaver.rexpocket.core.SettingsProblem
 import me.leaver.rexpocket.core.SettingsSnapshot
 import me.leaver.rexpocket.core.SshKeys
+import me.leaver.rexpocket.core.TailnetBackend
 import me.leaver.rexpocket.core.TailnetIdentity
 import me.leaver.rexpocket.core.TailnetProfiles
 import me.leaver.rexpocket.core.TerminalColors
@@ -127,6 +130,9 @@ data class PhoneSettings(
     val filter: HomeFilter,
     val activity: ActivityPrefs,
     val background: BackgroundHosts,
+    val quickReplies: List<String> = QuickReplies.DEFAULTS,
+    /** Each host's launch templates, by host id. */
+    val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     val terminalFont: String = SYSTEM_FONT,
     val keyBarAlways: Boolean = false,
     val ctrlC: CtrlCKey = CtrlCKey.Tap,
@@ -145,6 +151,9 @@ data class SettingsWrite(
     val activityBySession: Boolean? = null,
     val activityIncludeIdle: Boolean? = null,
     val background: Map<String, HostBackground> = emptyMap(),
+    val quickReplies: List<String>? = null,
+    /** Launch templates, by host id: each host's replace that host's. */
+    val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     /** A font of this version's list: applied, downloading it first when it is not on the phone. */
     val terminalFont: String? = null,
     val keyBarAlways: Boolean? = null,
@@ -152,7 +161,16 @@ data class SettingsWrite(
     val keyArrangement: KeyArrangement? = null,
     val gestures: GestureSettings? = null,
     val security: SecurityPrefs? = null,
+    /** The join flow's setup, and whether to join with a restored identity. */
+    val tailnetJoin: TailnetJoinWrite? = null,
 )
+
+/**
+ * What an import does about the tailnet's join flow, on a phone that has not joined: [hostname] and
+ * [managementUrl] are set for [backend], and with [join] (a node identity was put back for its
+ * account) it is joined at once, needing no setup key or sign-in.
+ */
+data class TailnetJoinWrite(val backend: TailnetBackend, val hostname: String, val managementUrl: String, val join: Boolean)
 
 /** The sealed credentials of the file being imported: SSH sign-ins and tailnet identities. */
 sealed interface BackupSecrets {
@@ -312,6 +330,10 @@ class SettingsBackupper(
             ),
             hosts = hosts.map { it.exported(accounts()) },
             hostBackground = now.background.hosts.mapNotNull { (id, b) -> label[id]?.let { it to b } }.toMap(),
+            quickReplies = now.quickReplies,
+            tailnets = tailnetChoicesOf(Connections.of(app)),
+            tiles = tileBindingsOf(app, hosts.filter { it.id in label }),
+            templates = now.templates.mapNotNull { (id, list) -> label[id]?.let { it to list } }.toMap(),
             secrets = if (!withSecrets) emptyList() else hosts.filter { it.viaSsh }.map { h ->
                 HostSecret(h.label, h.sshPassword.ifEmpty { null }, h.sshPrivateKey.ifBlank { null }, h.sshPassphrase.ifEmpty { null })
             },
@@ -442,10 +464,18 @@ class SettingsBackupper(
                 _step.value = BackupStep.Menu(problem = parse.problem)
             }
             is SettingsParse.Parsed -> {
-                // A font this version's list does not have is a newer app's: left as the phone has it.
+                // A font this version's list does not have is a newer app's: left as the phone has it. A
+                // tailnet's setup for a backend this build does not run cannot pre-fill its join flow.
+                // Asked only when a file has a setup: the nodes' own library is needed to say what a build runs.
+                val runs = if (parse.backup.tailnets.orEmpty().any { it.setup != null }) {
+                    Connections.of(app).tailnetBackends.map { it.storageKey }.toSet()
+                } else {
+                    emptySet()
+                }
                 val backup = parse.backup.let { b ->
                     val font = b.terminalFont
-                    if (font != null && font != SYSTEM_FONT && FontCatalog.find(font) == null) b.copy(terminalFont = null) else b
+                    val fontOk = if (font != null && font != SYSTEM_FONT && FontCatalog.find(font) == null) b.copy(terminalFont = null) else b
+                    fontOk.copy(tailnets = fontOk.tailnets?.map { if (it.backend in runs || it.setup == null) it else it.copy(setup = null) })
                 }
                 val hosts = store.listWithSecrets()
                 val profiles = accounts()
@@ -484,6 +514,11 @@ class SettingsBackupper(
             includeIdle = now.activity.includeIdle,
             hosts = hosts.map { it.known(accounts()) },
             hostBackground = now.background.hosts,
+            quickReplies = now.quickReplies,
+            tailnets = tailnetChoicesOf(Connections.of(app), all = true),
+            tailnetJoin = tailnetJoinNow(Connections.of(app)),
+            tiles = tileBindingsOf(app, hosts),
+            templates = now.templates,
             terminalFont = now.terminalFont,
             keyBarAlways = now.keyBarAlways,
             ctrlC = now.ctrlC,
@@ -589,11 +624,8 @@ class SettingsBackupper(
         val replace = preview.replaceKeys
         val identities = if (preview.restoreIdentity) (preview.secrets as? BackupSecrets.Opened)?.tailnets.orEmpty() else emptyList()
         val held = result.held.map { it.imported.name.lowercase() }.toSet()
-        val profiles = accounts()
         _step.value = BackupStep.Menu(busy = true)
         scope.launch {
-            // Identities first, each checked again: one in use here or already held is refused, never overwritten.
-            val restore = if (identities.isEmpty()) null else restoreIdentities(Connections.of(app), identities)
             val keyed = (result.creates + result.updates).filter { it.needsKey && credentialsFor(it, secrets, replace) == null }
             val keys: Map<String, GeneratedKey> = withContext(Dispatchers.Default) {
                 keyed.associate { it.imported.name to SshKeys.generate(it.imported.commentForKey) }
@@ -601,6 +633,14 @@ class SettingsBackupper(
             val ids = HashMap<String, String>()
             result.unchanged.forEach { p -> p.existing?.let { ids[p.imported.name.lowercase()] = it.id } }
             result.updates.forEach { p -> ids[p.imported.name.lowercase()] = p.existing!!.id }
+            // The tailnet accounts first: a host names its account, which a wiped phone has only
+            // once the file's accounts are added.
+            val connections = Connections.of(app)
+            preview.backup.tailnets?.let { applyTailnetChoices(connections, it) }
+            // Identities after the accounts exist, each checked again: one in use here or already held is refused, never overwritten.
+            val restore = if (identities.isEmpty()) null else restoreIdentities(connections, identities)
+            val join = joinWrite(connections, preview.backup, restore)
+            val profiles = accounts()
             var all = result.applyTo(
                 store.listWithSecrets(),
                 id = { it.id },
@@ -648,14 +688,18 @@ class SettingsBackupper(
                         // A file from before muted tabs leaves the phone's as they are.
                         id(n)?.let { it to if (n in b.mutedKept) bg.copy(muted = now.background.of(it).muted) else bg }
                     }.toMap(),
+                    quickReplies = b.quickReplies,
+                    templates = b.templates.mapNotNull { (n, list) -> id(n)?.let { it to list } }.toMap(),
                     terminalFont = b.terminalFont,
                     keyBarAlways = b.keyBar?.always,
                     ctrlC = b.keyBar?.ctrlC,
                     keyArrangement = b.keyBar?.arrangement,
                     gestures = b.gestures,
                     security = b.security,
+                    tailnetJoin = join,
                 ),
             )
+            b.tiles?.let { tiles -> applyTiles(app, tiles, ::id) }
             Diagnostics.event(TAG, "import: " + result.summary() + ", ${preview.changes.size} settings, ${secrets.size} sign-ins")
             val saved = store.listWithSecrets().associateBy { it.label }
             val unsaved = keys.keys.filter { saved[it]?.sshPrivateKey.isNullOrEmpty() }
@@ -1022,11 +1066,6 @@ private fun PassphraseDialog(title: String, body: String, confirm: Boolean, onDi
 
 /** The part of a file this build does not restore, as the preview names it. */
 private fun partName(part: NotRestored): Int = when (part) {
-    NotRestored.QuickReplies -> R.string.backup_part_quick_replies
-    NotRestored.Templates -> R.string.backup_part_templates
-    NotRestored.Tailnets -> R.string.backup_part_tailnets
-    NotRestored.Tiles -> R.string.backup_part_tiles
-    NotRestored.HostRoutes -> R.string.backup_part_host_routes
     NotRestored.HostAlerts -> R.string.backup_part_host_alerts
     NotRestored.HomeFolds -> R.string.backup_part_home_folds
 }
@@ -1056,9 +1095,24 @@ private fun identityStatusText(p: PlannedIdentity): String = when (p.status) {
 private fun ChangeRow(c: SettingChange) {
     val name = when (c.key) {
         SettingKey.HostBackground -> stringResource(R.string.backup_setting_host_background, c.host.orEmpty())
+        SettingKey.TailnetChoices -> stringResource(R.string.backup_setting_tailnet, c.host.orEmpty())
+        SettingKey.TailnetSetup -> stringResource(R.string.backup_setting_tailnet_setup, c.host.orEmpty())
+        SettingKey.Tile -> stringResource(R.string.backup_setting_tile, c.host.orEmpty())
+        SettingKey.Templates -> stringResource(R.string.template_manage_title, c.host.orEmpty())
         else -> stringResource(settingName(c.key))
     }
     val text = when (c.key) {
+        SettingKey.TailnetChoices, SettingKey.Tile, SettingKey.TailnetSetup -> tailnetChangeText(c)
+        SettingKey.Templates -> stringResource(
+            R.string.import_change_short,
+            (c.old as? List<*>).orEmpty().joinToString(", ").ifEmpty { stringResource(R.string.import_none) },
+            (c.new as? List<*>).orEmpty().joinToString(", ").ifEmpty { stringResource(R.string.import_none) },
+        )
+        SettingKey.QuickReplies -> stringResource(
+            R.string.import_change_short,
+            (c.old as? List<*>).orEmpty().joinToString(", ") { QuickReplies.short(it.toString()) },
+            (c.new as? List<*>).orEmpty().joinToString(", ") { QuickReplies.short(it.toString()) }.ifEmpty { stringResource(R.string.import_none) },
+        )
         SettingKey.HostOrder -> stringResource(R.string.import_change_short, (c.old as? List<*>).orEmpty().joinToString(", "), (c.new as? List<*>).orEmpty().joinToString(", "))
         // The keys by their faces would be a long line: the change is named, Arrange keys shows it.
         SettingKey.KeyArrangement -> stringResource(R.string.backup_setting_key_arrangement_value)
@@ -1100,6 +1154,11 @@ private fun settingName(key: SettingKey): Int = when (key) {
     SettingKey.IncludeIdle -> R.string.activity_include_idle
     SettingKey.HostOrder -> R.string.backup_setting_order
     SettingKey.HostBackground -> R.string.backup_setting_host_background
+    SettingKey.QuickReplies -> R.string.quick_replies_title
+    SettingKey.TailnetChoices -> R.string.backup_setting_tailnets
+    SettingKey.TailnetSetup -> R.string.backup_setting_tailnet_setup
+    SettingKey.Tile -> R.string.tile_group_all
+    SettingKey.Templates -> R.string.backup_setting_templates
     SettingKey.KeyBarAlways -> R.string.keybar_title
     SettingKey.CtrlC -> R.string.keybar_ctrl_c
     SettingKey.KeyArrangement -> R.string.arrange_title
