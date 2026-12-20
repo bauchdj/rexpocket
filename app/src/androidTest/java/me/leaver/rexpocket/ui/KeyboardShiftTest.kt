@@ -227,6 +227,40 @@ class KeyboardShiftTest {
         }
     }
 
+    /**
+     * A pane that opens with the keyboard up has no grid to hold: its new terminal takes the rows
+     * the layout has, as it would without the keyboard, instead of keeping the 80x24 it was made
+     * with while its program is told another size (device-test 50677928189, a tab opened with the
+     * keyboard up). The grid it was given is then held like any other.
+     */
+    @Test
+    fun aTerminalOpenedUnderAHoldingLayoutTakesThatLayoutsGrid() {
+        val opened = requireNotNull(TerminalSession.create(80, 24)) { "libghostty-vt could not make a terminal" }
+        try {
+            val shorter = HEIGHT - ime
+            var given = 0
+            onMain {
+                view.session = null
+                view.holdsGrid = { true }
+                view.setGridFrozen(true)
+                view.measure(exactly(WIDTH), exactly(shorter))
+                view.layout(0, 0, WIDTH, shorter)
+                view.session = opened
+                given = requireNotNull(opened.frame()).rows
+                assertEquals("the new terminal has the layout's rows", floor(shorter / row).toInt(), given)
+            }
+            onMain {
+                view.measure(exactly(WIDTH), exactly(shorter - 3 * row.toInt()))
+                view.layout(0, 0, WIDTH, shorter - 3 * row.toInt())
+            }
+            Thread.sleep(SETTLED_MS)
+            onMain { assertEquals("the grid it was given is held", given, requireNotNull(opened.frame()).rows) }
+        } finally {
+            onMain { view.session = null }
+            opened.close()
+        }
+    }
+
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
 
     private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)

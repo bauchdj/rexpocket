@@ -486,12 +486,18 @@ internal class TerminalView(context: Context) : View(context) {
     }
 
     private fun fitGrid(immediate: Boolean = true) {
-        if (gridFrozen) return
-        if (holdsGrid()) {
-            session?.cancelLayoutResize()
-            return
+        val active = session
+        // A frozen or held grid is one the terminal has. A terminal not yet given one - a pane that
+        // opens with the keyboard up - takes the layout in hand, or it would keep the size it was
+        // made with, which its program never had.
+        if (active?.sized != false) {
+            if (gridFrozen) return
+            if (holdsGrid()) {
+                active?.cancelLayoutResize()
+                return
+            }
         }
-        val active = session ?: return
+        if (active == null) return
         if (width <= 0 || height <= 0) return
         val columns = max(1, floor(width / cellWidth).toInt())
         val rows = max(1, floor(height / cellHeight).toInt())

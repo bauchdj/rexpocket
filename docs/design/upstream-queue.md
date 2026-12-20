@@ -275,7 +275,11 @@ proofs; their mutations and proof workflow are not part of the queue.
   takes Compose's hide, sent a frame later, after the show, so the keyboard stayed down. Fixed in
   `keyboard-rows` (row 69): the app root, which knows a switch from a leave (a tab open passes
   through Home with an open in flight), puts the keyboard away only when the terminal is left.
-  `KeyboardRowsTest.leavingTheTerminalPutsTheKeyboardAway` keeps the leave.
+  `KeyboardRowsTest.leavingTheTerminalPutsTheKeyboardAway` keeps the leave. With the keyboard now
+  staying up, the tab case found what the flicker had hidden (device-test run 50677928189, API 30
+  and 34): a pane opened with the keyboard up kept its new terminal's 80x24 under the hold and the
+  freeze while Rex was told another size. A terminal not yet given a grid now takes the layout's
+  (`TerminalSession.sized`; `KeyboardShiftTest.aTerminalOpenedUnderAHoldingLayoutTakesThatLayoutsGrid`).
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),
