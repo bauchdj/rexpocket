@@ -220,7 +220,12 @@ after the update with no new registration. It holds no secret.
   never joined while Pixel Launcher repeatedly stopped responding (upgrade-test 50596860221;
   the two released-APK jobs passed). Re-dispatched explicitly as 50599400937 against
   `trial/rp3-rebase` at `4d9034d4`, with APK run 50592549313. This is not a pass or a silent
-  rerun; a repeated failure requires fixing the old-build/emulator setup before the final gates.
+  rerun. Its screenshots show empty Netbird fields behind the ANR: after five Wait taps,
+  the old helper returned an obscured app tree as usable, so input could hit the system dialog.
+  The harness now stops first-boot launcher work, closes only the unrelated Pixel Launcher ANR,
+  and refuses app or unresolved ANRs instead of claiming a tap succeeded. Dialog fixtures in CI
+  exercise successful recovery, an app ANR, and a persistent launcher ANR. All identity, SSH,
+  signing and update checks remain unchanged. Fork CI is push/dispatch only, with no PR trigger.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),

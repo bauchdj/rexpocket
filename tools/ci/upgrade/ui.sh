@@ -37,14 +37,20 @@ dump() { # the screen's accessibility tree into $UI; false when uiautomator gave
 		if ash uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 &&
 			ash cat /sdcard/ui.xml >"$UI" 2>/dev/null && grep -q '<hierarchy' "$UI"; then
 			if [ -n "${DUMPLOG:-}" ]; then { cat "$UI"; echo; } >>"$DUMPLOG"; fi
-			# A busy emulator's "<app> isn't responding" dialog (run 50567915713: the launcher's,
-			# over the add-host dialog) hides the screen under it: Wait, and look again.
-			if [ "$i" -lt 5 ] && grep -qE "isn(&apos;|')t responding" "$UI" && c=$(find_label Wait) && [ -n "$c" ]; then
-				echo "dismissing a system dialog: $(tr '>' '\n' <"$UI" | grep -oE "text=\"[^\"]*isn(&apos;|')t responding\"" | head -1)"
-				# shellcheck disable=SC2086
-				tap_xy $c
-				sleep 2
-				continue
+			# Wait leaves a hung Pixel Launcher able to steal focus again. Only that unrelated
+			# launcher may be closed; an app ANR stays a failure, never an app restart.
+			if grep -qE "isn(&apos;|')t responding" "$UI"; then
+				cp "$UI" "$SHOTS/system-dialog.xml"
+				if grep -qE "text=\"Pixel Launcher isn(&apos;|')t responding\"" "$UI" &&
+					c=$(find_label 'Close app') && [ -n "$c" ]; then
+					echo "closing the unresponsive Pixel Launcher"
+					# shellcheck disable=SC2086
+					tap_xy $c
+					sleep 2
+					continue
+				fi
+				echo "unresolved ANR: refusing to interact with the obscured app"
+				return 1
 			fi
 			return 0
 		fi

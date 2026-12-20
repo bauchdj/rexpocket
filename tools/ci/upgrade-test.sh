@@ -139,6 +139,9 @@ adb uninstall $PKG >/dev/null 2>&1
 echo "== install old"
 adb install "$OLD" || fail "the old APK did not install"
 version
+# Pixel Launcher is not under test. Stop its first-boot work before it can steal text-field
+# focus with an ANR; ui.sh still handles a launcher that Android starts again.
+ash am force-stop com.google.android.apps.nexuslauncher
 ash am start -W -n $PKG/.MainActivity
 sleep 10
 clear_popups

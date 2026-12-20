@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: [master, queue]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -60,6 +59,9 @@ jobs:
         with:
           path: native/.build/cache
           key: ghostty-cache-${{ runner.os }}-${{ hashFiles('native/ghostty/source.json') }}
+
+      - name: Check upgrade UI dialog handling
+        run: bash tools/ci/upgrade/ui-test.sh
 
       - name: Run unit tests, lint and build debug APK
         run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
