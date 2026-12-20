@@ -67,12 +67,14 @@ internal fun SheetScope.TerminalControls(gestures: GestureSettings, onGestures: 
             icon = R.drawable.ic_timer,
             detail = msLabel(gestures.doubleTapMs, systemDoubleTap),
             keepOpen = true,
+            opens = true,
         ) { timing = Timing.DoubleTap }
         SheetItem(
             label = stringResource(R.string.gesture_long_press_time),
             icon = R.drawable.ic_timer,
             detail = msLabel(gestures.longPressMs, systemLongPress),
             keepOpen = true,
+            opens = true,
         ) { timing = Timing.LongPress }
     }
     when (timing) {

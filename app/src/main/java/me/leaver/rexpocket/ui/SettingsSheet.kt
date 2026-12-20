@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -307,7 +308,7 @@ internal fun SettingsSheet(
                 val tailscaleLabel = tailnetTitle(tailscale.mode, tailscale.backend)
                 if (tailscaleLabel.lowercase().contains(query)) {
                     add {
-                        SheetItem(tailscaleLabel, icon = R.drawable.ic_tailnet, detail = tailscaleDetail, onClick = onTailscale)
+                        SheetItem(tailscaleLabel, icon = R.drawable.ic_tailnet, detail = tailscaleDetail, opens = true, onClick = onTailscale)
                     }
                 }
                 val notificationsLabel = stringResource(R.string.notifications_title)
@@ -394,7 +395,7 @@ internal fun SettingsSheet(
                 }
                 val fontLabel = stringResource(R.string.terminal_font_title)
                 if (fontLabel.lowercase().contains(query)) {
-                    add { SheetItem(fontLabel, icon = R.drawable.ic_settings, onClick = onFontSettings) }
+                    add { SheetItem(fontLabel, icon = R.drawable.ic_settings, opens = true, onClick = onFontSettings) }
                 }
                 val clipboardReadLabel = stringResource(R.string.clipboard_read_title)
                 if (clipboardReadLabel.lowercase().contains(query)) {
@@ -477,15 +478,16 @@ internal fun SettingsSheet(
                 }
                 val arrangeLabel = stringResource(R.string.arrange_title)
                 if (arrangeLabel.lowercase().contains(query)) {
-                    add { SheetItem(arrangeLabel, icon = R.drawable.ic_keyboard, onClick = onArrangeKeys) }
+                    add { SheetItem(arrangeLabel, icon = R.drawable.ic_keyboard, opens = true, onClick = onArrangeKeys) }
                 }
                 val diagLabel = stringResource(R.string.diagnostics)
                 if (diagLabel.lowercase().contains(query)) {
                     add {
                         SheetItem(
                             diagLabel,
-                            icon = R.drawable.ic_build,
+                            icon = R.drawable.ic_bug_report,
                             detail = stringResource(if (recording) R.string.diagnostics_state_on else R.string.diagnostics_state_off),
+                            opens = true,
                             onClick = onDiagnostics,
                         )
                     }
@@ -570,7 +572,7 @@ internal fun SettingsSheet(
                         CategoryNavRow(
                             label = stringResource(R.string.settings_developer),
                             modifier = Modifier.guideTarget(GuideSpot.SetDiagnostics),
-                            icon = R.drawable.ic_build,
+                            icon = R.drawable.ic_bug_report,
                             detail = stringResource(if (recording) R.string.diagnostics_state_on else R.string.diagnostics_state_off),
                             onClick = onDiagnostics,
                         )
@@ -602,12 +604,14 @@ internal fun SettingsSheet(
                             modifier = Modifier.guideTarget(GuideSpot.SetTailnet),
                             icon = R.drawable.ic_tailnet,
                             detail = tailscaleDetail,
+                            opens = true,
                             onClick = onTailscale,
                         )
                         if (builtIn && tailnetStage is TailnetStage.Connected) {
                             SheetItem(
                                 label = stringResource(R.string.action_devices),
                                 icon = R.drawable.ic_host,
+                                opens = true,
                                 onClick = onTailnetDetails,
                             )
                         }
@@ -996,6 +1000,7 @@ internal fun SettingsSheet(
                             label = stringResource(R.string.terminal_font_title),
                             modifier = Modifier.guideTarget(GuideSpot.SetFont),
                             icon = R.drawable.ic_settings,
+                            opens = true,
                             onClick = onFontSettings,
                         )
                     }
@@ -1073,6 +1078,7 @@ internal fun SettingsSheet(
                             label = stringResource(R.string.arrange_title),
                             modifier = Modifier.guideTarget(GuideSpot.ArrangeKeys),
                             icon = R.drawable.ic_keyboard,
+                            opens = true,
                             onClick = onArrangeKeys,
                         )
                         SheetItem(
@@ -1328,7 +1334,7 @@ private fun CategoryNavRow(
             Text(detail, color = Colors.muted, fontSize = TextStyles.label, maxLines = 1)
             Spacer(Modifier.width(6.dp))
         }
-        Glyph(R.drawable.ic_chevron_right, Colors.muted, size = 20.dp)
+        Glyph(R.drawable.ic_chevron_right, Colors.muted, Modifier.testTag(ROW_CHEVRON_TAG), size = 20.dp)
     }
 }
 

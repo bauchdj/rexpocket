@@ -234,7 +234,9 @@ jobs:
             me.leaver.rexpocket.ui.FollowInputTest \
             me.leaver.rexpocket.ui.FullScreenGridTest \
             me.leaver.rexpocket.ui.FullScreenTest \
+            me.leaver.rexpocket.ui.KeyBarLayoutInstrumentedTest \
             me.leaver.rexpocket.ui.EmptyHomeTest \
+            me.leaver.rexpocket.ui.LargeFontTest \
             me.leaver.rexpocket.ui.LaunchTest \
             me.leaver.rexpocket.ui.TermHolderTest \
             me.leaver.rexpocket.ui.ThemesTest \
@@ -356,6 +358,7 @@ jobs:
           mkdir -p native/.build/host
           ./gradlew --no-daemon $GRADLE_ARGS -x :app:buildGhosttyHost :app:testDebugUnitTest \
               --tests 'me.leaver.rexpocket.ui.EmptyHomeTest' \
+              --tests 'me.leaver.rexpocket.ui.LargeFontTest' \
               --tests 'me.leaver.rexpocket.ui.LaunchTest' \
               --tests 'me.leaver.rexpocket.ui.TermHolderTest' \
               --tests 'me.leaver.rexpocket.ui.ThemesTest' \

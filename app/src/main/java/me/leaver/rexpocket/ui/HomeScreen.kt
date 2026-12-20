@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -255,6 +258,8 @@ internal fun HomeScreen(
     onDismissHostNotice: (String, Long) -> Unit,
     onAddHost: () -> Unit,
     onImportHosts: () -> Unit,
+    /** Add host from the first run's SSH route: the dialog starts from `ssh://`, so it asks for an account. */
+    onAddSshHost: () -> Unit = onAddHost,
     onEditHost: (SavedHost) -> Unit,
     onOpenSettings: () -> Unit,
     /** The person's quick replies, for Reply's dialog and the composer. */
@@ -367,7 +372,20 @@ internal fun HomeScreen(
     }
 
     if (hosts.isEmpty()) {
-        EmptyHome(onAdd = onAddHost, onImport = onImportHosts)
+        EmptyHome(
+            tailnetBackend = tailnetBackend,
+            tailnetExternal = tailnetExternal,
+            tailnetStage = tailnetStage,
+            tailnetStatus = tailnetStatus,
+            onAdd = onAddHost,
+            onAddSsh = onAddSshHost,
+            onImport = onImportHosts,
+            onJoinTailnet = onTailnetSettings,
+            onTailnetDetails = onTailnetDetails,
+            onTailnetConnect = onTailnetConnect,
+            onSignIn = onSignIn,
+            onTailnetRetry = onTailnetRetry,
+        )
     } else {
         val listState = rememberLazyListState()
         // The end of the list, once the filter and search above have changed the list.
@@ -1512,30 +1530,131 @@ private fun SearchBar(
     }
 }
 
+/** The tags of the first-run screen's routes, for the screen tests. */
+internal const val EMPTY_ROUTE_SSH_TAG = "empty-route-ssh"
+internal const val EMPTY_ROUTE_TAILNET_TAG = "empty-route-tailnet"
+internal const val EMPTY_ROUTE_LOCAL_TAG = "empty-route-local"
+internal const val EMPTY_COMMAND_TAG = "empty-command"
+
+/** What the local network route asks the computer to run: Rex with a plaintext port, as the README says. */
+internal const val LOCAL_START_COMMAND = "rex server start --extra-listen :7297 --allow-anonymous"
+
+/**
+ * The first run: no hosts yet. It names Rex and offers the three ways to reach it, each a short card
+ * with its one next step - SSH, which opens no port; the tailnet, whose card it becomes once the
+ * phone has joined; the local network, with the command to copy. Hosts saved elsewhere can still be
+ * imported, under the routes.
+ */
 @Composable
-private fun EmptyHome(onAdd: () -> Unit, onImport: () -> Unit) {
+private fun EmptyHome(
+    tailnetBackend: TailnetBackend,
+    tailnetExternal: Boolean,
+    tailnetStage: TailnetStage,
+    tailnetStatus: TailscaleStatus,
+    onAdd: () -> Unit,
+    onAddSsh: () -> Unit,
+    onImport: () -> Unit,
+    onJoinTailnet: () -> Unit,
+    onTailnetDetails: () -> Unit,
+    onTailnetConnect: () -> Unit,
+    onSignIn: (String) -> Unit,
+    onTailnetRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    val copied = stringResource(R.string.toast_command_copied)
     Column(
-        Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().navigationBarsPadding().padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        Modifier.fillMaxSize().background(Colors.bg).statusBarsPadding().navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = PAGE, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Glyph(R.drawable.ic_host, Colors.muted, size = 48.dp)
-        Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.home_no_hosts), color = Colors.ink, fontSize = TextStyles.display, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.home_no_hosts_body),
-            color = Colors.muted,
-            fontSize = TextStyles.label,
-            fontFamily = FontFamily.Monospace,
-            lineHeight = labelLeading,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(32.dp))
-        PrimaryButton(stringResource(R.string.action_add_host), Modifier.guideTarget(GuideSpot.HomeAddHost), onClick = onAdd)
-        Spacer(Modifier.height(12.dp))
+        Text(stringResource(R.string.home_no_hosts_body), color = Colors.muted, fontSize = TextStyles.subhead, lineHeight = labelLeading)
+        Spacer(Modifier.height(4.dp))
+        EmptyRoute(
+            icon = R.drawable.ic_lock,
+            title = stringResource(R.string.home_route_ssh),
+            body = stringResource(R.string.home_route_ssh_body),
+            tag = EMPTY_ROUTE_SSH_TAG,
+        ) { RouteButton(stringResource(R.string.action_add_ssh_host), onClick = onAddSsh) }
+        if (!tailnetExternal && tailnetStage != TailnetStage.Off) {
+            // Joined: the tailnet's own card, which says where the node is and what to do next.
+            TailnetStatusCard(
+                backend = tailnetBackend,
+                stage = tailnetStage,
+                status = tailnetStatus,
+                hostsNeedingTailnet = 0,
+                onDetails = onTailnetDetails,
+                onSignIn = onSignIn,
+                onSettings = onJoinTailnet,
+                onRetry = onTailnetRetry,
+                onConnect = onTailnetConnect,
+            )
+        } else {
+            EmptyRoute(
+                icon = R.drawable.ic_tailnet,
+                title = stringResource(R.string.home_route_tailnet),
+                body = stringResource(R.string.home_route_tailnet_body),
+                tag = EMPTY_ROUTE_TAILNET_TAG,
+            ) { RouteButton(stringResource(R.string.action_join_tailnet), onClick = onJoinTailnet) }
+        }
+        EmptyRoute(
+            icon = R.drawable.ic_host,
+            title = stringResource(R.string.home_route_local),
+            body = stringResource(R.string.home_route_local_body),
+            tag = EMPTY_ROUTE_LOCAL_TAG,
+        ) {
+            val copyLabel = stringResource(R.string.action_copy_command)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Colors.bg)
+                    .clickable(onClickLabel = copyLabel, role = Role.Button) {
+                        clipboardSet(context, LOCAL_START_COMMAND)
+                        toast(context, copied)
+                    }
+                    .testTag(EMPTY_COMMAND_TAG)
+                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    LOCAL_START_COMMAND,
+                    color = Colors.ink,
+                    fontSize = TextStyles.label,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = labelLeading,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Glyph(R.drawable.ic_copy, Colors.muted, size = 20.dp)
+            }
+            RouteButton(stringResource(R.string.action_add_host), Modifier.guideTarget(GuideSpot.HomeAddHost), onClick = onAdd)
+        }
+        Spacer(Modifier.height(4.dp))
         SecondaryButton(stringResource(R.string.import_hosts_title), Modifier.guideTarget(GuideSpot.HomeImportHosts), icon = R.drawable.ic_host, onClick = onImport)
     }
+}
+
+@Composable
+private fun EmptyRoute(icon: Int, title: String, body: String, tag: String, actions: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(Colors.surface)
+            .testTag(tag).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Glyph(icon, Colors.muted, size = 20.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(title, color = Colors.ink, fontSize = TextStyles.body, fontWeight = FontWeight.SemiBold)
+        }
+        Text(body, color = Colors.muted, fontSize = TextStyles.label, lineHeight = labelLeading)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            actions()
+        }
+    }
+}
+
+@Composable
+private fun RouteButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = modifier) { Text(label, color = Colors.accent, fontWeight = FontWeight.SemiBold) }
 }
 
 /**
