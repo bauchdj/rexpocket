@@ -598,6 +598,27 @@ class TerminalSessionTest {
     }
 
     @Test
+    fun cancelledLayoutResizeLeavesTheGridAndCursorAlone() {
+        val scheduler = ManualScheduler()
+        val session = requireNotNull(TerminalSession.create(50, 40, scheduler)) { "no terminal" }
+        sessions += session
+        session.resize(50, 40, 28, 60)
+        scheduler.runPending()
+        session.feedOutput("\u001b[4;1Htyping".toByteArray())
+
+        session.resize(50, 20, 28, 60, immediate = false)
+        assertTrue(scheduler.hasPending)
+        session.cancelLayoutResize()
+        assertFalse(scheduler.hasPending)
+        scheduler.runPending()
+
+        val frame = session.frameOf()
+        assertEquals(40, frame.rows)
+        assertEquals(3, frame.cursorY)
+        assertEquals("typing", frame.rowText(3).trim())
+    }
+
+    @Test
     fun sameSizeCallDoesNotCancelUnsentInitialRemoteResize() {
         val scheduler = ManualScheduler()
         val session = requireNotNull(TerminalSession.create(50, 40, scheduler)) { "no terminal" }
@@ -616,6 +637,7 @@ class TerminalSessionTest {
         // A follow-up same-size fitGrid (immediate or debounced) before the send fires must keep it queued.
         session.resize(50, 40, 28, 60, immediate = false)
         session.resize(50, 40, 28, 60, immediate = true)
+        session.cancelLayoutResize()
         assertTrue(scheduler.hasPending)
 
         scheduler.runPending()

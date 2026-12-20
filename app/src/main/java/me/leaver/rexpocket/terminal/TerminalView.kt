@@ -90,7 +90,7 @@ internal class TerminalView(context: Context) : View(context) {
     fun setGridFrozen(frozen: Boolean) {
         if (gridFrozen == frozen) return
         gridFrozen = frozen
-        if (!frozen) fitGrid(immediate = false)
+        if (frozen) session?.cancelLayoutResize() else fitGrid(immediate = false)
         invalidate()
     }
     var beforeTerminalGesture: (() -> Unit)? = null
