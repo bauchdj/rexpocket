@@ -196,7 +196,8 @@ class TailnetControlTest {
     fun restartStopsTheNodeOfTheAccountThatWasAndStartsTheOneThatIs() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        // Running is set before the node's start; a restart that overtook it would leave starts at 1.
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         account = "t-work"
         onScope { control.restart("t") }
         waitFor("stopped and started again") { node.stops.get() == 1 && node.starts.get() == 2 && control.run("t").running }
@@ -206,7 +207,7 @@ class TailnetControlTest {
     fun aLoginIsForgottenOnlyOnceNothingRunsOnIt() = runBlocking {
         val control = control()
         onScope { control.begin() }
-        waitFor("started") { control.run("t").running }
+        waitFor("started") { node.starts.get() == 1 && control.run("t").running }
         // Another account's login goes while the node runs on: it is not stopped.
         control.forget("t", "t-work")?.join()
         assertEquals(listOf("t-work"), node.forgotten.toList())
