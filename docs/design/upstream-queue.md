@@ -11,9 +11,9 @@ upstream's build.
 | Ref | What it is |
 | --- | --- |
 | `upstream/master` | the base: `git remote add upstream https://github.com/leizhiyuan/rexpocket.git` |
-| `queue` | upstream plus every topic, in the order of the table below. CI runs on every push; once the release moves here, CI publishes from it |
+| `queue` | upstream plus every topic, in the order of the table below. CI runs on every push and never publishes; promote.yml publishes a tested android-apk run of it ([Releases](#releases)) |
 | `topic/<name>` | one topic on its own, on `upstream/master`: the branch of its upstream pull request. Carries have none |
-| `ccr-30ee0e05-w78lcg` | the old fork line, which CI published from until the switch (below) |
+| `ccr-30ee0e05-w78lcg` | the old fork line, which CI published from until the switch (below); kept for a rollback |
 | `rollback-baseline-20261219` | tag: the old fork tip `fd1db16`, v0.1.4-preview.172, installed on the owner's phone before the queue |
 
 Each topic's commits sit together in `queue`, and their subjects start with the topic's usual
@@ -88,10 +88,10 @@ is not enough, read the code).
 **This publication.** `origin/queue` is replaced only after CI, android-apk, device-test (API 30,
 API 34 and API 34 minified), netbird-e2e, rex-integration, rex-real and all three upgrade-test jobs
 (from the release phones have, `v0.1.4-preview.205`) pass on one head. The expected old queue is
-`3e14541a3cf9e66d030fb11cd2c00f2fae9e1c39`; publish with
-`git push --force-with-lease=queue:3e14541a3cf9e66d030fb11cd2c00f2fae9e1c39 origin HEAD:queue`.
-A changed lease is a stop, not permission to overwrite another change. The release switch and
-tau's gitlink are tau's to move, after one review of the switch proposal.
+`2abdd068d12bd0eb0e17fd93f858fdf0efaacbb6`; publish with
+`git push --force-with-lease=queue:2abdd068d12bd0eb0e17fd93f858fdf0efaacbb6 origin HEAD:queue`.
+A changed lease is a stop, not permission to overwrite another change. A push to `queue` publishes
+nothing; the promotion and tau's gitlink are tau's to move, after one review of the switch proposal.
 
 ## Releases
 
@@ -101,26 +101,32 @@ CI's `android-apk` workflow builds the phone APKs from the queue with the perman
 `versionCode` is 1000 + the workflow's run number, which `queue` and `ccr-30ee0e05-w78lcg` share
 (same workflow name), so neither a rebase nor a branch change ever lowers it. Every `-pocket.N`
 ranks above the old line's `0.1.4-preview.N` in the updater, and every fork build is a pre-release.
-Until the switch below, only `ccr-30ee0e05-w78lcg` publishes; `queue` builds and checks the same
-APKs without publishing.
+Pushes publish nothing, on `queue` or anywhere else in the queue line: the weekly rebase's
+force-push builds and checks, as every push does.
 
-**The switch** is one reviewed commit in the `fork-release` carry that changes the `release` job's
-branch from `ccr-30ee0e05-w78lcg` to `queue`. It is made only when the queue has every owner-visible
-behaviour of the old fork, the whole matrix above is green on one head, and an in-place upgrade on
-the emulator from the release phones have keeps the hosts, keys, settings and the Netbird node
-identity. After it, tau's `clients/rexpocket` gitlink follows `queue` at published builds, whose
-tags are never deleted.
+**Promotion.** A release is one explicit dispatch of `promote.yml` that names one android-apk run of
+`queue`:
+`gh workflow run promote.yml -R bauchdj/rexpocket --ref queue -f apk_run=<id>` checks only
+(`dry_run` defaults to true); `-f dry_run=false` publishes. It refuses, and its job summary names
+every missing or failed check, unless CI, device-test, netbird-e2e, rex-integration and rex-real
+passed on that run's very commit (any branch, push or dispatch), an upgrade-test of that very run
+passed from the newest published release (the upgrade check below), and the run's own APKs are
+still there, signed by the permanent key, with the run's version. It then publishes those APKs as
+they are, nothing rebuilt, as the pre-release `v<versionName>` tagged at the run's commit
+(`signing.md`, "What CI publishes"). The first promotion is the switch: the queue's release ranks
+above the old line's in the updater. After it, tau's `clients/rexpocket` gitlink follows `queue` at
+promoted builds, whose tags are never deleted.
 
 **Rollback.** Android never installs a lower `versionCode` over a higher one, so a rollback is a
 new build of the old tree, not the old APK. `ccr-30ee0e05-w78lcg` stays where it is and is never
-rebased. To roll back: revert the switch commit on `queue` (so the queue stops publishing), delete
+rebased; its own workflow file still publishes from it. To roll back: promote nothing more, delete
 the `-pocket.N` releases (`gh release delete <tag> --yes`, tags kept) so the old line's updater is
 not offered them again, then run `gh workflow run android-apk.yml -R bauchdj/rexpocket --ref
 ccr-30ee0e05-w78lcg`. That run's `versionCode` is above every queue build's, so Android installs
 it over them in place, but its name `0.1.4-preview.M` ranks below `0.3.10-pocket.N`, so the
 running queue build's updater does not offer it: it is installed by hand from the release page
-(or `adb install -r`). Before the switch there is nothing to roll back: the phone only ever gets
-`ccr-30ee0e05-w78lcg` builds.
+(or `adb install -r`). Before the first promotion there is nothing to roll back: the phone only
+ever gets `ccr-30ee0e05-w78lcg` builds.
 
 ## Topics
 
@@ -200,6 +206,8 @@ running queue build's updater does not offer it: it is installed by hand from th
 | 71 | fix in `fork-release`: builds are named `<upstream versionName>-pocket.<run>`, every fork build is a pre-release (no stable tag path), the prune keeps the ten newest of both lines and never deletes a tag | carry | no | in queue |
 | 72 | fix in `ci-workflows`: upgrade-test's `old_tag` defaults to the newest published release, and the netbird-x86_64 job builds its new side from the android-apk run's own commit | carry | no | in queue |
 | 73 | `pane-edge`: a program's own background reaches the pane's edges: the part of a row and of a column the grid does not fill, and the pane's margins, take the colour the program paints its last row (nvim's colour scheme), so no black bands frame an editor; the gap to the key bar is measured on the device | upstreamable later | not yet | in queue |
+| 74 | fix in `fork-release` and `ci-workflows`: no push publishes; `promote.yml` publishes one android-apk run of `queue` on an explicit dispatch, only after CI, device-test, netbird-e2e, rex-integration and rex-real passed on its commit and an upgrade-test of that run passed from the newest release (upgrade-test names the run in its run-name and records it in `upgrade-record`), with the run's own APKs, nothing rebuilt | carry | no | in queue |
+| 75 | fix in `keyboard-rows`: after the switch, the tab and split-pane cases check that the input method serves the new pane's keyboard view and that what it commits reaches the new pane at Rex, not the one left | carry for now | not yet | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -212,9 +220,11 @@ and the topics on them are as they were before those four landed: a topic built 
 rebuilt on the new base when it goes upstream, and the conflicts it then has with the merged Fn
 panel and key sending (`PaneInput`) are the ones the queue's rebase already resolved.
 
-**The upgrade check.** Before the release moves, `upgrade-test` runs on the queue's head:
-`gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run>`
-(`-f old_tag=<tag>` for another release than the newest published one). It installs the release
+**The upgrade check.** Before a run is promoted, `upgrade-test` runs against it, on its commit:
+`gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref queue -f apk_run=<android-apk run>`
+(`-f old_tag=<tag>` for another release than the newest published one, which promote.yml does not
+accept). Its run-name names the android-apk run and its `upgrade-record` artifact records the run,
+the commit and the release it upgraded from, which is how promote.yml finds it. It installs the release
 that phones have and seeds it through its own screens: a host from a `rexpocket://add` link and an
 SSH host that signs in with a private key (against an sshd on the runner). Then it installs the
 queue's APK (the android-apk run's, signed there) over it and checks that the host is there and

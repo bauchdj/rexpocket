@@ -43,10 +43,10 @@ The [android-apk workflow](../../.github/workflows/android-apk.yml) publishes th
 
 All must be signed with the public identity above, and the workflow checks it. They share a
 package and a version, so any installs over the others. See [R8](r8.md) for build-type and
-mapping details. The workflow runs for the working branch (`ccr-30ee0e05-w78lcg`), for `queue`
-and for version tags; a push to `queue` builds and checks the APKs but its `release` job is
-skipped, so the queue never publishes. A variant that is built separately (another APK of the
-same run) slots in beside the default build and is added to the signer, version and release lists.
+mapping details. The workflow runs for every push to `queue` and on dispatch, and only builds and
+checks: it never publishes (below). A variant that is built separately (another APK of the same
+run) slots in beside the default build and is added to the signer and version lists and to the
+assets of `tools/ci/promote.sh` and the promote workflow.
 
 The repository Actions secrets are:
 
@@ -73,20 +73,35 @@ another key and could never install over the fork.
 
 ### What CI publishes
 
-The `release` job of the [android-apk workflow](../../.github/workflows/android-apk.yml) runs only
-after the `apk` job is green, and only for the working branch. It is the one job
-with `contents: write`; the `apk` job and the rest of the workflow keep `contents: read`. The
-release job holds no signing secrets: it downloads the very `rexpocket-apks` artifact the `apk` job
-built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk` and
-`rexpocket-netbird.apk` have exactly the permanent signer (`d98c73b2…55c5bb`), and attaches them
-to a release. The debug APK is never published, so a debuggable build cannot appear in the
-feed. The release is created as a draft and
-published after every asset is attached, so the updater never sees it half uploaded.
+Only the [promote workflow](../../.github/workflows/promote.yml) publishes, on an explicit dispatch
+that names one android-apk run of `queue` (`-f apk_run=<id>`; `dry_run` defaults to true and only
+checks). A push to `queue`, the weekly rebase's force-push included, builds and checks the APKs and
+nothing more. The promote workflow's check job (`tools/ci/promote.sh`) refuses, naming every missing
+or failed check in the job summary, unless the run is a successful android-apk run on `queue`; CI,
+device-test, netbird-e2e, rex-integration and rex-real each have a successful run (every job of its
+latest attempt) on the run's very commit; an upgrade-test of that very run, on that commit and from
+the newest published release, succeeded (found by its run-name, proved by its `upgrade-record`
+artifact, which also names the `rexpocket-apks` artifact it installed: it must be the run's one
+artifact still); the run's `rexpocket.apk`, `rexpocket-netbird.apk` and `rexpocket-netbird-addon.apk`
+can still be downloaded (signed APKs are kept 3 days), verify with `apksigner` as exactly the
+permanent signer (`d98c73b2…55c5bb`), are the right packages and carry the run's one version; and
+`v<versionName>` is not published yet. Then its publish job, the one job with `contents: write`
+(dispatched on `queue`, `dry_run=false`), downloads the same artifact, checks each file's SHA-256
+against what the check job verified, tags the run's commit and attaches those bytes to the
+pre-release `v<versionName>`: nothing is rebuilt, so the APKs keep the versionName and versionCode
+they were tested with. It holds no signing secrets. The debug APK is never published, so a
+debuggable build cannot appear in the feed. The release is created as a draft and published after
+every asset is attached, so the updater never sees it half uploaded.
 
 | Trigger | Release | Channel | `versionName` | `versionCode` |
 | --- | --- | --- | --- | --- |
-| green push (or dispatch) on the working branch | pre-release `v<upstream>-pocket.<run>` | Preview | `<upstream>-pocket.<run>` | `1000 + run` |
-| push (or dispatch) on any other branch, `queue` until the switch | none: the APKs are built and checked, nothing is published | | `<upstream>-pocket.<run>` | `1000 + run` |
+| promote, `dry_run=false`, every check green | pre-release `v<upstream>-pocket.<run>` of that android-apk run | Preview | `<upstream>-pocket.<run>` | `1000 + run` |
+| push (or dispatch) of android-apk on `queue` or any other branch of the queue line | none: the APKs are built and checked, nothing is published | | `<upstream>-pocket.<run>` | `1000 + run` |
+| push (or dispatch) on `ccr-30ee0e05-w78lcg` (that branch's own workflow file, for a rollback only) | pre-release `v0.1.4-preview.<run>` | Preview | `0.1.4-preview.<run>` | `1000 + run` |
+
+An android-apk run whose APKs have expired is not promoted: dispatch android-apk on `queue` again
+(a new run number, the same commit), run upgrade-test against the new run, and promote that one;
+the other tests on the commit still count.
 
 `<upstream>` is upstream's own `versionName` in `app/build.gradle.kts` (`0.3.10`), which the
 queue's weekly rebase brings in with upstream's commits; `<run>` is the workflow's run number, which
