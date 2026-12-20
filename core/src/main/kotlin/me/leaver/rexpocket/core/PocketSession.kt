@@ -1828,9 +1828,7 @@ class PocketSession(
     }
 
     private fun clearAllPrompts() {
-        val jobs = promptJobs.values.toList()
-        promptJobs.clear()
-        jobs.forEach { it.cancel() }
+        promptJobs.drain { it.cancel() }
     }
 
     private suspend fun onSessionEvent(client: RexClient, sid: String, event: JSONObject, seq: Long?) {
