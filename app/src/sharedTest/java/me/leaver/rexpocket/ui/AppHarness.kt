@@ -150,6 +150,8 @@ internal fun AppRule.awaitLive(model: RexViewModel, hostId: String, session: Str
 /**
  * Waits for [condition], letting the main thread run in between. Compose's own waitUntil does not
  * always let Robolectric's main looper run what the network posted to it once a touch went in.
+ * Unlike waitUntil it does not move the test's clock: a screen that waits in composition (a
+ * `delay` in a LaunchedEffect) gets there only when [condition] advances `mainClock`.
  */
 internal fun AppRule.awaitThat(ms: Long = CONNECT_MS, condition: () -> Boolean) {
     val until = System.currentTimeMillis() + ms

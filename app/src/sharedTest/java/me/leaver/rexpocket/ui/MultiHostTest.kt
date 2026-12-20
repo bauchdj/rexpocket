@@ -18,7 +18,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,12 +119,7 @@ class MultiHostTest {
     /**
      * A host whose connection fails says why under its name and offers Retry now; the other host is
      * untouched, and the failure does not take the app to the terminal.
-     *
-     * Not run: the Retry now line never matched in 15 s, on the JVM and on a device, though a dump of
-     * the tree after the wait has it. The base's home shows it only after the problem has held for
-     * 2.5 s (rememberSettledProblem); whether that is all of it was not found out.
      */
-    @Ignore("unresolved: Retry now is not found in 15 s on the home of a host that fails; see the note")
     @Test
     fun aHostThatFailsOffersRetryAndTheOtherIsUntouched() {
         linux.rex.refuse("session.bootstrap", "the server is busy")
@@ -137,14 +131,25 @@ class MultiHostTest {
         model = m
         compose.setContent { RexPocketApp(m) }
         compose.awaitThat { live(m, mac) && m.hostStates.value[linux.host.id]?.problem != null }
-        val retry = compose.onAllNodes(hasText(string(R.string.action_retry_now)) and hasClickAction())
-        compose.awaitThat { retry.fetchSemanticsNodes().isNotEmpty() }
+        // Asked afresh each time: a node collection keeps the nodes its first fetch found, here none.
+        fun retry() = compose.onAllNodes(hasText(string(R.string.action_retry_now)) and hasClickAction())
+        // The home says so once the problem has held for 2.5 s (rememberSettledProblem), a wait on
+        // the test's clock, which only moves when the test moves it.
+        compose.awaitThat {
+            compose.mainClock.advanceTimeBy(500)
+            retry().fetchSemanticsNodes().isNotEmpty()
+        }
         compose.assertStaysHome(m, ms = 500)
         assertTrue(live(m, mac))
-        // Once Rex answers, Retry now brings the host up.
+        // Once Rex answers, Retry now brings the host up. The line can be gone for a moment when it
+        // is clicked (CI run 50566419439 found no node right after one was found), so it is clicked
+        // when it is there, until the host is live.
         linux.rex.allow("session.bootstrap")
-        retry[0].performClick()
-        compose.awaitThat { live(m, linux) }
+        compose.awaitThat {
+            compose.mainClock.advanceTimeBy(500)
+            if (!live(m, linux) && retry().fetchSemanticsNodes().isNotEmpty()) runCatching { retry()[0].performClick() }
+            live(m, linux)
+        }
         assertTrue(live(m, mac))
     }
 
