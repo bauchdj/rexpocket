@@ -86,6 +86,8 @@ internal fun TerminalPane(
     onKeyboard: (TerminalImeView?) -> Unit = {},
     /** True while transient chrome or the software keyboard holds the PTY grid steady. */
     freezeGrid: Boolean = false,
+    /** Asked as the view is measured: true when that layout already holds the grid (see [TerminalView.holdsGrid]). */
+    holdGrid: () -> Boolean = { false },
     /** True while a keyboard other than the screen's is attached: the pane keeps the focus then. */
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
@@ -122,6 +124,7 @@ internal fun TerminalPane(
     val currentAlternate = rememberUpdatedState(onAlternateScreen)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
+    val currentHoldGrid = rememberUpdatedState(holdGrid)
     val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
     val input = remember { InputBatcher { bytes -> currentInput.value(bytes) } }
 
@@ -200,6 +203,7 @@ internal fun TerminalPane(
             // A horizontal swipe moves between the panes of a split, which is what the dots under
             // the card promise. Vertical drags stay the pane's own: history, or the program's wheel.
             view.onSwipe = { forward -> currentSwipe.value?.invoke(forward) }
+            view.holdsGrid = { currentHoldGrid.value() }
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
