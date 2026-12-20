@@ -267,6 +267,15 @@ proofs; their mutations and proof workflow are not part of the queue.
   the PTY was resized to 56x28 (logcat: show at 39.086, resize at 39.249). Fixed in `keyboard-rows`
   (row 69): the view asks, as it is measured, whether that layout holds the grid. Covered by
   `KeyboardTest` and two `KeyboardShiftTest` cases on a real pane.
+- `KeyboardRowsTest.eachTabGetsItsOwnRuleWithTheKeyboardUp` and `aSplitPaneGetsItsOwnRowsWithTheKeyboardUp`
+  lost the keyboard on API 30 only (device-test run 50673635114; both pass on API 34). Not the
+  test's timing: every new pane retires the terminal screen, and the retiring screen hid the
+  keyboard while the new one handed it on. API 34's log shows the hide, then the show
+  (`HIDE_SOFT_INPUT_BY_INSETS_API`, then `SHOW_SOFT_INPUT`): a flicker on every switch. Android 11
+  takes Compose's hide, sent a frame later, after the show, so the keyboard stayed down. Fixed in
+  `keyboard-rows` (row 69): the app root, which knows a switch from a leave (a tab open passes
+  through Home with an open in flight), puts the keyboard away only when the terminal is left.
+  `KeyboardRowsTest.leavingTheTerminalPutsTheKeyboardAway` keeps the leave.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),

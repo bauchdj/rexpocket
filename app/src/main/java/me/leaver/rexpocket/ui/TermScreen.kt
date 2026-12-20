@@ -54,7 +54,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -537,15 +536,6 @@ internal fun TermScreen(
         if (asked.place.terminal) fullScreen = false
         // The key bar is there once the compose input is, whether the keyboard is up or not.
         if (asked.place == GuidePlace.KeyBar) composeOpen = true
-    }
-
-    // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
-    // session list does not come back with a keyboard over it.
-    DisposableEffect(Unit) {
-        onDispose {
-            keyboard?.clearFocus()
-            ime?.hide()
-        }
     }
 
     // One paper for the whole screen, the terminal's: the top bar and the dock float on it, as they

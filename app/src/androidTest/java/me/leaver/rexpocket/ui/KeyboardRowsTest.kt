@@ -622,6 +622,19 @@ class KeyboardRowsTest {
             ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true)
     }
 
+    @Test
+    fun leavingTheTerminalPutsTheKeyboardAway() {
+        raiseTheRealKeyboard()
+        // The app's own Back, as the system sends it once the keyboard is down: the keyboard's own
+        // Back would close it first and prove nothing.
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settled(15_000) {
+            model.terminalUi.value.route == Route.Home &&
+                ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        shot("editor-13-left-terminal")
+    }
+
     private companion object {
         const val SHOTS = "/data/local/tmp/shots"
 
