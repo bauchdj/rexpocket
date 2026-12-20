@@ -3,7 +3,7 @@ name: keyboard-rows
 # The terminal's rows while the screen keyboard is up, on their own and quickly: the unit test of the
 # rule on the JVM, and KeyboardRowsTest and KeyboardShiftTest (a real libghostty pane under the whole
 # app on ScriptedRex) on an x86_64 emulator, with a screenshot of each case. Run by hand:
-#   gh workflow run keyboard-rows.yml --ref <branch>
+#   gh workflow run device-test.yml --ref <ci/keyboard-rows-...>
 # The screenshots (nvim-like screen with the keyboard up, the shell, the real keyboard) are in the
 # run's keyboard-rows-shots artifact; the test reports in keyboard-rows-reports.
 #
@@ -74,6 +74,10 @@ jobs:
               -e 's#jniLibs/arm64-v8a/#jniLibs/x86_64/#' tools/build-ghostty.py > tools/build-ghostty-x86_64.py
           python3 tools/build-ghostty-x86_64.py
           file app/src/main/jniLibs/x86_64/libghostty_jni.so
+
+      # Match device-test's ordering: compile before boot, not beside the fresh emulator.
+      - name: Build the app and test APKs
+        run: ./gradlew --no-daemon $GRADLE_ARGS :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Write the test script
         run: |
