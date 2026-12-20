@@ -249,13 +249,14 @@ class KeyboardTest {
     }
 
     @Test
-    fun `terminal chrome hides only when resize mode is on with a docked software keyboard and key bar`() {
+    fun `a tall window hides chrome only for a docked resizing keyboard`() {
         assertTrue(
             shouldHideTerminalChrome(
                 resizeOnKeyboard = true,
                 imeVisible = true,
                 imeBottomPx = 1000,
                 dock = true,
+                windowHeightDp = 800,
             ),
         )
         assertFalse(
@@ -264,6 +265,7 @@ class KeyboardTest {
                 imeVisible = true,
                 imeBottomPx = 1000,
                 dock = true,
+                windowHeightDp = 800,
             ),
         )
         // IME closing: restore top/pane bars immediately so they do not pop in after the inset settles.
@@ -273,6 +275,7 @@ class KeyboardTest {
                 imeVisible = false,
                 imeBottomPx = 200,
                 dock = true,
+                windowHeightDp = 800,
             ),
         )
         // Zero bottom inset (pre-animation or floating keyboard): do not hide bars.
@@ -282,6 +285,7 @@ class KeyboardTest {
                 imeVisible = true,
                 imeBottomPx = 0,
                 dock = true,
+                windowHeightDp = 800,
             ),
         )
         // Hardware keyboard without key bar: keep top/pane bars visible so controls remain reachable.
@@ -291,8 +295,35 @@ class KeyboardTest {
                 imeVisible = true,
                 imeBottomPx = 1000,
                 dock = false,
+                windowHeightDp = 800,
             ),
         )
+    }
+
+    @Test
+    fun `a short held viewport keeps its header clear until the IME inset is gone`() {
+        for (height in intArrayOf(320, 479, 480, 800)) {
+            assertEquals(
+                height < 480,
+                shouldHideTerminalChrome(
+                    resizeOnKeyboard = false,
+                    imeVisible = true,
+                    imeBottomPx = 1000,
+                    dock = true,
+                    windowHeightDp = height,
+                ),
+            )
+            assertEquals(
+                height < 480,
+                shouldHideTerminalChrome(
+                    resizeOnKeyboard = false,
+                    imeVisible = false,
+                    imeBottomPx = 200,
+                    dock = true,
+                    windowHeightDp = height,
+                ),
+            )
+        }
     }
 
     @Test
