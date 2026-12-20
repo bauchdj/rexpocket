@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only while RexPocket keeps a connection in the background: see NodeService. -->
@@ -7,11 +8,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- No activity: the add-on has nothing to show. RexPocket starts it by binding its service. -->
+    <!-- Nothing goes to an Android cloud backup or to a new phone: the node's key in files/netbird
+         would come back on a second phone (two devices sharing one node). Android 12 and up copy
+         to a new phone even with allowBackup off, hence the extraction rules. -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/addon_name"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        tools:targetApi="31">
         <!--
         Exported only to apps holding the signature permission, which is RexPocket signed with the
         same key. The node is reached through this binding alone: it listens on no port.

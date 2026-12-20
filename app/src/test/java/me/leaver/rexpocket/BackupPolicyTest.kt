@@ -27,24 +27,24 @@ class BackupPolicyTest {
      * unit tests in the module's directory. Not the manifest named in test_config.properties: on CI
      * that one came without the application's backup attributes.
      */
-    private fun applications(): Map<String, org.w3c.dom.Element> {
-        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-        val sets = File("src").listFiles().orEmpty().filter { File(it, "AndroidManifest.xml").isFile }
-        assertTrue("no manifests under ${File("src").absolutePath}", sets.any { it.name == "main" })
+    private fun applications(src: File = File("src")): Map<String, org.w3c.dom.Element> {
+        val sets = src.listFiles().orEmpty().filter { File(it, "AndroidManifest.xml").isFile }
+        assertTrue("no manifests under ${src.absolutePath}", sets.any { it.name == "main" })
         return sets.mapNotNull { set ->
-            val document = factory.newDocumentBuilder().parse(File(set, "AndroidManifest.xml"))
+            val document = parse(File(set, "AndroidManifest.xml"))
             (document.getElementsByTagName("application").item(0) as? org.w3c.dom.Element)?.let { set.name to it }
         }.toMap()
     }
 
-    @Test
-    fun theManifestTurnsBackupOff() {
-        val sets = applications()
+    private fun parse(file: File) =
+        DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(file)
+
+    /** Backup and transfer off in the main manifest, and no build type or flavour sets them otherwise. */
+    private fun assertTurnsBackupOff(sets: Map<String, org.w3c.dom.Element>) {
         val main = sets.getValue("main")
         assertEquals("false", main.getAttributeNS(ANDROID, "allowBackup"))
         assertEquals("false", main.getAttributeNS(ANDROID, "fullBackupContent"))
         assertEquals("@xml/data_extraction_rules", main.getAttributeNS(ANDROID, "dataExtractionRules"))
-        // No build type or flavour sets them otherwise.
         for ((set, application) in sets - "main") {
             for (attribute in listOf("allowBackup", "fullBackupContent", "dataExtractionRules")) {
                 assertFalse("$set sets $attribute", application.hasAttributeNS(ANDROID, attribute))
@@ -53,9 +53,7 @@ class BackupPolicyTest {
     }
 
     /** Android 12 and up copy to a new phone even with backup off: the rules leave out every domain, for both. */
-    @Test
-    fun theExtractionRulesLeaveOutEveryDomain() {
-        val sections = readRules(app.resources.getXml(R.xml.data_extraction_rules))
+    private fun assertLeavesOutEverything(sections: Map<String, List<String>>) {
         assertEquals(setOf("cloud-backup", "device-transfer"), sections.keys)
         for ((section, rules) in sections) {
             assertEquals("$section includes something", emptyList<String>(), rules.filter { it.startsWith("include") })
@@ -63,11 +61,43 @@ class BackupPolicyTest {
         }
     }
 
+    @Test
+    fun theManifestTurnsBackupOff() {
+        assertTurnsBackupOff(applications())
+    }
+
+    @Test
+    fun theExtractionRulesLeaveOutEveryDomain() {
+        assertLeavesOutEverything(readRules(app.resources.getXml(R.xml.data_extraction_rules)))
+    }
+
     /** No full-backup rules file to point the manifest at: a partial list there would let the rest through. */
     @Test
     fun thereIsNoFullBackupRulesFile() {
         assertEquals(0, app.resources.getIdentifier("backup_rules", "xml", app.packageName))
     }
+
+    /**
+     * The Netbird add-on is its own app and holds the node's credentials (files/netbird): the same
+     * policy, read from its sources, as this module's tests cannot load its resources.
+     */
+    @Test
+    fun theAddOnTurnsBackupAndTransferOffToo() {
+        val src = File("../netbirdaddon/src")
+        assertTurnsBackupOff(applications(src))
+        val rules = parse(File(src, "main/res/xml/data_extraction_rules.xml")).documentElement
+        val sections = LinkedHashMap<String, List<String>>()
+        for (section in rules.childElements()) {
+            sections[section.tagName] = section.childElements().map {
+                "${it.tagName} ${it.getAttribute("domain")} ${it.getAttribute("path")}"
+            }
+        }
+        assertLeavesOutEverything(sections)
+        assertFalse("the add-on has a full-backup rules file", File(src, "main/res/xml/backup_rules.xml").exists())
+    }
+
+    private fun org.w3c.dom.Element.childElements(): List<org.w3c.dom.Element> =
+        (0 until childNodes.length).mapNotNull { childNodes.item(it) as? org.w3c.dom.Element }
 
     /** Each section of the rules, with its rules as `exclude <domain> <path>` or `include <domain> <path>`. */
     private fun readRules(parser: XmlResourceParser): Map<String, List<String>> {
