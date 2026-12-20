@@ -107,7 +107,8 @@ class TailnetBoxTest {
     fun theStateReachesTheStatusAndThePeerMap(): Unit = runBlocking {
         val box = FakeBox()
         box.start(TailscaleConfig("", "pixel"))
-        assertEquals("", box.status.value.backendState)
+        // The node's first word is read off its thread right after the start: Starting.
+        withTimeout(5_000) { box.status.first { it.backendState == "Starting" } }
         assertFalse(box.knows("my-mac.tail1234.ts.net"))
 
         box.node.state = """{"backendState":"Running","tailnet":"example.com","peers":[
