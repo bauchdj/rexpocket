@@ -28,6 +28,15 @@ internal fun rememberHardwareKeyboard(): Boolean {
 internal fun keyBarShown(hardwareKeyboard: Boolean, always: Boolean): Boolean = always || !hardwareKeyboard
 
 /**
+ * Whether the pane's grid follows the screen keyboard's height instead of staying at the full one:
+ * the pane's own switch ([resizeOnKeyboard]), or a program on the alternate screen
+ * ([alternateScreen]) - nvim, htop, less - which fills every row of its grid and keeps no history,
+ * so the rows a held grid would hide behind the keyboard, or off the top, cannot be scrolled back to.
+ */
+internal fun terminalResizesForKeyboard(resizeOnKeyboard: Boolean, alternateScreen: Boolean): Boolean =
+    resizeOnKeyboard || alternateScreen
+
+/**
  * Whether transient bottom chrome (the software keyboard, its animation insets, Compose Input, or
  * the key bar expanding/collapsing) is active and must hold the PTY grid steady. When
  * [resizeOnKeyboard] is enabled for the pane, a settled docked keyboard resizes the grid instead of

@@ -98,6 +98,8 @@ internal fun TerminalPane(
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     /** Reported when the lowest visible row with content or the cell height changes. */
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
+    /** Reported when the program takes the alternate screen or leaves it, and with the first frame. */
+    onAlternateScreen: (Boolean) -> Unit = {},
     /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
     canReadClipboard: () -> Boolean = { false },
     onError: (Exception) -> Unit = {},
@@ -117,6 +119,7 @@ internal fun TerminalPane(
     val currentResize = rememberUpdatedState(onResize)
     val currentSwipe = rememberUpdatedState(onSwipe)
     val currentContentBounds = rememberUpdatedState(onContentBounds)
+    val currentAlternate = rememberUpdatedState(onAlternateScreen)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
     val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
@@ -200,6 +203,7 @@ internal fun TerminalPane(
             view.onContentBoundsChanged = { bottomRow, cellHeightPx ->
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
+            view.onAlternateScreenChanged = { currentAlternate.value(it) }
             view.onScrolledBack = { scrolledBack.value = it }
             view.onScrollActivity = { scrollTick.value++ }
         }

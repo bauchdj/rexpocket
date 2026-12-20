@@ -347,13 +347,18 @@ internal fun TermScreen(
     val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
     keyBarTransition.targetState = showKeyBar
     val imeBottomPx = WindowInsets.ime.getBottom(density)
+    // A program on the alternate screen (nvim, htop, less) fills every row of its grid and has no
+    // history to scroll to, so a grid held at the full height with the keyboard over it hides the
+    // program's first rows - the line being typed into among them. It resizes with the keyboard
+    // whatever the pane's switch says; the switch is for the programs that can do without the rows.
+    var alternateScreen by remember(shown) { mutableStateOf(false) }
     val freezeGrid = shouldFreezeTerminalGrid(
         imeVisible = imeUp,
         imeBottomPx = imeBottomPx,
         composeOpen = composeOpen,
         keyBarAnimating = !keyBarTransition.isIdle,
         keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
-        resizeOnKeyboard = resizeTerminalOnKeyboard,
+        resizeOnKeyboard = terminalResizesForKeyboard(resizeTerminalOnKeyboard, alternateScreen),
     )
     // The header and the pane row only step aside while the docked software keyboard is up and the
     // pane resizes with it: a pane left at its own height (or without a key bar) keeps its chrome.
@@ -408,6 +413,7 @@ internal fun TermScreen(
                         autocorrect = autocorrect,
                         keyboardDoubleTap = keyboardDoubleTap,
                         freezeGrid = freezeGrid,
+                        onAlternateScreen = { alternateScreen = it },
                         // A horizontal swipe on the pane moves to the pane beside it, as the dots
                         // under it say there is one.
                         onSwipe = { forward ->

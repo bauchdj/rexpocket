@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.terminal.viewportHiddenTopPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -291,6 +292,56 @@ class KeyboardTest {
                 imeBottomPx = 1000,
                 dock = false,
             ),
+        )
+    }
+
+    @Test
+    fun `a program on the alternate screen resizes with the keyboard, a shell follows the pane's switch`() {
+        assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = false, alternateScreen = true))
+        assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = true, alternateScreen = true))
+        assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = true, alternateScreen = false))
+        assertFalse(terminalResizesForKeyboard(resizeOnKeyboard = false, alternateScreen = false))
+    }
+
+    @Test
+    fun `with the keyboard up nvim gets the rows on screen and its first line is not hidden`() {
+        // A 2400 px pane of 60 px rows, nvim drawing all 40 of them with its cursor on the first
+        // line, and a keyboard covering the bottom 1000 px.
+        val cell = 60f
+        val paneHeight = 2400
+        val ime = 1000
+        val viewport = paneHeight - ime
+
+        fun gridRows(alternateScreen: Boolean): Int {
+            val frozen = shouldFreezeTerminalGrid(
+                imeVisible = true,
+                imeBottomPx = ime,
+                composeOpen = false,
+                keyBarAnimating = false,
+                keyBarTemporary = false,
+                resizeOnKeyboard = terminalResizesForKeyboard(resizeOnKeyboard = false, alternateScreen = alternateScreen),
+            )
+            // A frozen grid keeps the rows of the pane at its full height; a free one is fitted to the view.
+            return if (frozen) (paneHeight / cell).toInt() else (viewport / cell).toInt()
+        }
+
+        // On the alternate screen the rows sent to the pty are the rows on screen, so nothing is hidden.
+        val rows = gridRows(alternateScreen = true)
+        assertEquals(23, rows)
+        assertTrue(rows * cell <= viewport)
+        assertEquals(
+            0f,
+            viewportHiddenTopPx(frameRows = rows, contentBottomRow = rows - 1, cellHeightPx = cell, viewportHeightPx = viewport),
+            0.01f,
+        )
+
+        // Held at the full grid, as before, its first 16 rows were taken off the top: the cursor's among them.
+        val held = gridRows(alternateScreen = false)
+        assertEquals(40, held)
+        assertEquals(
+            1000f,
+            viewportHiddenTopPx(frameRows = held, contentBottomRow = held - 1, cellHeightPx = cell, viewportHeightPx = viewport),
+            0.01f,
         )
     }
 }
