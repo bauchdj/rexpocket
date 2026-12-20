@@ -56,8 +56,10 @@ sends with the window, so a pane that spans two rows is drawn that way.
   near the top stays put and a program in it is never redrawn for the keyboard coming or going -
   **but a full-screen program on the alternate screen (nvim, htop, less) is given the rows the keyboard leaves**,
   since it fills every row and has no history to scroll the hidden ones back from. A shell resumed
-  from an editor keeps that last grid while the keyboard stays up; hiding it restores the whole pane -
-  and **a keyboard on the desk takes the dock
+  from an editor keeps that last grid while the keyboard stays up; hiding it restores the whole pane.
+  Keyboard focus is not handed back to the pane merely because its window rotates or loses focus;
+  explicitly hiding the screen keyboard hands typing back to a connected hardware keyboard.
+  **A keyboard on the desk takes the dock
   away**, since it has every key on it. Paste and attach stay in the menu.
 - **Links.** Long-press a link a program printed, or one it set as a hyperlink, to open, copy or
   share it.

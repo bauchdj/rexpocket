@@ -1,7 +1,6 @@
 package me.leaver.rexpocket.ui
 
 import android.os.SystemClock
-import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -302,13 +301,11 @@ internal fun TermScreen(
             return
         }
         val target = keyboard ?: return
-        val imm = context.getSystemService(InputMethodManager::class.java)
         // Whether the keyboard is up, not whether the pane has focus: the IME can be showing while
         // focus sits in its own window, and then the same key must put it away.
         val showing = ViewCompat.getRootWindowInsets(target)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (showing) {
-            imm?.hideSoftInputFromWindow(target.windowToken, 0)
-            target.clearFocus()
+            target.hideIme()
         } else {
             target.showIme()
         }
