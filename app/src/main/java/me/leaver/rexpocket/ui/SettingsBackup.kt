@@ -233,6 +233,8 @@ class SettingsBackupper(
     private val hostList: HostImporter,
     /** The background mode switch, read now: it lives outside the store. */
     private val backgroundMode: () -> Boolean,
+    /** What this phone says of each of a file's identities: in use, already held, or not supported here. */
+    private val planRestore: suspend (List<TailnetIdentity>) -> List<PlannedIdentity> = { planIdentityRestore(Connections.of(app), it) },
 ) {
     private val _step = MutableStateFlow<BackupStep?>(null)
     val step: StateFlow<BackupStep?> = _step
@@ -506,7 +508,9 @@ class SettingsBackupper(
                 }
             }
             val saved = if (opened is OpenedSecrets.Opened) withContext(Dispatchers.IO) { store.listWithSecrets() }.associateBy { it.id } else emptyMap()
-            // The preview as it is now, after every wait: closed, or another file, and this answer is not for it.
+            // What this phone says of each identity now: in use, already held, or not supported here.
+            val plan = (opened as? OpenedSecrets.Opened)?.let { planRestore(it.tailnets) }.orEmpty()
+            // The preview as it is now, after every wait (nothing below waits): closed, or another file, and this answer is not for it.
             val now = (_step.value as? BackupStep.Preview)?.takeIf { it.backup == preview.backup } ?: return@launch
             // The saved hosts that already sign in with something else: offered for overwriting, none ticked.
             val overwritable = (opened as? OpenedSecrets.Opened)?.let { o ->
@@ -515,8 +519,6 @@ class SettingsBackupper(
                     h != null && h.sshPassword == secret.password.orEmpty() && h.sshPrivateKey == secret.privateKey.orEmpty() && h.sshPassphrase == secret.passphrase.orEmpty()
                 }.map { OverwriteKey(it.existing!!.id, it.imported.name) }
             }.orEmpty()
-            // What this phone says of each identity now: in use, already held, or not supported here.
-            val plan = (opened as? OpenedSecrets.Opened)?.let { planIdentityRestore(Connections.of(app), it.tailnets) }.orEmpty()
             _step.value = when (opened) {
                 null -> now.copy(secrets = BackupSecrets.Locked(sealed.hosts, sealed.tailnets, wrong = true))
                 is OpenedSecrets.Opened -> now.copy(
