@@ -1,15 +1,31 @@
 name: upgrade-test
 
 # The in-place upgrade from a published release to a newer build, on an emulator: the old APK is
-# installed and given a host, the new one is installed over it, and the host must still be there.
+# installed and seeded through its own screens, the new one is installed over it, and what was
+# seeded must still be there and work (tools/ci/upgrade-test.sh):
+#   - a host saved from a rexpocket://add link: still listed;
+#   - an SSH host signing in with a private key, against an sshd on the runner
+#     (tools/ci/upgrade/sshd-up.sh): the old build trusts and pins the host key and signs in; the
+#     new build signs in again with the saved key (a new "Accepted publickey" in sshd's log) and
+#     does not ask to trust the host key again;
+#   - a Netbird identity (the netbird-x86_64 job), against the self-hosted control plane of
+#     tools/ci/netbird-e2e (tools/ci/upgrade/netbird-up.sh, with a dnsmasq the emulator uses to
+#     find netbird.e2e): the old build joins with a setup key; the new build brings the same peer
+#     (same id and IP) back online, with no new registration and no setup key asked for;
+#   - and the new build does not crash.
+# Screenshots of every stage are uploaded as upgrade-shots-<job>.
 #
-# Both APKs come already signed: the old one from the release, the new one from an android-apk run
-# (its `rexpocket-apks` artifact, signed there with the permanent key). This workflow builds nothing
-# and holds no signing secret. Dispatch only:
+# The rexpocket.apk and rexpocket-netbird.apk jobs install the APKs people have: the old one from
+# the release, the new one from an android-apk run (its `rexpocket-apks` artifact, signed there with
+# the permanent key), so they also check the signer and the versionCode. They build nothing and hold
+# no signing secret. Those APKs carry arm64 native code only: the x86_64 image's ARM translation
+# runs libghostty, but stops the Go Netbird node with SIGILL (run 50567915713; see device-test.yml),
+# and GitHub's arm64 runners have no KVM for an arm64 emulator. So the Netbird identity is checked
+# by the netbird-x86_64 job, which builds rexpocket-netbird.apk for x86_64 from the old release's
+# tag and from this ref (tools/ci/upgrade/build-x86_64.sh, both with the runner's debug key).
+#
+# Dispatch only:
 #   gh workflow run upgrade-test.yml -R bauchdj/rexpocket --ref <branch> -f apk_run=<android-apk run id>
-#
-# The APKs carry arm64 native code only; the x86_64 image's ARM translation runs the app's start
-# (libghostty), which is all this needs: no tailnet node is started.
 on:
   workflow_dispatch:
     inputs:
@@ -34,17 +50,25 @@ concurrency:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    name: upgrade (${{ matrix.apk }})
+    timeout-minutes: 120
+    name: upgrade (${{ matrix.job }})
     strategy:
       fail-fast: false
       matrix:
-        apk: [rexpocket.apk, rexpocket-netbird.apk]
+        include:
+          - { job: rexpocket.apk, apk: rexpocket.apk, source: release }
+          - { job: rexpocket-netbird.apk, apk: rexpocket-netbird.apk, source: release }
+          - { job: netbird-x86_64, apk: rexpocket-netbird.apk, source: build }
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      NDK_VERSION: "27.2.12479018"
+      GOTOOLCHAIN: auto
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Fetch the old and the new APK
+        if: matrix.source == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -52,6 +76,52 @@ jobs:
           gh release download "${{ inputs.old_tag }}" -R "$GITHUB_REPOSITORY" -p "${{ matrix.apk }}" -D "$RUNNER_TEMP/old"
           gh run download "${{ inputs.apk_run }}" -R "$GITHUB_REPOSITORY" -n rexpocket-apks -D "$RUNNER_TEMP/new"
           ls -l "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+
+      - name: Checkout the old release's source
+        if: matrix.source == 'build'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.old_tag }}
+          path: old-src
+
+      # Ghostty's build reads `git describe` from the tree it sits in (old-src/native/.build/cache),
+      # takes the release tag for a Ghostty release and stops: "tagged releases must be in vX.Y.Z
+      # format" (run 50568766918). The tag goes from this checkout only; HEAD stays its commit.
+      - name: Untag the old release's checkout
+        if: matrix.source == 'build'
+        run: git -C old-src tag -d "${{ inputs.old_tag }}"
+
+      - name: Set up JDK 17
+        if: matrix.source == 'build'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        if: matrix.source == 'build'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Set up Gradle
+        if: matrix.source == 'build'
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install platform 36, build-tools 36.1.0 & NDK
+        if: matrix.source == 'build'
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.1.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build the old and the new rexpocket-netbird.apk for x86_64
+        if: matrix.source == 'build'
+        run: |
+          tools/ci/upgrade/build-x86_64.sh old-src 1172 "${{ inputs.old_tag }}-x86_64" "$RUNNER_TEMP/old/${{ matrix.apk }}"
+          tools/ci/upgrade/build-x86_64.sh . "$((100000 + ${{ github.run_number }}))" "upgrade-check-${{ github.run_number }}" "$RUNNER_TEMP/new/${{ matrix.apk }}"
 
       - name: Same package, same signer, higher versionCode
         run: |
@@ -65,6 +135,13 @@ jobs:
           [ "$old_cert" = "$new_cert" ] || { echo "::error::the new APK is signed with another key; Android would refuse the update"; exit 1; }
           code() { "$bt/aapt2" dump badging "$1" | head -1 | sed -E "s/.*versionCode='([0-9]+)'.*/\1/"; }
           [ "$(code "$RUNNER_TEMP/new/${{ matrix.apk }}")" -gt "$(code "$RUNNER_TEMP/old/${{ matrix.apk }}")" ] || { echo "::error::the new versionCode is not higher"; exit 1; }
+
+      - name: SSH server for the key host
+        run: tools/ci/upgrade/sshd-up.sh "$RUNNER_TEMP/sshd"
+
+      - name: Netbird control plane and DNS for the emulator
+        if: matrix.source == 'build'
+        run: tools/ci/upgrade/netbird-up.sh "$RUNNER_TEMP/netbird"
 
       - name: Allow KVM for the emulator
         run: |
@@ -80,13 +157,30 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: sh tools/ci/upgrade-test.sh "$RUNNER_TEMP/old/${{ matrix.apk }}" "$RUNNER_TEMP/new/${{ matrix.apk }}" "$RUNNER_TEMP/shots"
+          # EMU_DNS (netbird-up.sh): -dns-server <the runner's dnsmasq>, empty for the other jobs.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ env.EMU_DNS }}
+          script: SSHD_DIR="$RUNNER_TEMP/sshd" bash tools/ci/upgrade-test.sh "$RUNNER_TEMP/old/${{ matrix.apk }}" "$RUNNER_TEMP/new/${{ matrix.apk }}" "$RUNNER_TEMP/shots"
+
+      - name: Server logs
+        if: failure()
+        run: |
+          echo "::group::sshd"; cat "$RUNNER_TEMP/sshd/sshd.log" || true; echo "::endgroup::"
+          if [ -n "${NB_URL:-}" ]; then
+            echo "::group::dnsmasq"; tail -200 "$RUNNER_TEMP/netbird/dnsmasq.log" || true; echo "::endgroup::"
+            echo "::group::netbird peers"
+            curl -fsS --noproxy '*' -H "Authorization: Token $NB_PAT" "$NB_URL/api/peers" | jq '[.[] | {id, name, hostname, dns_label, ip, connected, last_seen}]' || true
+            echo "::endgroup::"
+            echo "::group::netbird server"; docker compose -f tools/ci/netbird-e2e/compose.yaml logs --no-color server | tail -300 || true; echo "::endgroup::"
+          fi
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: upgrade-shots-${{ matrix.apk }}
+          name: upgrade-shots-${{ matrix.job }}
           path: ${{ runner.temp }}/shots/
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Tear down the Netbird control plane
+        if: always() && matrix.source == 'build'
+        run: docker compose -f tools/ci/netbird-e2e/compose.yaml down -v --remove-orphans || true
