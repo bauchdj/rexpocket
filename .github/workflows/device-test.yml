@@ -92,6 +92,9 @@ jobs:
           adb shell dumpsys dropbox --print system_app_anr > out/system-anr-before.txt
           status=0
           for class in me.leaver.rexpocket.ui.KeyboardShiftTest me.leaver.rexpocket.ui.KeyboardRowsTest; do
+            # The Google image's first-boot launcher can own an ANR dialog before our app opens.
+            # Stop that system package only; an app ANR must still fail the test.
+            adb shell am force-stop com.google.android.apps.nexuslauncher || exit 1
             adb logcat -c || true
             adb shell am instrument -w -e class "$class" $PKG.test/androidx.test.runner.AndroidJUnitRunner | tee "out/$class.txt"
             if grep -q '^OK (' "out/$class.txt"; then echo "RESULT $class: passed"; else echo "RESULT $class: FAILED"; status=1; fi
