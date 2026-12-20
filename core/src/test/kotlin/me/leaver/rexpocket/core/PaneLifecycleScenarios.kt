@@ -6,7 +6,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /**
@@ -215,12 +214,6 @@ abstract class PaneLifecycleScenarios {
 
 class ScriptedRexLifecycleTest : PaneLifecycleScenarios() {
     override fun rex(): RexUnderTest = FakeRexUnderTest()
-
-    // A real Rex passes this (rex-real runs it); ScriptedRex, as the ported device tests extended
-    // it, never gives the phone the tab it makes after the desk closed the shown one.
-    @Ignore("ScriptedRex does not give the phone the tab it makes after the desk closes the shown one; real Rex does (rex-real)")
-    @Test
-    override fun theDeskClosesTheShownTabAndThePhoneMakesANewTab() = super.theDeskClosesTheShownTabAndThePhoneMakesANewTab()
 
     /** The phone's reconnect ends no client: Rex keeps it, and with it the pane, for the hello that resumes it. */
     @Test
