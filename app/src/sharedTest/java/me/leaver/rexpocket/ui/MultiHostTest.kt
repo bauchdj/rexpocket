@@ -141,13 +141,19 @@ class MultiHostTest {
         }
         compose.assertStaysHome(m, ms = 500)
         assertTrue(live(m, mac))
-        // Once Rex answers, Retry now brings the host up. The line can be gone for a moment when it
-        // is clicked (CI run 50566419439 found no node right after one was found), so it is clicked
-        // when it is there, until the host is live.
+        // Retry now is clicked once, while Rex still refuses, and a failed click fails the test: the
+        // host coming up on its own backoff would otherwise pass for Retry working. The click must
+        // reach Rex as a new attempt; once Rex answers, the host is live.
+        val attempts = { linux.rex.calls.count { it.startsWith("session.bootstrap") } }
+        val before = attempts()
+        retry()[0].performClick()
+        compose.awaitThat {
+            compose.mainClock.advanceTimeBy(500)
+            attempts() > before
+        }
         linux.rex.allow("session.bootstrap")
         compose.awaitThat {
             compose.mainClock.advanceTimeBy(500)
-            if (!live(m, linux) && retry().fetchSemanticsNodes().isNotEmpty()) runCatching { retry()[0].performClick() }
             live(m, linux)
         }
         assertTrue(live(m, mac))
