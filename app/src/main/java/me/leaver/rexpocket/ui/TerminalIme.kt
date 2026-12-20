@@ -74,7 +74,8 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     fun showIme() {
         requestedUntil = SystemClock.uptimeMillis() + IME_REQUEST_TIMEOUT_MS
         requestFocus()
-        raise()
+        // Let Android serve the newly focused editor before asking its IME to show.
+        post(::raise)
     }
 
     /** Puts the keyboard away again, and with it any request [showIme] still has pending. */
@@ -82,6 +83,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         requestedUntil = 0L
         context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
         clearFocus()
+        if (pane?.hardwareKeys == true) pane?.requestFocus()
     }
 
     /** Whether the screen keyboard is up over this window right now. */
@@ -121,12 +123,14 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-        if (gainFocus) {
-            raise()
-        } else if (pane != null) {
+        if (!gainFocus && pane != null) {
             finishInput()
-            if (pane?.hardwareKeys == true) pane?.requestFocus()
         }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && isFocused) post(::raise)
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
