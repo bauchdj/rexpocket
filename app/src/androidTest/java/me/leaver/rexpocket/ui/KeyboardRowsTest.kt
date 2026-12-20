@@ -310,18 +310,19 @@ class KeyboardRowsTest {
     }
 
     @Test
-    fun leavingTheEditorGivesTheShellItsWholePaneBack() {
+    fun leavingTheEditorKeepsItsGridUntilTheKeyboardHides() {
         val full = openEditor()
         keyboard(up = true)
         assertEditorFitsAboveKeyboard()
+        val editorRows = frame().rows
         send("\u001b[?1049l\r\n% ".toByteArray())
         settled { !frame().alternateScreen }
-        try {
-            compose.awaitThat(10_000) { ptyRows() == full }
-        } catch (e: AssertionError) {
-            throw AssertionError("the pty did not get the whole pane back: ${describe()}", e)
-        }
+        assertEquals("the shell inherits the editor's last PTY grid", editorRows, ptyRows())
+        assertEquals("and its visible local grid", editorRows, frame().rows)
+        assertEquals("the shell fits the keyboard viewport", geometry().visibleRows, frame().rows)
         shot("shell-after-editor")
+        keyboard(up = false)
+        settled { ptyRows() == full && frame().rows == full }
         assertEquals("the grid is whole again (${describe()})", full, frame().rows)
     }
 
