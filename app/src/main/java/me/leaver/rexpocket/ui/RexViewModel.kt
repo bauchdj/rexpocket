@@ -896,6 +896,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         filter = homeFilter.value,
         activity = activityPrefs.value,
         background = background.value,
+        quickReplies = quickReplies.value.items,
+        templates = launchTemplates.value,
         terminalFont = terminalFont.value.selected,
         keyBarAlways = keyBar.value,
         ctrlC = keyBarCtrlC.value,
@@ -919,6 +921,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             setActivityPrefs(ActivityPrefs(w.activityBySession ?: now.bySession, w.activityIncludeIdle ?: now.includeIdle))
         }
         w.background.forEach { (id, b) -> connections.setBackground(id, b) }
+        w.quickReplies?.let { setQuickReplies(QuickReplies(it)) }
+        w.templates.forEach { (id, list) -> setLaunchTemplates(id, list) }
         w.keyBarAlways?.let(::setKeyBar)
         w.ctrlC?.let(::setKeyBarCtrlC)
         w.keyArrangement?.let(::setKeyArrangement)
@@ -930,6 +934,18 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
             val lock = next.lock && AppLockGate.deviceSecure(getApplication())
             if (next.lock && !lock) toast(getApplication(), getApplication<Application>().getString(R.string.security_backup_lock_not_on))
             setSecurity(next.copy(lock = lock))
+        }
+        w.tailnetJoin?.let { j ->
+            if (j.join) {
+                // Its identity was put back: the node comes up as itself, with no setup key or sign-in.
+                joinTailnet(j.backend, j.hostname, managementUrl = j.managementUrl)
+            } else {
+                // Only the join flow's pre-fill: the person gives the key or signs in.
+                store.setTailscale(
+                    tailscale.value.copy(hostname = j.hostname.trim(), backend = j.backend, managementUrl = j.managementUrl.trim()),
+                )
+                tailscale.value = connections.storedTailscale()
+            }
         }
         val on = w.backgroundMode ?: return true
         if (on == Alerts.enabled.value) return true

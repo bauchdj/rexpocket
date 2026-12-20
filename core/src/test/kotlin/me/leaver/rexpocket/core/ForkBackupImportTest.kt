@@ -9,10 +9,11 @@ import java.util.Base64
 
 /**
  * A backup written by the fork build that first made `rexpocket-settings/1` holds more than this
- * build has settings for. It still imports: what this build has a setting for is restored as the
- * fork meant it, and what it lacks (tailnet accounts, tiles, launch templates, quick replies,
- * other addresses, per-host alert kinds, folded hosts) is read, ignored, and named in
- * [SettingsBackup.notRestored]. Its sealed tailnet identities are restored.
+ * build has settings for. It still imports: what this build has a setting for - quick replies,
+ * launch templates, tailnet accounts and their join setup, tiles, each host's other addresses,
+ * Try other addresses and account - is restored as the fork meant it, and what it lacks (per-host
+ * alert kinds, folded hosts) is read, ignored, and named in [SettingsBackup.notRestored]. Its sealed
+ * tailnet identities are restored.
  */
 class ForkBackupImportTest {
     private val fp = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
@@ -69,8 +70,18 @@ class ForkBackupImportTest {
                 ),
             )
             .put("quickReplies", JSONArray().put("yes").put("/compact"))
-            .put("tailnets", JSONArray().put(JSONObject().put("backend", "tailscale").put("name", "Work").put("first", true).put("policy", JSONObject())))
-            .put("tiles", JSONArray().put(JSONObject().put("slot", 1).put("host", "agents").put("action", "open")))
+            .put(
+                "tailnets",
+                JSONObject().put(
+                    "accounts",
+                    JSONArray().put(
+                        JSONObject().put("backend", "tailscale").put("name", "Work").put("first", true)
+                            .put("use", "needed").put("stopAfterMs", JSONObject.NULL).put("keep", "always").put("notify", false)
+                            .put("setup", JSONObject().put("hostname", "pixel").put("joined", true)),
+                    ),
+                ),
+            )
+            .put("tiles", JSONArray().put(JSONObject().put("slot", 1).put("host", "agents")).put(JSONObject().put("slot", 2).put("tailnet", "tailscale")))
             .put("templates", JSONArray().put(JSONObject().put("host", "agents").put("name", "api").put("directory", "~/src/api").put("command", "claude")))
         if (sealed) {
             val plain = JSONObject()
@@ -145,13 +156,54 @@ class ForkBackupImportTest {
 
     @Test
     fun whatThisBuildLacksIsNamedNotLost() {
+        assertEquals(listOf(NotRestored.HostAlerts, NotRestored.HomeFolds), parsed(forkFile()).notRestored)
+    }
+
+    @Test
+    fun everyPartTheForkWroteIsInTheParsedBackup() {
+        val b = parsed(forkFile())
+        assertEquals(listOf("yes", "/compact"), b.quickReplies)
+        assertEquals(listOf("agents"), b.templates.keys.toList())
         assertEquals(
-            listOf(
-                NotRestored.QuickReplies, NotRestored.Templates, NotRestored.Tailnets, NotRestored.Tiles,
-                NotRestored.HostRoutes, NotRestored.HostAlerts, NotRestored.HomeFolds,
-            ),
-            parsed(forkFile()).notRestored,
+            listOf(Triple("api", "~/src/api", "claude")),
+            b.templates.getValue("agents").map { Triple(it.name, it.directory, it.command) },
         )
+        val account = TailnetChoices(
+            "tailscale", "Work", first = true,
+            TailnetPolicy(TailnetUse.WhenNeeded, lingerMs = null, keep = BackgroundKeep.Always, notify = false),
+            TailnetSetup("pixel", "", joined = true),
+        )
+        assertEquals(listOf(account), b.tailnets)
+        assertEquals(listOf(TileBinding(1, host = "agents"), TileBinding(2, tailnet = "tailscale")), b.tiles)
+        val agents = b.hosts.single { it.name == "agents" }
+        assertEquals(listOf(ImportAddress("me", "100.92.1.2", 22, true), ImportAddress("me", "agents.local", 2222, true)), agents.fallbacks)
+        assertEquals(false, agents.tryOthers)
+        assertEquals("Work", b.hosts.single { it.name == "studio" }.tailnetAccount)
+    }
+
+    @Test
+    fun aBackupWithEveryPartWrittenHereParsesBackEqual() {
+        val b = parsed(forkFile())
+        val snapshot = SettingsSnapshot(
+            hosts = b.hosts.map {
+                ExportedHost(it.name, it.address, it.fingerprint, it.keyComment, it.fallbacks, it.tryOthers ?: true, it.tailnetAccount)
+            },
+            quickReplies = b.quickReplies,
+            templates = b.templates,
+            tailnets = b.tailnets,
+            tiles = b.tiles,
+        )
+        val back = parsed(SettingsFormat.write(snapshot).text)
+        assertEquals(b.quickReplies, back.quickReplies)
+        assertEquals(b.tailnets, back.tailnets)
+        assertEquals(b.tiles, back.tiles)
+        assertEquals(
+            b.templates.mapValues { (_, l) -> l.map { Triple(it.name, it.directory, it.command) } },
+            back.templates.mapValues { (_, l) -> l.map { Triple(it.name, it.directory, it.command) } },
+        )
+        assertEquals(b.hosts.map { it.name to it.fallbacks }, back.hosts.map { it.name to it.fallbacks })
+        assertEquals(b.hosts.map { it.name to it.tailnetAccount }, back.hosts.map { it.name to it.tailnetAccount })
+        assertEquals(false, back.hosts.single { it.name == "agents" }.tryOthers)
     }
 
     @Test
@@ -160,7 +212,7 @@ class ForkBackupImportTest {
         assertEquals(1, b.secrets!!.hosts)
         assertEquals(1, b.secrets!!.tailnets)
         // The identity is restored, so the file does not name it as left behind.
-        assertEquals(listOf(NotRestored.QuickReplies, NotRestored.Templates, NotRestored.Tailnets, NotRestored.Tiles, NotRestored.HostRoutes, NotRestored.HostAlerts, NotRestored.HomeFolds), b.notRestored)
+        assertEquals(listOf(NotRestored.HostAlerts, NotRestored.HomeFolds), b.notRestored)
         val opened = SettingsFormat.open(b, b.secrets!!, "correct horse battery") as OpenedSecrets.Opened
         assertEquals(key.privateKey, opened.hosts.getValue("agents").privateKey)
         assertEquals(listOf(TailnetIdentity("tailscale", "Work", true, forkIdentity)), opened.tailnets)

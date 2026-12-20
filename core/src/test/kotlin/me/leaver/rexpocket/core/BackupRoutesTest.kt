@@ -60,6 +60,8 @@ class BackupRoutesTest {
         assertEquals(listOf("agents"), parsed.hosts.map { it.name })
         assertEquals(null, parsed.secrets)
         assertTrue(parsed.notRestored.isEmpty())
+        assertEquals(null, parsed.tailnets)
+        assertEquals(null, parsed.quickReplies)
     }
 
     @Test

@@ -101,6 +101,53 @@ class BackupPartsTest {
         assertEquals(emptyList<SettingChange>(), settingChanges(b, CurrentSettings(), ImportPlan(emptyList())))
     }
 
+    private val multi = ExportedHost(
+        "agents", ImportAddress("me", "agents.example.com", 22, true), null, null,
+        fallbacks = listOf(ImportAddress("me", "100.92.1.2", 22, true), ImportAddress("me", "agents.local", 2222, true)),
+        tryOthers = false,
+    )
+    private val onTailnet = ExportedHost(
+        "studio", ImportAddress(null, "studio.example.ts.net", 443, plaintext = false), null, null,
+        fallbacks = listOf(ImportAddress(null, "100.100.1.2", 7297, plaintext = true)), tailnetAccount = "Work",
+    )
+
+    @Test
+    fun eachHostKeepsAllItsOtherAddressesInOrderTryOthersAndItsAccount() {
+        val b = parsed(SettingsFormat.write(SettingsSnapshot(hosts = listOf(multi, onTailnet))).text)
+        val agents = b.hosts.single { it.name == "agents" }
+        assertEquals(multi.fallbacks, agents.fallbacks)
+        assertEquals(false, agents.tryOthers)
+        assertNull(agents.tailnetAccount)
+        val studio = b.hosts.single { it.name == "studio" }
+        assertEquals(onTailnet.fallbacks.map { it.toString() }, studio.fallbacks.map { it.toString() })
+        assertEquals(true, studio.tryOthers)
+        assertEquals("Work", studio.tailnetAccount)
+
+        // The phone that wrote it sees every host as it is.
+        val phone = listOf(
+            KnownHost("1", "agents", multi.address, null, true, multi.fallbacks, tryOthers = false),
+            KnownHost("2", "studio", onTailnet.address, null, true, onTailnet.fallbacks, tailnetAccount = "work"),
+        )
+        val plan = (ImportPlan.of(HostImportParse.Parsed(b.hosts), phone) as HostImportPlan.Planned).plan
+        assertEquals(listOf(ImportStatus.Unchanged, ImportStatus.Unchanged), plan.hosts.map { it.status })
+
+        // A phone whose agents has the addresses the other way round and tries them, and whose studio follows the active account.
+        val other = listOf(
+            KnownHost("1", "agents", multi.address, null, true, multi.fallbacks.reversed(), tryOthers = true),
+            KnownHost("2", "studio", onTailnet.address, null, true, onTailnet.fallbacks),
+        )
+        val changed = (ImportPlan.of(HostImportParse.Parsed(b.hosts), other) as HostImportPlan.Planned).plan
+        assertEquals(listOf(ImportField.Fallbacks, ImportField.TryOthers), changed.hosts[0].changes.map { it.field })
+        assertEquals(listOf(ImportField.TailnetAccount), changed.hosts[1].changes.map { it.field })
+        assertEquals("Work", changed.hosts[1].changes.single().new)
+    }
+
+    @Test
+    fun aHostWithOtherAddressesIsNoLongerReportedAsLeftBehind() {
+        val b = parsed(SettingsFormat.write(SettingsSnapshot(hosts = listOf(multi, onTailnet))).text)
+        assertTrue(b.notRestored.isEmpty())
+    }
+
     /** A backup as an early build wrote it: no key bar, gestures or Security, and hosts with `uri` alone. */
     @Test
     fun aBackupFromBeforeThePartsStillLoads() {

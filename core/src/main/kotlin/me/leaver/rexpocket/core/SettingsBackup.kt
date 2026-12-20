@@ -9,15 +9,15 @@ import org.json.JSONTokener
  * Settings › Backup: the phone's settings as one `rexpocket-settings/1` file, and that file read
  * back onto a phone. The hosts in it are a `rexpocket-hosts/1` list and go through Import hosts'
  * own plan and trust rules ([ImportPlan]); everything else is a preference, each shown as old → new
- * before anything changes. SSH passwords and keys, and each tailnet account's node identity (so it
- * comes back as the same node), go in only when the person asks, sealed with their passphrase
- * ([BackupCrypto]).
+ * before anything changes. A tailnet's setup (name, management server) goes in; its sign-in and node
+ * key never do. SSH passwords and keys, and each tailnet account's node identity (so it comes back
+ * as the same node), go in only when the person asks, sealed with their passphrase ([BackupCrypto]).
  *
  * The format is shared with other builds of RexPocket, which may have settings this one has not
- * (quick replies, launch templates, tailnet accounts, tiles). Those parts are read past without
- * failing the import, and [SettingsBackup.notRestored] names the ones the file holds, so the person
- * is told what stays behind. Export writes only what this build has; a build that has more leaves
- * its own settings as they are for every part the file lacks.
+ * (a host's alert choices, Home's folded hosts). Those parts are read past without failing the
+ * import, and [SettingsBackup.notRestored] names the ones the file holds, so the person is told
+ * what stays behind. Export writes only what this build has; a build that has more leaves its own
+ * settings as they are for every part the file lacks.
  *
  * This file reads, checks, writes and plans; it changes nothing.
  */
@@ -209,17 +209,41 @@ object SettingsFormat {
                 hostOrder = hostNames("hostOrder", h),
             )
         }
+        val quickReplies = root.opt("quickReplies").let { v ->
+            if (v == null || v == JSONObject.NULL) null else {
+                val arr = v as? JSONArray ?: refuse(SettingsProblem.Kind.BadValue, "quickReplies")
+                if (arr.length() > QuickReplies.MAX_ITEMS) refuse(SettingsProblem.Kind.BadValue, "quickReplies", arr.length().toString())
+                List(arr.length()) { i ->
+                    val text = arr.opt(i) as? String ?: refuse(SettingsProblem.Kind.BadValue, "quickReplies[${i + 1}]")
+                    if (text.length > QuickReplies.MAX_LENGTH) refuse(SettingsProblem.Kind.BadValue, "quickReplies[${i + 1}]")
+                    QuickReplies.clean(text) ?: refuse(SettingsProblem.Kind.BadValue, "quickReplies[${i + 1}]")
+                }.distinct()
+            }
+        }
+        // Launch templates, each naming its host; added after version 1 was out, so optional.
+        val templates = LinkedHashMap<String, MutableList<LaunchTemplate>>()
+        root.opt("templates").let { v ->
+            if (v == null || v == JSONObject.NULL) return@let
+            val arr = v as? JSONArray ?: refuse(SettingsProblem.Kind.BadValue, "templates")
+            for (i in 0 until arr.length()) {
+                val field = "templates[${i + 1}]"
+                val o = arr.opt(i) as? JSONObject ?: refuse(SettingsProblem.Kind.BadValue, field)
+                val name = host("$field.host", o.opt("host"))
+                val t = LaunchTemplate.fromJson(JSONObject().put("name", o.opt("name")).put("directory", o.opt("directory")).put("command", o.opt("command")))
+                    ?: refuse(SettingsProblem.Kind.BadValue, field)
+                val list = templates.getOrPut(name) { ArrayList() }
+                if (list.size < LaunchTemplate.MAX_ITEMS) list += t
+            }
+        }
         val secrets = section(root, "secrets")?.let { s -> readSealed(s) }
+        val tailnets = TailnetBackupFormat.readTailnets(root) { kind, field, detail -> refuse(kind, field, detail) }
+        val tiles = TailnetBackupFormat.readTiles(root, { kind, field, detail -> refuse(kind, field, detail) }, ::host)
         val notRestored = buildList {
-            if (present(root.opt("quickReplies"))) add(NotRestored.QuickReplies)
-            if (present(root.opt("templates"))) add(NotRestored.Templates)
-            if (present(root.opt("tailnets"))) add(NotRestored.Tailnets)
-            if (present(root.opt("tiles"))) add(NotRestored.Tiles)
-            if (hostsHoldRoutes(hostsRoot)) add(NotRestored.HostRoutes)
             if (hostAlerts) add(NotRestored.HostAlerts)
             if (homeFolds) add(NotRestored.HomeFolds)
         }
         return SettingsBackup(
+            templates = templates,
             appearance = appearance,
             terminalFontScale = fontScale,
             terminalFont = terminalFont,
@@ -229,30 +253,15 @@ object SettingsFormat {
             hosts = hosts,
             hostBackground = hostBackground,
             mutedKept = mutedKept,
+            quickReplies = quickReplies,
             keyBar = keyBar,
             gestures = gestures,
             security = security,
             secrets = secrets,
+            tailnets = tailnets,
+            tiles = tiles,
             notRestored = notRestored,
         )
-    }
-
-    /** Whether a part of a file is there and holds something. */
-    private fun present(v: Any?): Boolean = when (v) {
-        null, JSONObject.NULL -> false
-        is JSONArray -> v.length() > 0
-        is JSONObject -> v.length() > 0
-        else -> true
-    }
-
-    /** Whether a host list names more than one address for a host, or a tailnet account to reach it by: what a host here has no place for. */
-    private fun hostsHoldRoutes(hostsRoot: JSONObject?): Boolean {
-        val list = hostsRoot?.optJSONArray("hosts") ?: return false
-        for (i in 0 until list.length()) {
-            val o = list.optJSONObject(i) ?: continue
-            if (present(o.opt("otherUris")) || present(o.opt("tailnetAccount"))) return true
-        }
-        return false
     }
 
     /**
@@ -359,8 +368,7 @@ object SettingsFormat {
         val data = (s.opt("data") as? String)?.let(BackupCrypto::unb64)
             ?.takeIf { it.size > BackupCrypto.TAG_BITS / 8 && it.size <= BackupCrypto.MAX_SEALED_BYTES } ?: bad("data")
         val count = (s.opt("hosts") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 0
-        // A box another build made may seal tailnet identities beside the SSH sign-ins; this build
-        // has no use for them, but a file naming them is not a bad file.
+        // Added without a new format: a box from before it names none.
         val tailnets = (s.opt("tailnets") as? Number)?.toInt()?.takeIf { it >= 0 } ?: 0
         return SealedSecrets(SealedBox(iterations.toInt(), salt, nonce, data), count, tailnets)
     }
@@ -487,6 +495,17 @@ object SettingsFormat {
             root.put("home", home)
         }
         root.put("hosts", hostList)
+        snapshot.quickReplies?.let { root.put("quickReplies", JSONArray(it.take(QuickReplies.MAX_ITEMS))) }
+        TailnetBackupFormat.writeTailnets(root, snapshot.tailnets)
+        TailnetBackupFormat.writeTiles(root, snapshot.tiles, written)
+        val templates = JSONArray()
+        for ((name, list) in snapshot.templates) {
+            if (name !in written) continue
+            list.take(LaunchTemplate.MAX_ITEMS).forEach { t ->
+                templates.put(JSONObject().put("host", name).put("name", t.name).put("directory", t.directory).put("command", t.command))
+            }
+        }
+        if (templates.length() > 0) root.put("templates", templates)
         var sealedCount = 0
         var sealedTailnets = 0
         if (passphrase != null) {
@@ -586,7 +605,7 @@ data class KeyBarPrefs(
  * The file is imported without it; the preview names it so the person knows what stays behind.
  */
 enum class NotRestored {
-    QuickReplies, Templates, Tailnets, Tiles, HostRoutes, HostAlerts, HomeFolds,
+    HostAlerts, HomeFolds,
 }
 
 /** A settings file, read and checked. Every part is optional: a missing one leaves the phone's as it is. */
@@ -606,10 +625,18 @@ data class SettingsBackup(
      * muted): their [HostBackground.muted] is empty here, and the phone's muted tabs stay.
      */
     val mutedKept: Set<String> = emptySet(),
+    /** Settings › Quick replies, in order: the replies and prompts the person sends often. */
+    val quickReplies: List<String>? = null,
     val keyBar: KeyBarPrefs? = null,
     val gestures: GestureSettings? = null,
     val security: SecurityPrefs? = null,
     val secrets: SealedSecrets? = null,
+    /** Each tailnet account's choices, by backend and account name; optional, added later. */
+    val tailnets: List<TailnetChoices>? = null,
+    /** The Quick Settings tiles' bindings, by slot; optional, added later. */
+    val tiles: List<TileBinding>? = null,
+    /** Each host's launch templates, by its name in [hosts], in order. A host the file has none for keeps its own. */
+    val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     /** The parts the file holds that this build does not restore, in the order they are told. */
     val notRestored: List<NotRestored> = emptyList(),
 )
@@ -650,6 +677,7 @@ data class SettingsSnapshot(
     val home: HomePrefs? = null,
     val hosts: List<ExportedHost> = emptyList(),
     val hostBackground: Map<String, HostBackground> = emptyMap(),
+    val quickReplies: List<String>? = null,
     val keyBar: KeyBarPrefs? = null,
     val gestures: GestureSettings? = null,
     val security: SecurityPrefs? = null,
@@ -657,6 +685,11 @@ data class SettingsSnapshot(
     val secrets: List<HostSecret> = emptyList(),
     /** Written only when a passphrase is given, sealed with [secrets]. */
     val identities: List<TailnetIdentity> = emptyList(),
+    val tailnets: List<TailnetChoices>? = null,
+    /** By host name (as in [hosts]) or tailnet; a tile whose host is not written is left out. */
+    val tiles: List<TileBinding>? = null,
+    /** Each host's launch templates, by host name. */
+    val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
 )
 
 /** A written settings file: its text, the hosts in it and those left out (each with why), and how many hosts' credentials and tailnet identities went in sealed. */
@@ -706,6 +739,15 @@ data class CurrentSettings(
     /** The phone's hosts, in its order. */
     val hosts: List<KnownHost> = emptyList(),
     val hostBackground: Map<String, HostBackground> = emptyMap(),
+    val quickReplies: List<String> = QuickReplies.DEFAULTS,
+    /** The phone's tailnet accounts and their choices. */
+    val tailnets: List<TailnetChoices> = emptyList(),
+    /** The phone's join setup: what an import would pre-fill, and whether it is joined. */
+    val tailnetJoin: TailnetJoinNow = TailnetJoinNow(),
+    /** The phone's tiles, a host's by its name. */
+    val tiles: List<TileBinding> = emptyList(),
+    /** Each host's launch templates, by host id. */
+    val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     val terminalFont: String = "system",
     val keyBarAlways: Boolean = false,
     val ctrlC: CtrlCKey = CtrlCKey.Tap,
@@ -717,7 +759,22 @@ data class CurrentSettings(
 enum class SettingKey {
     Theme, TerminalColors, TextSize, TerminalFontScale, TerminalFont,
     AlertWaiting, AlertFailed, AlertDone, AlertMessages, AlertBells, AlertVibrate, AlertProgress,
-    BackgroundMode, HomeFilter, ActivityBySession, IncludeIdle, HostOrder, HostBackground,
+    BackgroundMode, HomeFilter, ActivityBySession, IncludeIdle, HostOrder, HostBackground, QuickReplies,
+
+    /** One tailnet account's choices: [SettingChange.host] names the account, old and new are [TailnetPolicy] (old null for a new account). */
+    TailnetChoices,
+
+    /**
+     * What an import pre-fills the join flow with: old and new are [TailnetJoin]; [SettingChange.host]
+     * names the account. Not offered while the phone's tailnet is joined.
+     */
+    TailnetSetup,
+
+    /** One tile's binding: [SettingChange.host] is its slot, old and new are [TileBinding] (old null for a free tile). */
+    Tile,
+
+    /** One host's launch templates: old and new are their names, in order. */
+    Templates,
     KeyBarAlways, CtrlC, KeyArrangement, Gestures, AppLock, LockAfter, BlockScreenshots,
 }
 
@@ -762,16 +819,43 @@ fun settingChanges(backup: SettingsBackup, current: CurrentSettings, plan: Impor
         change(SettingKey.AlertProgress, c.progress, n.progress)
     }
     change(SettingKey.BackgroundMode, current.backgroundMode, backup.backgroundMode)
+    change(SettingKey.QuickReplies, current.quickReplies, backup.quickReplies)
     backup.home?.let { h ->
         change(SettingKey.HomeFilter, current.homeFilter, h.filter)
         change(SettingKey.ActivityBySession, current.activityBySession, h.activityBySession)
         change(SettingKey.IncludeIdle, current.includeIdle, h.includeIdle)
+    }
+    backup.tailnets?.forEach { t ->
+        val now = current.tailnets.firstOrNull { it.sameAccount(t) }
+        if (now?.policy != t.policy) add(SettingChange(SettingKey.TailnetChoices, now?.policy, t.policy, host = t.label(backendName(t.backend))))
+    }
+    // The join flow's pre-fill: only a phone that is not joined takes it, and only what differs is shown.
+    joinPrefill(backup.tailnets)?.let { p ->
+        val setup = p.setup ?: return@let
+        val now = current.tailnetJoin
+        val old = TailnetJoin(now.backend, now.account, now.hostname, now.managementUrl)
+        val new = TailnetJoin(p.backend, p.account, setup.hostname, setup.managementUrl)
+        // The account counts too: an import makes the file's the one its backend runs, whatever else matches.
+        val sameAccount = now.account.isEmpty() || p.sameAccount(p.copy(backend = now.backend, account = now.account, first = now.accountFirst))
+        if (!now.joined && (old.backend != new.backend || old.hostname != new.hostname || old.managementUrl != new.managementUrl || !sameAccount)) {
+            add(SettingChange(SettingKey.TailnetSetup, old, new, host = p.label(backendName(p.backend))))
+        }
+    }
+    backup.tiles?.forEach { t ->
+        val now = current.tiles.firstOrNull { it.slot == t.slot }
+        if (now == null || !now.same(t)) add(SettingChange(SettingKey.Tile, now, t, host = t.slot.toString()))
     }
     val planned = plan.hosts.associateBy { it.imported.name }
     for ((name, next) in backup.hostBackground) {
         val existing = planned[name]?.existing
         val now = existing?.let { current.hostBackground[it.id] } ?: HostBackground()
         change(SettingKey.HostBackground, now, if (name in backup.mutedKept) next.copy(muted = now.muted) else next, host = name)
+    }
+    for ((name, next) in backup.templates) {
+        val now = planned[name]?.existing?.let { current.templates[it.id] }.orEmpty()
+        // The same templates are no change, whatever ids the phone gave them.
+        fun same(a: List<LaunchTemplate>, b: List<LaunchTemplate>) = a.map { Triple(it.name, it.directory, it.command) } == b.map { Triple(it.name, it.directory, it.command) }
+        if (!same(now, next)) add(SettingChange(SettingKey.Templates, now.map { it.name }, next.map { it.name }, host = name))
     }
     // A new host comes after the phone's own in Import hosts; the file's order is then laid on.
     val names = current.hosts.map { k -> plan.hosts.firstOrNull { it.existing?.id == k.id }?.imported?.name ?: k.name } +
