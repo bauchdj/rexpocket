@@ -28,8 +28,10 @@ The interface is `INetbirdNode` (AIDL, in `:netbirdaddon-api`, which both apps d
 library already reports, so the status screens work unchanged), `dialError`, `dial(host, port,
 timeout)`, a listener for state changes and `keepRunning`; since revision 2 also `revision`,
 `startProfile` and `forgetProfile`, for accounts; since revision 3 `exportIdentity` and
-`importIdentity`. A failure is an `IllegalStateException` with the node's own words, which Binder
-carries. `InterfaceTest` pins the transaction codes, so calls are only ever appended.
+`importIdentity`; revision 4 adds no call, but its `forgetProfile` also deletes the first account's
+registration, which an older add-on refuses. A failure is an `IllegalStateException` with the
+node's own words, which Binder carries. `InterfaceTest` pins the transaction codes, so calls are
+only ever appended.
 
 ## Dialing
 
@@ -53,6 +55,10 @@ Two numbers say what an add-on speaks (`NetbirdAddon`):
   reply, which reads as 0 and does nothing, so RexPocket asks `revision(itsOwn)` and reads 0 as 1,
   and never makes a call of a revision the add-on does not speak. The service also declares its
   revision as `<meta-data>`, so the app knows what an installed add-on can do without binding it.
+  The revisions so far: 2 accounts (`REVISION_ACCOUNTS`), 3 the node's identity
+  (`REVISION_IDENTITY`), 4 removing the first account (`REVISION_FORGET_FIRST`). Until the add-on is
+  of revision 4, the first account's removal stays queued with the app's settings and is done once
+  the updated add-on is bound.
 
 The add-on carries RexPocket's version name and code (read from `app/build.gradle.kts`, and
 `-Prexpocket.versionName`/`versionCode` in CI), so a release's two APKs match by name, and an add-on

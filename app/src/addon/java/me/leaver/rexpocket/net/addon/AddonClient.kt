@@ -409,10 +409,11 @@ internal class AddonClient(
     /**
      * Has the add-on delete account [profile]'s registration, which is not running: the account was
      * removed. Blocking. An add-on that is away, or of a revision without accounts, does it once it
-     * is bound again; until then it is kept in [forgets].
+     * is bound again; until then it is kept in [forgets]. The first account
+     * ([NetbirdAddon.FIRST_PROFILE]) is kept there too while the add-on is older than
+     * [NetbirdAddon.REVISION_FORGET_FIRST], which refuses it, and removed once the add-on is updated.
      */
     fun forget(profile: String) {
-        if (profile == NetbirdAddon.FIRST_PROFILE) return
         forgets.add(profile)
         val idle = synchronized(lock) { wanted == null && !bound }
         try {
@@ -460,9 +461,20 @@ internal class AddonClient(
         }
     }
 
+    /**
+     * Has the bound add-on delete the registrations kept in [forgets], each dropped from it once
+     * done or refused. The first account stays kept while the add-on is older than
+     * [NetbirdAddon.REVISION_FORGET_FIRST]: that one would refuse it, and the next binding of an
+     * updated add-on asks again.
+     */
     private fun flushForgets(node: INetbirdNode) {
-        if (synchronized(lock) { revision } < NetbirdAddon.REVISION_ACCOUNTS) return
+        val revision = synchronized(lock) { revision }
+        if (revision < NetbirdAddon.REVISION_ACCOUNTS) return
         for (profile in forgets.all()) {
+            if (profile == NetbirdAddon.FIRST_PROFILE && revision < NetbirdAddon.REVISION_FORGET_FIRST) {
+                Diagnostics.event(LOG_TAG, "Netbird add-on: the first account's registration is removed once the add-on is updated")
+                continue
+            }
             try {
                 node.forgetProfile(profile)
                 forgets.remove(profile)

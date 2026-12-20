@@ -213,9 +213,34 @@ class AddonClientTest {
         assertEquals(listOf("revision ${NetbirdAddon.REVISION}", "listener true", "forgetProfile netbird-addon-work"), node.calls)
         assertTrue(forgets.all().isEmpty())
         assertEquals("bound for the removal only", 1, link.unbinds)
-        // The first account is never removed.
-        client.forget("")
-        assertEquals(1, node.calls.count { it.startsWith("forgetProfile") })
+    }
+
+    @Test
+    fun theFirstAccountsRegistrationIsDeletedByAnUpToDateAddon() {
+        val node = FakeNode(revision = NetbirdAddon.REVISION_FORGET_FIRST)
+        val link = FakeLink(node)
+        val client = client(link)
+        client.forget(NetbirdAddon.FIRST_PROFILE)
+        assertEquals(listOf("revision ${NetbirdAddon.REVISION}", "listener true", "forgetProfile "), node.calls)
+        assertTrue(forgets.all().isEmpty())
+        assertEquals("bound for the removal only", 1, link.unbinds)
+    }
+
+    @Test
+    fun theFirstAccountsRemovalWaitsForTheAddonToBeUpdated() {
+        // An add-on of revision 3 refuses the first account: it is not asked, and the removal is kept.
+        val old = FakeNode(revision = NetbirdAddon.REVISION_IDENTITY)
+        val link = FakeLink(old)
+        val client = client(link)
+        client.forget(NetbirdAddon.FIRST_PROFILE)
+        assertFalse(old.calls.any { it.startsWith("forgetProfile") })
+        assertEquals(setOf(NetbirdAddon.FIRST_PROFILE), forgets.all())
+        // A binding of the updated add-on does it, while another account runs.
+        val updated = FakeNode()
+        link.node = updated
+        client.start("netbird-addon-work", "phone", "", "")
+        assertTrue(updated.calls.contains("forgetProfile "))
+        assertTrue(forgets.all().isEmpty())
     }
 
     @Test

@@ -33,6 +33,13 @@ val appVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt()
 val addonVersion = (findProperty("rexpocket.addonVersion") as String?)?.toInt()
 val addonRevision = (findProperty("rexpocket.addonRevision") as String?)?.toInt()
 
+// The revision the service declares when no test sets one: NetbirdAddon.REVISION, read from its
+// source because the build script cannot use the class.
+val apiRevision = Regex("""const val REVISION = (\d+)""")
+    .find(rootProject.file("netbirdaddon-api/src/main/java/me/leaver/rexpocket/netbird/api/NetbirdAddon.kt").readText())
+    ?.groupValues?.get(1)?.toInt()
+    ?: throw GradleException("NetbirdAddon.REVISION was not found in netbirdaddon-api")
+
 android {
     namespace = "me.leaver.rexpocket.netbird"
     compileSdk = 36
@@ -47,7 +54,7 @@ android {
         buildConfigField("int", "ADDON_VERSION", addonVersion?.toString() ?: "me.leaver.rexpocket.netbird.api.NetbirdAddon.VERSION")
         buildConfigField("int", "ADDON_REVISION", addonRevision?.toString() ?: "me.leaver.rexpocket.netbird.api.NetbirdAddon.REVISION")
         // The revision RexPocket reads without binding: the service's meta-data.
-        manifestPlaceholders["addonRevision"] = (addonRevision ?: 3).toString()
+        manifestPlaceholders["addonRevision"] = (addonRevision ?: apiRevision).toString()
         // As the app: arm64 only, unless the device tests ask for x86_64.
         ndk.abiFilters += (findProperty("rexpocket.abi") as String?) ?: "arm64-v8a"
     }
