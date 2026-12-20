@@ -22,8 +22,8 @@ fun requiredSigningSetting(name: String): String =
 // The add-on carries RexPocket's version, so a release's add-on and app match by name and the app
 // can tell an add-on older than itself (docs/design/netbird-addon.md, "Versions").
 val appBuild = rootProject.file("app/build.gradle.kts").readText()
-val baseVersionName = Regex("""val baseVersionName = "([^"]+)"""").find(appBuild)?.groupValues?.get(1) ?: "0"
-val baseVersionCode = Regex("""val baseVersionCode = (\d+)""").find(appBuild)?.groupValues?.get(1)?.toInt() ?: 1
+val baseVersionName = Regex("""(?m)^\s*versionName = "([^"]+)"$""").find(appBuild)?.groupValues?.get(1) ?: "0"
+val baseVersionCode = Regex("""(?m)^\s*versionCode = (\d+)$""").find(appBuild)?.groupValues?.get(1)?.toInt() ?: 1
 // CI's overrides, the same ones the app takes, so a release's add-on and app carry one version.
 val appVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
 val appVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode

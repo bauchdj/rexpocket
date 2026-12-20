@@ -108,6 +108,27 @@ class ForkUpdateTest {
     }
 
     @Test
+    fun `the queue's pocket builds are offered over the old line and an old-line build is not offered back`() {
+        val v = ::running
+        assertTrue(v("0.1.4-preview.205") < v("0.3.10-pocket.206"))
+        assertTrue(v("0.3.10-pocket.206") < v("0.3.10-pocket.1000"))
+        assertTrue(v("0.3.10-pocket.999") < v("0.3.11-pocket.1"))
+        assertEquals(Preview, defaultChannel(v("0.3.10-pocket.206")))
+        val releases = AppRelease.parseFeed(
+            feed(
+                release("v0.3.10-pocket.206", true, *all),
+                release("v0.1.4-preview.205", true, *all),
+                release("v0.1.4-preview.172", true, *all),
+            ),
+        ) { it == wanted }
+        // The phone on the last old-line release finds the first pocket build.
+        assertEquals("v0.3.10-pocket.206", releases.newestFor(running("0.1.4-preview.205"), Preview)?.tag)
+        // An old-line build published after it, as a rollback, ranks below and is never offered.
+        val rollback = AppRelease.parseFeed(feed(release("v0.1.4-preview.207", true, *all))) { it == wanted }
+        assertNull(rollback.newestFor(running("0.3.10-pocket.206"), Preview))
+    }
+
+    @Test
     fun `a draft is never offered and a release without the app APK is skipped`() {
         val draft = release("v0.1.6", false, *all).replace("\"draft\":false", "\"draft\":true")
         val debugOnly = release("v0.1.5", false, "rexpocket-debug.apk")

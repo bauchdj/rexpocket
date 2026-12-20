@@ -13,16 +13,15 @@ name: android-apk
 #
 # The `release` job then publishes the same artifact's APKs (not the debug one) as a GitHub Release
 # that the app's updater reads (docs/design/signing.md, "How updates flow"):
-#   a green push to the working branch   a pre-release `v<base>-preview.<run number>`
-#   a pushed tag `v<major>.<minor>.<patch>`   a finished release, which must equal app/build.gradle.kts's base
-# versionCode is 1000 + the run number for both, so it only ever grows. A push to `queue` builds and
+#   a green push to the working branch   a pre-release `v<upstream>-pocket.<run number>`
+# <upstream> is upstream's own versionName in app/build.gradle.kts, which the queue's rebase brings
+# in; versionCode is 1000 + the run number, so it only ever grows. Every fork build is a pre-release:
+# a finished `v<upstream>` would be upstream's version, not the fork's. A push to `queue` builds and
 # checks the APKs but never publishes.
 on:
   workflow_dispatch:
   push:
     branches: [ccr-30ee0e05-w78lcg, queue]
-    # A finished release is a deliberate tag. Preview tags carry a "-preview.N" and never match.
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -36,7 +35,6 @@ jobs:
       REXPOCKET_SIGNER_SHA256: d98c73b238e128b33cb876828a8fa5bd2d73894bd7d644c78d34abc78655c5bb
     outputs:
       tag: ${{ steps.version.outputs.tag }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
       version_name: ${{ steps.version.outputs.name }}
       version_code: ${{ steps.version.outputs.code }}
     steps:
@@ -48,23 +46,13 @@ jobs:
         id: version
         run: |
           set -euo pipefail
-          BASE=$(sed -n 's/^val baseVersionName = "\([^"]*\)"$/\1/p' app/build.gradle.kts)
-          [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/build.gradle.kts has no baseVersionName x.y.z"; exit 1; }
+          # Upstream's versionName, the one `versionName = "x.y.z"` line in defaultConfig.
+          BASE=$(sed -n 's/^ *versionName = "\([^"]*\)"$/\1/p' app/build.gradle.kts)
+          [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/build.gradle.kts has no single versionName x.y.z"; exit 1; }
           CODE=$((1000 + GITHUB_RUN_NUMBER))
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            [ "$GITHUB_REF_NAME" = "v$BASE" ] || {
-              echo "::error::tag $GITHUB_REF_NAME is not v$BASE, the baseVersionName in app/build.gradle.kts"; exit 1;
-            }
-            NAME="$BASE"; PRERELEASE=false
-          else
-            # A finished v$BASE ranks above every preview of $BASE: raise the base after tagging.
-            if git ls-remote --exit-code --tags origin "refs/tags/v$BASE" >/dev/null 2>&1; then
-              echo "::error::v$BASE is already released; raise baseVersionName in app/build.gradle.kts so previews rank above it"; exit 1
-            fi
-            NAME="$BASE-preview.$GITHUB_RUN_NUMBER"; PRERELEASE=true
-          fi
+          NAME="$BASE-pocket.$GITHUB_RUN_NUMBER"
           {
-            echo "name=$NAME"; echo "code=$CODE"; echo "prerelease=$PRERELEASE"; echo "tag=v$NAME"
+            echo "name=$NAME"; echo "code=$CODE"; echo "tag=v$NAME"
           } >> "$GITHUB_OUTPUT"
           {
             echo "REXPOCKET_VERSION_NAME=$NAME"; echo "REXPOCKET_VERSION_CODE=$CODE"
@@ -267,10 +255,9 @@ jobs:
           name: rexpocket-apks
           path: out/*.apk
           if-no-files-found: error
-          # Anyone signed in can fetch a public repo's artifacts: a signed build of code no release
-          # carries is kept 3 days (long enough for the release job and an upgrade-test run); a
-          # stable tag's keeps the repository's default (retention-days 0 means the default).
-          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '3' }}
+          # Anyone signed in can fetch a public repo's artifacts: a signed build is kept 3 days, long
+          # enough for the release job and an upgrade-test run; the release itself keeps its APKs.
+          retention-days: 3
 
       - uses: actions/upload-artifact@v7
         with:
@@ -282,12 +269,12 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
 
-  # Publishes the artifact the apk job just proved, byte for byte, as a GitHub Release. It runs only
-  # after the apk job is green, only for the working branch or a version tag, and is the one job that
-  # may write to the repository. It has no signing secrets: it can publish what was signed, never sign.
+  # Publishes the artifact the apk job just proved, byte for byte, as a GitHub pre-release. It runs
+  # only after the apk job is green, only for the working branch, and is the one job that may write
+  # to the repository. It has no signing secrets: it can publish what was signed, never sign.
   release:
     needs: apk
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/ccr-30ee0e05-w78lcg'
+    if: github.ref == 'refs/heads/ccr-30ee0e05-w78lcg'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -299,7 +286,6 @@ jobs:
       TAG: ${{ needs.apk.outputs.tag }}
       NAME: ${{ needs.apk.outputs.version_name }}
       CODE: ${{ needs.apk.outputs.version_code }}
-      PRERELEASE: ${{ needs.apk.outputs.prerelease }}
     steps:
       # Only for the git credentials that push the preview's tag; nothing is built from this checkout.
       - name: Checkout
@@ -357,34 +343,30 @@ jobs:
             echo "- \`rexpocket-netbird-addon.apk\`: the Netbird add-on, a separate app."
             echo "- \`rexpocket-netbird.apk\`: the app with Netbird embedded; it replaces rexpocket.apk."
           } > notes.md
-          if [ "$PRERELEASE" = true ]; then
-            # Create the tag with git, not through the release API: the API would create it at a commit
-            # that may by now be behind the branch, which GITHUB_TOKEN may not do when that commit
-            # touches workflows. A rerun reuses the tag only if it is on this very commit.
-            REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
-            if [ -z "$REMOTE" ]; then
-              git tag "$TAG" "$GITHUB_SHA"
-              git push origin "refs/tags/$TAG"
-            elif [ "$REMOTE" != "$GITHUB_SHA" ]; then
-              echo "::error::tag $TAG exists on $REMOTE, not on $GITHUB_SHA"; exit 1
-            fi
-            KIND=(--prerelease --latest=false --verify-tag)
-          else
-            KIND=(--latest --verify-tag)
+          # Create the tag with git, not through the release API: the API would create it at a commit
+          # that may by now be behind the branch, which GITHUB_TOKEN may not do when that commit
+          # touches workflows. A rerun reuses the tag only if it is on this very commit.
+          REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')
+          if [ -z "$REMOTE" ]; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          elif [ "$REMOTE" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG exists on $REMOTE, not on $GITHUB_SHA"; exit 1
           fi
+          KIND=(--prerelease --latest=false --verify-tag)
           # A draft until every asset is attached, so the updater never sees a release half uploaded.
           gh release create "$TAG" out/rexpocket.apk out/rexpocket-netbird.apk out/rexpocket-netbird-addon.apk \
             --draft --title "RexPocket $NAME" --notes-file notes.md "${KIND[@]}"
           gh release edit "$TAG" --draft=false
           echo "Published $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # The updater reads the newest releases; a finished one must not scroll out of that page. The
-      # ten newest previews stay, which is well inside the feed's page of 30.
+      # The updater reads the newest 30 releases: the ten newest fork builds stay, the old line's
+      # `-preview.N` and the queue's `-pocket.N` alike, and older ones and their tags go.
       - name: Keep only the newest previews
         run: |
           set -euo pipefail
           gh release list --limit 200 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-preview\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-(preview|pocket)\\.[0-9]+$")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
             while read -r old; do
               echo "Deleting old preview $old"
               gh release delete "$old" --cleanup-tag --yes

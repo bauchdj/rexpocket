@@ -74,7 +74,7 @@ another key and could never install over the fork.
 ### What CI publishes
 
 The `release` job of the [android-apk workflow](../../.github/workflows/android-apk.yml) runs only
-after the `apk` job is green, and only for the working branch or a version tag. It is the one job
+after the `apk` job is green, and only for the working branch. It is the one job
 with `contents: write`; the `apk` job and the rest of the workflow keep `contents: read`. The
 release job holds no signing secrets: it downloads the very `rexpocket-apks` artifact the `apk` job
 built, re-checks with `apksigner verify --print-certs` that `rexpocket.apk` and
@@ -85,34 +85,31 @@ published after every asset is attached, so the updater never sees it half uploa
 
 | Trigger | Release | Channel | `versionName` | `versionCode` |
 | --- | --- | --- | --- | --- |
-| green push (or dispatch) on `ccr-30ee0e05-w78lcg` | pre-release `v<base>-preview.<run>` | Preview | `<base>-preview.<run>` | `1000 + run` |
-| push (or dispatch) on `queue` | none: the APKs are built and checked, nothing is published | | `<base>-preview.<run>` | `1000 + run` |
-| pushed tag `v<major>.<minor>.<patch>` | finished release `v<base>`, marked latest | Stable and Preview | `<base>` | `1000 + run` |
+| green push (or dispatch) on the working branch | pre-release `v<upstream>-pocket.<run>` | Preview | `<upstream>-pocket.<run>` | `1000 + run` |
+| push (or dispatch) on any other branch, `queue` until the switch | none: the APKs are built and checked, nothing is published | | `<upstream>-pocket.<run>` | `1000 + run` |
 
-`<base>` is `baseVersionName` in `app/build.gradle.kts`; `<run>` is the workflow's run number,
-which only ever grows (a re-run of the same run reuses it, and a rerun of an already published tag
-is refused: a release's APK is never replaced). The `versionCode` of every CI build is
-`1000 + run`, always above upstream's own codes (57 at upstream 0.3.9, the fork's local default 28)
-and never reset by history rewrites or a rebase onto upstream, which a commit count would be.
-Local builds without CI's `-Prexpocket.versionCode` keep `baseVersionCode` (28); they are signed
-with a machine key anyway and are not meant to update over a CI build.
+`<upstream>` is upstream's own `versionName` in `app/build.gradle.kts` (`0.3.10`), which the
+queue's weekly rebase brings in with upstream's commits; `<run>` is the workflow's run number, which
+only ever grows (a re-run of the same run reuses it, and a release's APK is never replaced). The
+`versionCode` of every CI build is `1000 + run`, always above upstream's own codes (58 at upstream
+0.3.10) and never reset by history rewrites or a rebase onto upstream, which a commit count would
+be. Local builds without CI's `-Prexpocket.versionName`/`-Prexpocket.versionCode` keep upstream's
+pair; they are signed with a machine key anyway and are not meant to update over a CI build.
 
-The updater orders by `versionName`, Android by `versionCode`. Both rise together within a base.
-A finished `v<base>` ranks above every `<base>-preview.N`, so after tagging a release **raise
-`baseVersionName`** (CI refuses a preview build while `v<base>` already exists, with that message).
-A stable tag must equal `v` + `baseVersionName`, or the run fails before building. To cut a release:
-commit the base, push the commit, `git tag v0.1.4 && git push origin v0.1.4`, then raise the base
-to the next version. The tag build rebuilds the commit (new run, new `versionCode`) rather than
-promoting a preview, and goes through the same signer checks.
+The updater orders by `versionName`, Android by `versionCode`. Both rise together: the run number
+grows within an upstream version, and upstream's version only grows. Every `-pocket.N` ranks above
+every build of the old line (`0.1.4-preview.N`), whose base was lower. The fork publishes no
+finished release: a `v<upstream>` would be upstream's version, not the fork's, so every fork build
+is a pre-release and the Preview channel is the fork's channel.
 
-Only the ten newest `v*-preview.N` pre-releases are kept; older ones and their tags are deleted
-so a finished release always stays inside the feed's page. Finished releases are never deleted.
+Only the ten newest fork pre-releases (`-preview.N` and `-pocket.N`) are kept; older ones and
+their tags are deleted, so the feed's page of 30 always holds the newest.
 
 ### What the app does with it
 
 - **Channel.** Settings → Updates has the channel row. *Stable* is offered finished releases only;
   *Preview* is offered the newest release by version, pre-releases included. A build that never
-  chose follows what it is: `0.1.4-preview.N` starts on Preview, `0.1.4` on Stable. Only newer
+  chose follows what it is: a `-pocket.N` or `-preview.N` build starts on Preview. Only newer
   versions are offered; switching to Stable never offers an older build.
 - **Asset.** The default build takes `rexpocket.apk` by exact name, so never the debug APK; a
   build with Netbird embedded takes `rexpocket-netbird.apk` (`BuildConfig.EMBEDDED_NETBIRD`,

@@ -21,17 +21,6 @@ fun requiredSigningSetting(name: String): String =
     signingSetting(name)?.takeIf { it.isNotBlank() }
         ?: throw GradleException("$name must be set with -Prexpocket.debugKeystore")
 
-// The version of the next finished release. CI builds previews of it (`<base>-preview.<run>`) and,
-// for a `v<base>` tag, the release itself; it passes -Prexpocket.versionName and
-// -Prexpocket.versionCode. A local build uses the base as it is.
-// The versionCode only ever grows: CI uses 1000 + the workflow's run number, above upstream's own
-// codes. After tagging a release, raise the base name, or later previews would rank below it.
-// See docs/design/signing.md, "How updates flow".
-val baseVersionName = "0.1.4"
-val baseVersionCode = 28
-val releaseVersionName = (findProperty("rexpocket.versionName") as String?) ?: baseVersionName
-val releaseVersionCode = (findProperty("rexpocket.versionCode") as String?)?.toInt() ?: baseVersionCode
-
 // Whether this is the build with Netbird embedded, -Prexpocket.netbird=true (see buildTailnet below).
 val withNetbird = (findProperty("rexpocket.netbird") as String?).toBoolean()
 
@@ -44,8 +33,8 @@ android {
         applicationId = "me.leaver.rexpocket"
         minSdk = 28
         targetSdk = 35
-        versionCode = releaseVersionCode
-        versionName = releaseVersionName
+        versionCode = 58
+        versionName = "0.3.10"
         buildConfigField("boolean", "SELF_UPDATE", "true")
         // The update installed is rexpocket.apk; the build with Netbird embedded installs
         // rexpocket-netbird.apk instead (ForkRelease.apkName).
@@ -57,6 +46,12 @@ android {
         ndk.abiFilters += (findProperty("rexpocket.abi") as String?) ?: "arm64-v8a"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The fork's builds keep upstream's versionName above as their base: CI names each one
+        // `<upstream versionName>-pocket.<run>` and numbers it 1000 + the workflow's run number, far
+        // above upstream's codes, so it only ever grows (.github/workflows/android-apk.yml). A local
+        // build keeps upstream's pair. See docs/design/signing.md, "How updates flow".
+        (findProperty("rexpocket.versionName") as String?)?.let { versionName = it }
+        (findProperty("rexpocket.versionCode") as String?)?.let { versionCode = it.toInt() }
     }
 
     signingConfigs {
