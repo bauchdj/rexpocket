@@ -118,6 +118,8 @@ internal fun TerminalPane(
     onContentBounds: (contentBottomRow: Int, cellHeightPx: Float) -> Unit = { _, _ -> },
     /** The grid the pane fits, in columns and rows, as it changes. */
     onGrid: (columns: Int, rows: Int) -> Unit = { _, _ -> },
+    /** Reported when the program takes the alternate screen or leaves it, and with the first frame. */
+    onAlternateScreen: (Boolean) -> Unit = {},
     /** Called on the emulator worker thread before fulfilling an OSC 52 / 5522 clipboard read. */
     canReadClipboard: () -> Boolean = { false },
     onError: (Exception) -> Unit = {},
@@ -145,6 +147,7 @@ internal fun TerminalPane(
     val currentShortcut = rememberUpdatedState(onShortcut)
     val currentContentBounds = rememberUpdatedState(onContentBounds)
     val currentGrid = rememberUpdatedState(onGrid)
+    val currentAlternate = rememberUpdatedState(onAlternateScreen)
     val currentKeyboard = rememberUpdatedState(onKeyboard)
     val currentFont = rememberUpdatedState(onFont)
     val currentCanReadClipboard = rememberUpdatedState(canReadClipboard)
@@ -264,6 +267,7 @@ internal fun TerminalPane(
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
             view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
+            view.onAlternateScreenChanged = { currentAlternate.value(it) }
             view.onScrolledBack = { scrolledBack.value = it }
             view.onScrollActivity = { scrollTick.value++ }
         }
