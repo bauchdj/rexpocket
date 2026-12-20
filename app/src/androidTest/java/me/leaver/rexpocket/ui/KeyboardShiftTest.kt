@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.floor
 
 /**
  * How far the screen keyboard moves a real pane, through [imeShift] and the held grid's actual
@@ -184,6 +185,48 @@ class KeyboardShiftTest {
         assertEquals("clear leaves the prompt at the visible top", 0f, view.hiddenTopPx(cleared), 0.01f)
     }
 
+    /**
+     * The keyboard's inset reaches layout a frame before the screen's composition, so the layout
+     * that shrinks the pane for the keyboard runs while the grid is not yet frozen. Its resize waits
+     * a moment to settle; on a slow frame that wait ended before the next composition froze the
+     * grid, and a held shell went from 50 rows to the 28 above the keyboard (device-test 50617382532).
+     */
+    @Test
+    fun aLayoutWithTheKeyboardHoldsTheGridBeforeTheScreenFreezesIt() {
+        onMain {
+            view.holdsGrid = { true }
+            view.measure(exactly(WIDTH), exactly(HEIGHT - ime))
+            view.layout(0, 0, WIDTH, HEIGHT - ime)
+        }
+        // Far longer than the resize's settling wait, with no composition coming to freeze it.
+        Thread.sleep(SETTLED_MS)
+        onMain { assertEquals("the held grid is not resized by the layout", rows, requireNotNull(session.frame()).rows) }
+
+        // The keyboard goes: the layout no longer holds the grid, and the whole pane is its again.
+        onMain {
+            view.holdsGrid = { false }
+            view.measure(exactly(WIDTH), exactly(HEIGHT))
+            view.layout(0, 0, WIDTH, HEIGHT)
+        }
+        Thread.sleep(SETTLED_MS)
+        onMain { assertEquals("the grid is the whole pane", rows, requireNotNull(session.frame()).rows) }
+    }
+
+    /** The same layout when nothing holds the grid is resized once it settles: the race the hold closes. */
+    @Test
+    fun aLayoutThatHoldsNothingResizesTheGridOnceItSettles() {
+        onMain {
+            view.measure(exactly(WIDTH), exactly(HEIGHT - ime))
+            view.layout(0, 0, WIDTH, HEIGHT - ime)
+        }
+        Thread.sleep(SETTLED_MS)
+        onMain {
+            val frame = requireNotNull(session.frame())
+            assertEquals("the grid follows the shorter pane", floor((HEIGHT - ime) / row).toInt(), frame.rows)
+            assertTrue("fewer rows than the held grid", frame.rows < rows)
+        }
+    }
+
     private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
 
     private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
@@ -191,5 +234,8 @@ class KeyboardShiftTest {
     private companion object {
         const val WIDTH = 1000
         const val HEIGHT = 1800
+
+        /** Well past TerminalSession's resize settling wait (80 ms). */
+        const val SETTLED_MS = 500L
     }
 }
