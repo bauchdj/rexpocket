@@ -219,7 +219,8 @@ fun RexPocketApp(model: RexViewModel) {
                     delay(PANE_HINT_MS)
                     paneHint = false
                 }
-                key(epoch, target?.hostId, target?.sessionId, target?.blockId) { TermScreen(
+                // Pane resources are keyed inside TermScreen; keep its keyboard intent across tabs and splits.
+                key(epoch, target?.hostId, target?.sessionId) { TermScreen(
                     embedded = embedded,
                     hostLabel = hostLabel,
                     targetSessionId = target?.sessionId,
