@@ -48,7 +48,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -319,15 +318,6 @@ internal fun TermScreen(
     BackHandler(onBack = {
         if (composeOpen) composeOpen = false else onBack()
     })
-
-    // The keyboard belongs to the pane that is on screen: leaving the terminal drops it, so the
-    // session list does not come back with a keyboard over it.
-    DisposableEffect(Unit) {
-        onDispose {
-            keyboard?.clearFocus()
-            ime?.hide()
-        }
-    }
 
     // One paper for the whole screen, the terminal's: the top bar and the dock float on it, as they
     // do in the reference, instead of sitting on bands of a second grey.

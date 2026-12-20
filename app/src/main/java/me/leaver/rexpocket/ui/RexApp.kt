@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,23 @@ fun RexPocketApp(model: RexViewModel) {
     val tailscaleStatus by model.tailscaleStatus.collectAsState()
     val tailnetError by model.tailnetError.collectAsState()
     val opening by model.opening.collectAsState()
+    // Leaving the terminal puts the keyboard away, so the session list does not come back with one
+    // over it. A switch to another pane or tab hands it on instead ([restoreKeyboard]). Both replace
+    // the terminal screen, and a tab even passes through Home while it opens, so the screen that goes
+    // cannot tell them apart: hiding there raced the next screen's show, and on Android 11 the hide,
+    // which Compose sends a frame later, landed after it and the keyboard was gone. The route and the
+    // open come through two flows that can be a frame apart, so the model is asked when it is time.
+    val ime = LocalSoftwareKeyboardController.current
+    val leftTerminal = route != Route.Term && opening == null
+    var inTerminal by remember { mutableStateOf(!leftTerminal) }
+    LaunchedEffect(leftTerminal) {
+        if (!leftTerminal) {
+            inTerminal = true
+        } else if (inTerminal && model.terminalUi.value.route != Route.Term && model.opening.value == null) {
+            inTerminal = false
+            ime?.hide()
+        }
+    }
     val tailnetPaths by model.tailnetPaths.collectAsState()
     val alerts by model.alerts.collectAsState()
     val alertOnFinished by model.alertOnFinished.collectAsState()
