@@ -157,7 +157,7 @@ class HostRoutesTest {
         val sshd = TestSshd(rexPort = rex.endpoint.port).closed()
         val m = main("127.0.0.1", closedPort(), user = "me")
         val cursor = RouteCursor(HostRoutes.plan(m, listOf("ssh://127.0.0.1:${sshd.port}"), "me", true, null, 0, 0))
-        val dialer = HostDialer(cursor, { r, socksPort -> SshSettings(r.endpoint.host, r.endpoint.port, r.endpoint.sshUser!!, SshCredentials(password = "pw"), sshd.fingerprint, socksPort = socksPort) }).closed()
+        val dialer = HostDialer(cursor, { r, via -> SshSettings(r.endpoint.host, r.endpoint.port, r.endpoint.sshUser!!, SshCredentials(password = "pw"), sshd.fingerprint, socksPort = via.socksPort) }).closed()
         val st = live(PocketSession(m.endpoint, httpFactory = dialer::http, clientFactory = { dialer.client() }, routes = cursor))
         assertEquals(Phase.Live, st.phase)
         assertEquals("ssh://me@127.0.0.1:${sshd.port}", cursor.current.key)
@@ -200,5 +200,54 @@ class HostRoutesTest {
         withTimeout(30_000) { session.state.first { it.problem?.trouble == Trouble.SshAuth } }
         delay(500)
         assertTrue(cursor.current.main)
+    }
+
+    @Test
+    fun aRouteViaTheAddonsDialerDialsThroughItAndASocksPortUsesTheProxy() {
+        val plan = HostRoutes.plan(main(), listOf("ws://10.0.0.2:7297"), null, true, null, 0, 0)
+        val dialer = HostDialer(RouteCursor(plan), { _, _ -> null }).closed()
+        val node = StreamDialer { _, _, _ -> error("not dialed here") }
+        val (own, other) = plan
+
+        // Nothing set: the phone's own network.
+        dialer.http().let {
+            assertNull(it.proxy)
+            assertFalse(it.socketFactory is DialedSocketFactory)
+        }
+        // A node with no proxy dials for the connection; the SOCKS port beside it is not used.
+        dialer.setVia(own, RouteVia(socksPort = 10800, dialer = node))
+        dialer.http().let {
+            assertTrue(it.socketFactory is DialedSocketFactory)
+            assertEquals(java.net.Proxy.NO_PROXY, it.proxy)
+        }
+        // The built-in node goes through its SOCKS proxy.
+        dialer.setVia(own, RouteVia(socksPort = 10800))
+        dialer.http().let {
+            assertEquals(java.net.Proxy.Type.SOCKS, it.proxy?.type())
+            assertFalse(it.socketFactory is DialedSocketFactory)
+        }
+        // Another address keeps its own way: a route is dialed as it was prepared.
+        dialer.cursor.failed(Problem(Trouble.Unreachable, null))
+        assertEquals(other.key, dialer.cursor.current.key)
+        assertNull(dialer.http().proxy)
+    }
+
+    @Test
+    fun theSshSettingsOfARouteAreMadeFromHowItGoesThroughTheTailnet() {
+        val node = StreamDialer { _, _, _ -> error("not dialed here") }
+        val m = main("mac.netbird.cloud", 22, user = "me")
+        val cursor = RouteCursor(HostRoutes.plan(m, listOf("ssh://10.0.0.2:22"), "me", true, null, 0, 0))
+        val seen = mutableListOf<RouteVia>()
+        val dialer = HostDialer(cursor, { r, via ->
+            seen += via
+            SshSettings(r.endpoint.host, r.endpoint.port, "me", SshCredentials(password = "pw"), null, socksPort = via.socksPort, dialer = via.dialer)
+        }).closed()
+
+        dialer.tunnel()
+        dialer.setVia(cursor.current, RouteVia(dialer = node))
+        dialer.tunnel()
+        dialer.tunnel()
+        // A tunnel made for a way of going is kept; a new way makes a new tunnel.
+        assertEquals(listOf(RouteVia(), RouteVia(dialer = node)), seen)
     }
 }
