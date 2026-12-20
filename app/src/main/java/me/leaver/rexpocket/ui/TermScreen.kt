@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -581,12 +582,14 @@ internal fun TermScreen(
     )
     // The header and the pane row step aside in full screen, and while the docked software keyboard
     // is up and the pane resizes with it: a pane left at its own height (or without a key bar) keeps
-    // its chrome.
+    // its chrome. A compact held-grid viewport needs room for its cursor too; hiding chrome changes
+    // only its visible area, not the shell's frozen grid.
     val chromeHidden = shouldHideTerminalChrome(
         resizeOnKeyboard = resizeForKeyboard,
         imeVisible = imeUp,
         imeBottomPx = imeBottomPx,
         dock = dock,
+        windowHeightDp = LocalConfiguration.current.screenHeightDp,
         fullScreen = chrome.fullScreen,
     )
 
