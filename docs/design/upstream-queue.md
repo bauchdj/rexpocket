@@ -85,6 +85,13 @@ Upstream's own changes come in with the rebase: read `git log queue-before-rebas
 for anything that overlaps a topic (a duplicate feature means the topic shrinks or goes; same name
 is not enough, read the code).
 
+**This publication.** The owner authorized replacing `origin/queue` only after CI, android-apk,
+device-test, netbird-e2e, rex-integration, rex-real and all three upgrade-test jobs pass on one
+head. The expected old queue is `60873caff34c1c3f8e830308e236aa0523f9cc33`; publish with
+`git push --force-with-lease=queue:60873caff34c1c3f8e830308e236aa0523f9cc33 origin HEAD:queue`.
+A changed lease is a stop, not permission to overwrite another change. The release branch and
+tau's gitlink remain held until the owner returns. `keyboard-rows` waits for tau's separate go-ahead.
+
 ## Releases
 
 CI's `android-apk` workflow builds the phone APKs from the queue with the permanent key
@@ -178,6 +185,8 @@ roll back: the phone only ever gets `ccr-30ee0e05-w78lcg` builds.
 | 64 | fix in `ci-workflows`, appended here and on its branch: the failing host's Retry now check clicks once while Rex still refuses, and a failed click fails the test | carry | no | in queue |
 | 65 | queue glue: the settings backup carries quick replies, launch templates, each tailnet account's choices and join setup, the Quick Settings tiles, and the hosts' other addresses and account bindings, on export and on import of a release backup (`settings-backup`'s reduced snapshot is no longer the queue's) | carry | no | in queue |
 | 66 | this document | carry | no | in queue |
+| 67 | fix in `ci-workflows`: an old-build upgrade never accepts input through an ANR; only Pixel Launcher's unrelated dialog is closed, unresolved or app ANRs fail, and the launcher is stopped before first opening the old app; dialog fixtures run in CI | carry | no | in queue |
+| 68 | queue regression coverage: a refused primary reaches a real Rex handshake through the add-on alternate's zero-proxy dialer; applying queue and release settings snapshots restores and re-exports every carried part, including persisted active account and per-account policy | carry | no | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -200,6 +209,17 @@ released APKs are arm64 only, and the emulator's ARM translation stops the Go Ne
 third job builds the Netbird APK for x86_64 from the release's tag and from the queue, joins the
 old build to netbird-e2e's control plane, and checks that the same Netbird peer comes back online
 after the update with no new registration. It holds no secret.
+
+**Parity regression coverage.** Row 61 is checked at the `Connections` boundary by
+`ConnectionsRoutesTest.anAlternateAddressConnectsThroughTheAddonsDialerWithoutAProxy`, not only
+by feeding an already prepared `RouteVia` to core. Row 65's `BackupApplyTest` applies both a queue
+snapshot and a release-format file through the view model and checks stores as well as export.
+The account-activation and account-policy hooks already belong to `7b8d240f`; no discarded
+`fix-2` patch is needed. The other regression checks are `HostImportMappingTest`'s other-address
+round trip, `ProgressNotificationTest`'s away/background OSC progress notification, and
+`MultiHostTest.aHostThatFailsOffersRetryAndTheOtherIsUntouched`, whose Retry click must succeed.
+Disposable `trial/rp4-proof` and `ci/rp4-route-mutant` branches hold the Actions-only negative
+proofs; their mutations and proof workflow are not part of the queue.
 
 **Known flakes**, with their runs (rule 3 of the weekly rebase):
 - `CloseOwnedPaneTest.aPaneTakenDuringTheOutageIsNotTakenBackOnReconnect` (`rex-ownership`'s
