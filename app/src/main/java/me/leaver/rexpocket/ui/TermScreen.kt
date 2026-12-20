@@ -566,7 +566,7 @@ internal fun TermScreen(
         if (editor != null && (restoreIme || restoreKeyboard)) {
             restoreIme = false
             if (restoreKeyboard) onKeyboardRestored()
-            editor.showIme()
+            // MUTANT (trial/promote-mutant, never for queue): the new pane's keyboard view is not focused.
         }
     }
     val density = LocalDensity.current
