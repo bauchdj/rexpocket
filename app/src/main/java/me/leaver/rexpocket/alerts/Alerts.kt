@@ -45,7 +45,9 @@ import me.leaver.rexpocket.MainActivity
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.AlertKind
 import me.leaver.rexpocket.core.AlertSigner
+import me.leaver.rexpocket.core.PaneProgress
 import me.leaver.rexpocket.core.ProgramRecord
+import me.leaver.rexpocket.core.ProgressState
 import me.leaver.rexpocket.core.approvalKeys
 import me.leaver.rexpocket.core.plainText
 import me.leaver.rexpocket.core.promptStamp
@@ -61,6 +63,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** The pane an alert opens. */
 data class AlertTarget(val hostId: String, val sessionId: String, val blockId: String)
+
+/** A tab's progress bar, for its notification: the pane it is from, the tab, its name and host. */
+data class ProgressNote(val target: AlertTarget, val windowId: String, val title: String, val host: String, val progress: PaneProgress)
 
 /**
  * One alert, already in the person's words. [reply] and [interrupt] offer those actions; [answer]
@@ -464,7 +469,7 @@ object Alerts {
         val prefix = "$hostId/"
         // What Android shows, not only what this process posted: a restart forgets the latter.
         runCatching { manager.activeNotifications }.getOrDefault(emptyList())
-            .filter { it.tag?.startsWith(prefix) == true || it.tag == "host/$hostId" }
+            .filter { it.tag?.startsWith(prefix) == true || it.tag == "host/$hostId" || it.tag?.startsWith("progress/$prefix") == true }
             .forEach { manager.cancel(it.tag, it.id) }
         synchronized(posted) { posted.keys.removeAll { it.startsWith(prefix) } }
         confirming.removeAll { it.startsWith(prefix) }
@@ -473,6 +478,51 @@ object Alerts {
     fun clearAll(context: Context) {
         synchronized(posted) { posted.values.toList() }.forEach { settle(context, it.target.hostId, it.target.blockId) }
     }
+
+    /**
+     * A tab's progress bar as a notification of its own, on the quiet progress channel: the tab's
+     * name, the host, and the bar (Android's own, indeterminate for work with no percent). Changing
+     * it says nothing new aloud; a tap opens the pane the bar is from.
+     */
+    @SuppressLint("MissingPermission")
+    fun progress(context: Context, note: ProgressNote) {
+        if (!allowed(context)) return
+        channels(context)
+        val target = note.target
+        val tag = progressTag(target.hostId, note.windowId)
+        val tap = PendingIntent.getActivity(context, tag.hashCode(), openIntent(context, target), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val p = note.progress
+        val percent = p.percent
+        val busy = p.state == ProgressState.Indeterminate || percent == null
+        val text = when (p.state) {
+            ProgressState.Normal -> context.getString(R.string.progress_normal, percent ?: 0)
+            ProgressState.Indeterminate -> context.getString(R.string.progress_busy)
+            ProgressState.Error -> if (percent != null) context.getString(R.string.progress_error, percent) else context.getString(R.string.progress_error_plain)
+            ProgressState.Paused -> if (percent != null) context.getString(R.string.progress_paused, percent) else context.getString(R.string.progress_paused_plain)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_notifications)
+            .setContentTitle(note.title)
+            .setContentText(text)
+            .setSubText(note.host)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setProgress(100, if (busy) 0 else percent, busy && p.state == ProgressState.Indeterminate)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(tag, PROGRESS_ID, notification)
+    }
+
+    /** The tab's bar went, or the person is back: its progress notification goes. */
+    fun clearProgress(context: Context, hostId: String, windowId: String) {
+        NotificationManagerCompat.from(context).cancel(progressTag(hostId, windowId), PROGRESS_ID)
+    }
+
+    /** A tab's progress notification tag: its host and its id. */
+    fun progressTag(hostId: String, windowId: String) = "progress/$hostId/$windowId"
 
     /**
      * Puts the pane's alert back up, saying [why] an action on it did not go through, with a sound
@@ -761,6 +811,7 @@ object Alerts {
     internal const val ACTION_MUTE = "me.leaver.rexpocket.alerts.MUTE"
     internal const val PANE_ID = 2
     internal const val STOPPED_ID = 3
+    internal const val PROGRESS_ID = 5
 
     /** How long a note saying how an action went stays. */
     internal const val CONFIRM_MS = 4_000L

@@ -47,5 +47,11 @@ class ProgressTest {
         assertEquals(work, tabProgress(tab, mapOf("block:a" to work, "block:b" to broke)))
         assertEquals(broke, tabProgress(tab, mapOf("block:c" to busy, "block:b" to broke)))
         assertEquals(busy, tabProgress(tab, mapOf("block:c" to busy, "block:other" to broke)))
+
+        val view = SessionView(1, "session:1", "work", tab.id, listOf(tab, WindowInfo("window:2", "idle", null, null, listOf(pane("d")))))
+        assertEquals(
+            listOf(TabProgress("session:1", "window:1", "block:b", broke)),
+            tabsWithProgress(listOf(view), mapOf("block:c" to busy, "block:b" to broke)),
+        )
     }
 }
