@@ -1,0 +1,27 @@
+name: device-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keyboard-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test the upstream keyboard policy
+        run: |
+          mkdir -p native/.build/host
+          ./gradlew --no-daemon -x :app:buildGhostty -x :app:buildGhosttyHost :app:testDebugUnitTest --tests 'me.leaver.rexpocket.ui.KeyboardTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keyboard-policy-reports
+          path: app/build/reports/tests/testDebugUnitTest/
