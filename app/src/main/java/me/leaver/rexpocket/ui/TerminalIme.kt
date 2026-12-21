@@ -108,25 +108,21 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
 
     /**
      * A full-screen program (nvim, htop, less) reads each key as it is typed: `i` in nvim's normal
-     * mode is a command, not the start of a word. So the keyboard is asked for keys there even with
-     * autocorrect on, and what it was composing is sent before it is asked again. "No suggestions"
-     * alone is not enough there: Gboard composes words under it all the same, so a full-screen
-     * program gets a visible-password field, which every keyboard types into a key at a time. That
-     * costs the keyboard's other layouts (Gboard offers only its Latin ones), so only a full-screen
-     * program gets it; a shell keeps them.
+     * mode is a command, not the start of a word. There the keyboard gets the fork's old
+     * connection: a field with no suggestions that holds no text (nothing before or after the
+     * cursor, no selection reported), where only what the keyboard commits goes on.
      */
     fun setAlternateScreen(alternate: Boolean) {
         if (alternateScreen == alternate) return
         alternateScreen = alternate
         if (editableText.isNotEmpty()) finishInput()
-        updateInputType()
+        setRawInputType(desiredInputType())
+        // The connection changes with the screen even where the input type does not.
+        if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
-    private fun desiredInputType(): Int = when {
-        alternateScreen -> PROGRAM_KEY_INPUT
-        keyModifiersActive || !autocorrectEnabled -> KEY_INPUT
-        else -> TEXT_INPUT
-    }
+    private fun desiredInputType(): Int =
+        if (keyModifiersActive || alternateScreen || !autocorrectEnabled) KEY_INPUT else TEXT_INPUT
 
     private fun updateInputType() {
         val type = desiredInputType()
@@ -156,6 +152,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         val connection = requireNotNull(super.onCreateInputConnection(outAttrs))
         editor = connection
+        if (alternateScreen) return ProgramKeysConnection()
         return object : InputConnectionWrapper(connection, false) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
                 modifiedKey(text) || super.commitText(text, newCursorPosition)
@@ -194,6 +191,64 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
                 return true
             }
         }
+    }
+
+    /**
+     * The fork's old connection, for a full-screen program: not a full editor, and nothing kept to
+     * read back, so the keyboard has no word to compose into. A commit goes to the program as it
+     * is; a composition is only shown over the cursor.
+     */
+    private inner class ProgramKeysConnection : BaseInputConnection(this@TerminalImeView, false) {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            pane?.setComposingText("")
+            if (text != null && !modifiedKey(text)) pane?.sendText(text)
+            return true
+        }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            pane?.setComposingText(text?.toString().orEmpty())
+            return true
+        }
+
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            pane?.setComposingText("")
+            return true
+        }
+
+        override fun finishComposingText(): Boolean {
+            pane?.setComposingText("")
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            repeat(beforeLength.coerceIn(0, MAX_SURROUNDING_TEXT)) { key(KeyEvent.KEYCODE_DEL) }
+            repeat(afterLength.coerceIn(0, MAX_SURROUNDING_TEXT)) { key(KeyEvent.KEYCODE_FORWARD_DEL) }
+            return true
+        }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurroundingText(beforeLength, afterLength)
+
+        @Suppress("DEPRECATION") // Older keyboards deliver dictated strings as ACTION_MULTIPLE.
+        override fun sendKeyEvent(event: KeyEvent): Boolean = when (event.action) {
+            KeyEvent.ACTION_DOWN -> onKeyDown(event.keyCode, event)
+            KeyEvent.ACTION_UP -> onKeyUp(event.keyCode, event)
+            KeyEvent.ACTION_MULTIPLE -> event.characters?.let { commitText(it, 1) } ?: false
+            else -> false
+        }
+
+        override fun performEditorAction(actionCode: Int): Boolean {
+            key(KeyEvent.KEYCODE_ENTER)
+            return true
+        }
+
+        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
+
+        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
+
+        override fun getSelectedText(flags: Int): CharSequence = ""
+
+        override fun getCursorCapsMode(reqModes: Int): Int = 0
     }
 
     private fun modifiedKey(text: CharSequence?): Boolean {
@@ -379,6 +434,5 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         const val MAX_SURROUNDING_TEXT = 2048
         const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        const val PROGRAM_KEY_INPUT = KEY_INPUT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
     }
 }
