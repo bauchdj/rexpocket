@@ -906,7 +906,7 @@
     <string name="voice_typing">Voice typing</string>
     <string name="voice_typing_note">Allow Gboard to offer its microphone. Your keyboard may learn from terminal input, including secrets.</string>
     <string name="autocorrect">Autocorrect</string>
-    <string name="autocorrect_note">Ask the keyboard to autocorrect terminal input. Turn off to disable suggestions and automatic corrections while typing commands.</string>
+    <string name="autocorrect_note">Ask the keyboard to autocorrect what you type at a shell. Off, each key goes to the terminal as it is typed, with no suggestions. Full-screen programs such as nvim always get each key as it is typed.</string>
     <string name="key_more">More keys</string>
     <string name="key_more_short">Fn</string>
     <string name="key_home">Home</string>

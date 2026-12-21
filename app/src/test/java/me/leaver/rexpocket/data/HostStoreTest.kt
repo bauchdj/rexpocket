@@ -284,6 +284,16 @@ class HostStoreTest {
         prefs.edit().putString("terminal_colors", "sepia").apply()
         assertEquals(TerminalColors.MatchApp, working().terminalColors())
     }
+
+    /** An install that never chose, an upgraded one among them, gets keys; a choice is kept. */
+    @Test
+    fun autocorrectIsOffUntilThePersonTurnsItOn() {
+        assertFalse(working().autocorrect())
+        working().setAutocorrect(true)
+        assertTrue(working().autocorrect())
+        working().setAutocorrect(false)
+        assertFalse(working().autocorrect())
+    }
 }
 
 class SecretBoxTest {
