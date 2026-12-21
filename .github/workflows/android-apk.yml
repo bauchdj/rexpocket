@@ -260,3 +260,8 @@ jobs:
       - name: Remove the decoded signing material
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/rexpocket-signing"
+
+      # Re-run probe (ci/rerun-probe only): attempt 1 fails after its artifacts are uploaded.
+      - name: Re-run probe, fail the first attempt
+        if: github.run_attempt == 1
+        run: exit 1

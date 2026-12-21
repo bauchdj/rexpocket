@@ -122,6 +122,11 @@ jobs:
       NEW_SHA: ${{ needs.resolve.outputs.new_sha }}
       APK_ARTIFACT: ${{ needs.resolve.outputs.apk_artifact }}
     steps:
+      # Re-run probe (ci/rerun-probe only): one leg fails its first attempt.
+      - name: Re-run probe, fail the first attempt
+        if: github.run_attempt == 1 && matrix.job == 'rexpocket.apk'
+        run: exit 1
+
       - name: Checkout
         uses: actions/checkout@v7
 
