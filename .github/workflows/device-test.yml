@@ -237,6 +237,7 @@ jobs:
             me.leaver.rexpocket.ui.FullScreenGridTest \
             me.leaver.rexpocket.ui.FullScreenTest \
             me.leaver.rexpocket.ui.KeyBarLayoutInstrumentedTest \
+            me.leaver.rexpocket.ui.TermMenuTest \
             me.leaver.rexpocket.ui.EmptyHomeTest \
             me.leaver.rexpocket.ui.LargeFontTest \
             me.leaver.rexpocket.ui.LaunchTest \

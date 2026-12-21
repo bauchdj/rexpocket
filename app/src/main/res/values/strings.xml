@@ -459,6 +459,8 @@
     <string name="action_take_over">Take over</string>
     <string name="action_release">Release</string>
     <string name="menu_navigate">Tabs and panes</string>
+    <string name="menu_show_keyboard">Show keyboard</string>
+    <string name="menu_hide_keyboard">Hide keyboard</string>
     <plurals name="pane_count">
         <item quantity="one">%1$d pane</item>
         <item quantity="other">%1$d panes</item>
