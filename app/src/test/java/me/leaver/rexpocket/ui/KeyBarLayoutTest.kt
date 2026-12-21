@@ -138,6 +138,67 @@ class KeyBarLayoutTest {
     }
 }
 
+/**
+ * How the bar shares its width (keyBarSplit) between its three pills, with the bar's own 44 dp keys,
+ * 4 dp inside each pill and 6 dp between them. Any key may sit on any pill, so any pill may be
+ * empty or long.
+ */
+class KeyBarSplitTest {
+    private fun split(width: Float, left: Int = 2, keys: Int = 15, rest: Int = 3) = keyBarSplit(width, left, keys, rest, 44f, 4f, 6f)
+
+    @Test
+    fun theDefaultBarIsLaidOutAsItAlwaysWas() {
+        for (width in listOf(340f, 391f, 500f, 800f)) {
+            val s = split(width)
+            assertEquals(96f, s.left)
+            assertTrue(s.leftWhole)
+            val before = keyBarWidths(width - 96f - 6f, 15, 3, 44f, 4f, 6f)
+            assertEquals("at $width", before.rest, s.rest)
+            assertEquals("at $width", before.restWhole, s.restWhole)
+        }
+    }
+
+    @Test
+    fun anEmptyLeftPillGivesItsRoomToTheOthers() {
+        val s = split(391f, left = 0)
+        assertEquals(0f, s.left)
+        assertEquals(keyBarWidths(391f, 15, 3, 44f, 4f, 6f).rest, s.rest)
+    }
+
+    @Test
+    fun aLongLeftPillScrollsPastItsShareEndingOnAHint() {
+        val s = split(391f, left = 8)
+        assertFalse(s.leftWhole)
+        assertTrue(s.left <= 391f * LEFT_SHARE)
+        assertEquals(PEEK_SET, (s.left - 4f) % 44f, 0.01f)
+    }
+
+    @Test
+    fun withoutAKeyPillTheRightPillIsWholeWhereItFits() {
+        assertEquals(140f, split(391f, keys = 0).rest)
+        assertTrue(split(391f, keys = 0).restWhole)
+        val long = split(391f, keys = 0, rest = 12)
+        assertFalse(long.restWhole)
+        assertTrue(long.rest <= 391f - 96f - 12f)
+        assertEquals(PEEK_SET, (long.rest - 4f) % 44f, 0.01f)
+    }
+
+    @Test
+    fun anEmptyRightPillTakesNothing() {
+        val s = split(391f, rest = 0)
+        assertEquals(0f, s.rest)
+        assertTrue(s.restWhole)
+    }
+
+    @Test
+    fun aLongRightPillBesideTheKeyPillScrollsPastHalfOfWhatIsLeft() {
+        val s = split(391f, rest = 7)
+        assertFalse(s.restWhole)
+        assertTrue(s.rest <= (391f - 96f - 12f) * REST_SHARE)
+        assertEquals(PEEK_SET, (s.rest - 4f) % 44f, 0.01f)
+    }
+}
+
 /** A group's panel is as wide as six keys, and no wider than the window leaves room for. */
 class PanelWidthTest {
     @Test

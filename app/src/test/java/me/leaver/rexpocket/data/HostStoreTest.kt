@@ -1,8 +1,11 @@
 package me.leaver.rexpocket.data
 
 import android.content.SharedPreferences
+import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.ui.asSavedHost
 import org.json.JSONArray
@@ -313,6 +316,42 @@ class HostStoreTest {
         assertTrue(working().keyBarDeskHides())
         working().setKeyBarMode(KeyBarMode.Never)
         assertEquals(KeyBarMode.Never, working().keyBarMode())
+    }
+
+    /**
+     * Each pill is stored on its own, the one order beside them for an older build. What a 212-era
+     * build stored - the one order and the hidden keys - is read as it drew it and stored again in
+     * pills, and an order an older build wrote after a downgrade is read in place of the stale pills.
+     */
+    @Test
+    fun theKeyBarIsStoredPillByPillAndAnOlderBuildsOrderStillWins() {
+        // A 212-era store: the palette taken off, the left pill and the key pill in one order.
+        prefs.edit()
+            .putString("keybar_order", "compose_input,escape,ctrl_c,tab,enter,ctrl,fn,paste,attach,slash,arrows,keyboard,resize_on_keyboard")
+            .putString("keybar_hidden", "command_palette,shift,alt")
+            .putString("keybar_groups", "fn")
+            .apply()
+        val old = working().keyArrangement()
+        assertEquals(listOf(BarKey.ComposeInput), old.left)
+        assertEquals(listOf(BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard), old.rest)
+        assertEquals("compose_input", prefs.getString("keybar_left", null))
+        assertEquals("arrows,keyboard,resize_on_keyboard", prefs.getString("keybar_rest", null))
+        assertEquals(old, working().keyArrangement())
+
+        // The palette in the middle and the left pill empty: stored as such, and read back as such.
+        val moved = old.add(BarKey.CommandPalette, Pill.Keys).remove(BarKey.ComposeInput).add(BarKey.Keyboard, Pill.Keys)
+        working().setKeyArrangement(moved)
+        assertEquals("", prefs.getString("keybar_left", null))
+        assertEquals(moved, working().keyArrangement())
+        assertEquals(emptyList<BarKey>(), working().keyArrangement().shown(Pill.Left))
+        // An older build reads the one order, every key of it there.
+        assertEquals(moved.storedOrder(), prefs.getString("keybar_order", null))
+
+        // Downgraded, the older build writes an order of its own; back up, that order is the bar.
+        prefs.edit().putString("keybar_order", KeyArrangement().storedOrder()).putString("keybar_hidden", "shift,alt").apply()
+        val back = working().keyArrangement()
+        assertEquals(KeyArrangement(), back)
+        assertEquals(KeyArrangement().storedPill(Pill.Left), prefs.getString("keybar_left", null))
     }
 }
 

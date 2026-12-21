@@ -16,11 +16,12 @@ import org.junit.Test
 class BackupPartsTest {
     private val ssh = ExportedHost("agents", ImportAddress("me", "agents.example.com", 22, true), null, null)
 
-    /** A bar nobody has by default: a key moved, one taken off, Shift put on, a group of its own. */
+    /** A bar nobody has by default: a key moved, one taken off, Shift put on, the palette in the key pill, a group of its own. */
     private val arrangement = KeyArrangement()
         .moveTo(BarKey.Tab, 0)
         .remove(BarKey.Slash)
-        .add(BarKey.Shift)
+        .add(BarKey.Shift, Pill.Keys)
+        .add(BarKey.CommandPalette, Pill.Keys)
         .addGroup("Git")
         .let { a -> a.addToGroup(a.groups.last().id, BarKey.Escape).addToGroup(a.groups.last().id, BarKey.Tab) }
         .addPreset(KeyPreset.entries.first { it != KeyPreset.Fn })
@@ -101,6 +102,31 @@ class BackupPartsTest {
         assertEquals(GestureSettings(), b.gestures)
         assertEquals(SecurityPrefs(), b.security)
         assertEquals(emptyList<SettingChange>(), settingChanges(b, CurrentSettings(), ImportPlan(emptyList())))
+    }
+
+    /**
+     * Each pill's keys are written apart, the one order and the hidden keys beside them for an older
+     * build; a file from before the pills has the order alone, split as the build that wrote it drew it.
+     */
+    @Test
+    fun eachPillIsWrittenApartAndAFileOfOneOrderStillReads() {
+        val keyBar = JSONObject(SettingsFormat.write(snapshot).text).getJSONObject("keyBar")
+        val pills = keyBar.getJSONObject("pills")
+        for (pill in Pill.entries) {
+            val names = pills.getJSONArray(pill.name.lowercase()).let { a -> List(a.length()) { a.getString(it) } }
+            assertEquals(pill.name, arrangement.order(pill).map { it.pref }, names)
+        }
+        assertEquals("compose_input", pills.getJSONArray("left").getString(0))
+        assertEquals(arrangement.storedOrder(), keyBar.getJSONArray("order").let { a -> List(a.length()) { a.getString(it) } }.joinToString(","))
+
+        val root = JSONObject(SettingsFormat.write(snapshot).text)
+        root.getJSONObject("keyBar").remove("pills")
+        val old = parsed(root.toString()).keyBar!!.arrangement!!
+        // The palette, named in the order after the key pill's first keys, goes back to the left pill as an older build drew it.
+        assertEquals(listOf(BarKey.ComposeInput, BarKey.CommandPalette), old.left)
+        assertEquals(arrangement.keys - BarKey.CommandPalette, old.keys)
+        assertEquals(arrangement.rest, old.rest)
+        assertEquals(arrangement.groups, old.groups)
     }
 
     private val multi = ExportedHost(
@@ -186,10 +212,10 @@ class BackupPartsTest {
     @Test
     fun aKeyANewerAppAddedIsKeptAndABadValueIsRefused() {
         val root = JSONObject(SettingsFormat.write(snapshot).text)
-        root.getJSONObject("keyBar").getJSONArray("order").put("teleport")
+        root.getJSONObject("keyBar").getJSONObject("pills").getJSONArray("keys").put("teleport")
         val b = parsed(root.toString())
         // The key is kept where it was stored but is neither listed nor drawn: the bar is the same.
-        assertTrue(b.keyBar!!.arrangement!!.storedOrder().split(',').contains("teleport"))
+        assertTrue(b.keyBar!!.arrangement!!.storedPill(Pill.Keys).split(',').contains("teleport"))
         for (pill in Pill.entries) assertEquals(arrangement.listed(pill), b.keyBar!!.arrangement!!.listed(pill))
 
         fun with(edit: JSONObject.() -> Unit): SettingsProblem = problem(JSONObject(SettingsFormat.write(snapshot).text).apply(edit).toString())
@@ -197,6 +223,8 @@ class BackupPartsTest {
         assertEquals("keyBar.always", with { getJSONObject("keyBar").put("always", "yes") }.field)
         assertEquals("keyBar.mode", with { getJSONObject("keyBar").put("mode", "sometimes") }.field)
         assertEquals("keyBar.deskHides", with { getJSONObject("keyBar").put("deskHides", "yes") }.field)
+        assertEquals("keyBar.pills", with { getJSONObject("keyBar").put("pills", "left") }.field)
+        assertEquals("keyBar.pills.rest", with { getJSONObject("keyBar").getJSONObject("pills").put("rest", "keyboard") }.field)
         assertEquals("keyBar.groups[1].id", with { getJSONObject("keyBar").getJSONArray("groups").getJSONObject(0).put("id", "Not An Id") }.field)
         assertEquals("keyBar.order[1]", with { getJSONObject("keyBar").put("order", JSONArray().put(5)) }.field)
         assertEquals("gestures.tap", with { getJSONObject("gestures").put("tap", "spin") }.field)

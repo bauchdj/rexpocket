@@ -3,9 +3,53 @@ package me.leaver.rexpocket.ui
 import kotlin.math.floor
 import me.leaver.rexpocket.core.BarKey
 
-// How the key bar's width is shared between its two pills. Pure, in dp, so it is tested on the JVM.
+// How the key bar's width is shared between its three pills. Pure, in dp, so it is tested on the JVM.
 
-/** The two pills' widths, in dp, and whether the small pill shows all its keys whole. */
+/**
+ * The left and right pills' widths, in dp, and whether each shows all its keys whole; the key pill
+ * takes what they leave.
+ */
+internal data class KeyBarSplit(val left: Float, val leftWhole: Boolean, val rest: Float, val restWhole: Boolean)
+
+/**
+ * Shares the bar's [width] dp between the left pill of [left] keys, the key pill of [keys] and the
+ * right pill of [rest]; a pill of none is not drawn. Each key is [key] dp, each pill has [pad] dp
+ * inside both ends, and [gap] dp lies between pills. Any key may sit on any pill, so a small pill
+ * may be given many:
+ *
+ * - The left pill shows whole up to [LEFT_SHARE] of the bar. Past that it scrolls, its last key
+ *   showing [PEEK_SET] dp at its edge as the hint that more follow.
+ * - Without a key pill, the right pill keeps the right, whole where it fits, else as the left.
+ * - Beside one, the right pill scrolls the same way once it would take more than [REST_SHARE] of
+ *   what the left pill leaves, and more than its three keys by default take; up to that the two
+ *   share it as [keyBarWidths] says, so the bar as it comes is laid out as it always was.
+ */
+internal fun keyBarSplit(width: Float, left: Int, keys: Int, rest: Int, key: Float, pad: Float, gap: Float): KeyBarSplit {
+    fun full(n: Int) = n * key + 2 * pad
+    // A scrolling pill no wider than [cap], ending on a hint of its next key.
+    fun capped(cap: Float) = pad + floor(((cap - pad - PEEK_SET) / key).coerceAtLeast(0f)) * key + PEEK_SET
+    val leftWhole = left == 0 || full(left) <= width * LEFT_SHARE
+    val leftWidth = if (left == 0) 0f else if (leftWhole) full(left) else capped(width * LEFT_SHARE)
+    // What the key pill and the right pill have between them, the gap before them included.
+    val after = (width - if (left == 0) 0f else leftWidth + gap).coerceAtLeast(0f)
+    if (rest == 0) return KeyBarSplit(leftWidth, leftWhole, 0f, true)
+    if (keys == 0) {
+        val room = (after - gap).coerceAtLeast(0f)
+        return if (full(rest) <= room) KeyBarSplit(leftWidth, leftWhole, full(rest), true) else KeyBarSplit(leftWidth, leftWhole, capped(room), false)
+    }
+    val cap = maxOf((after - gap).coerceAtLeast(0f) * REST_SHARE, full(3))
+    if (full(rest) > cap) return KeyBarSplit(leftWidth, leftWhole, capped(cap), false)
+    val widths = keyBarWidths(after, keys, rest, key, pad, gap)
+    return KeyBarSplit(leftWidth, leftWhole, widths.rest, widths.restWhole)
+}
+
+/** The most of the bar the left pill takes before it scrolls. */
+internal const val LEFT_SHARE = 0.45f
+
+/** The most of what the left pill leaves that the right pill takes beside the key pill before it scrolls. */
+internal const val REST_SHARE = 0.5f
+
+/** The key pill's and the right pill's widths, in dp, and whether the right pill shows all its keys whole. */
 internal data class KeyBarWidths(val keys: Float, val rest: Float, val restWhole: Boolean)
 
 /**

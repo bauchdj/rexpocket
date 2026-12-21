@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.verticalScroll
@@ -111,11 +112,12 @@ import kotlin.math.abs
 // The bar under the terminal: the keys a phone keyboard does not have, in floating groups.
 
 /**
- * The bar under the terminal, after Rex for iOS: floating groups on the terminal's paper. The
- * command palette and the compose toggle sit at the left; the keys a phone keyboard lacks share
- * the wide pill, which shows what fits and scrolls to the rest; the arrow stick, the keyboard key
- * and the resize switch keep the right, in the same place. Which keys each group holds, and in what
- * order, is the person's own (Settings, Keyboard, Arrange keys).
+ * The bar under the terminal, after Rex for iOS: floating groups on the terminal's paper. By
+ * default the command palette and the compose toggle sit at the left; the keys a phone keyboard
+ * lacks share the wide pill, which shows what fits and scrolls to the rest; the arrow stick, the
+ * keyboard key and the resize switch keep the right, in the same place. Which keys each pill holds,
+ * and in what order, is the person's own (Settings, Keyboard, Arrange keys): any key may sit on any
+ * pill, and a pill with no keys is not drawn.
  *
  * The pill starts with what an agent asks for most: back out, interrupt, complete, accept, `ctrl`.
  * Fn, paste, the paperclip and a slash for pi's command menu follow, then `- | ~`. C-c is red while
@@ -155,146 +157,96 @@ internal fun KeyBar(
     /** False while an upload is running: a second file would only be dropped. */
     attachReady: Boolean,
     onKeyboard: () -> Unit,
-    /** The keys of each group in the person's order, and which show. */
+    /** The keys of each pill in the person's order, and the groups. */
     arrangement: KeyArrangement = KeyArrangement(),
     ctrlC: CtrlCKey = CtrlCKey.Tap,
 ) {
-    val scroll = rememberScrollState()
-    val pill = RoundedCornerShape(50)
-    val left = arrangement.shown(Pill.Left)
-    val keys = arrangement.shown(Pill.Keys)
-    // The full screen key is drawn only where the screen can go full screen.
-    val restKeys = arrangement.shown(Pill.Rest).filter { it != BarKey.FullScreen || onFullScreen != null }
+    val actions = KeyActions(
+        mods, busy, ctrlC, onMod, onKey, onDeskKey, onNewLine, onPaste, onAttach, attachReady, onInsertPath,
+        imeUp, composeOpen, resizeOnKeyboard, onResizeOnKeyboardToggle, onCommandPalette, onComposeToggle, onFullScreen, onKeyboard,
+    )
+    val left = arrangement.shown(Pill.Left).filter(actions::draws)
+    val keys = arrangement.shown(Pill.Keys).filter(actions::draws)
+    val rest = arrangement.shown(Pill.Rest).filter(actions::draws)
     // One group's panel at a time; it goes when its key leaves the bar.
     // Kept across a rotation, as the screen's other state is.
     var pinned by rememberSaveable { mutableStateOf<String?>(null) }
-    val openGroup = pinned?.takeIf { id -> keys.any { it is BarKey.Group && it.id == id } }
-    val actions = KeyActions(mods, busy, ctrlC, onMod, onKey, onDeskKey, onNewLine, onPaste, onAttach, attachReady, onInsertPath)
+    val openGroup = pinned?.takeIf { id -> (left + keys + rest).any { it is BarKey.Group && it.id == id } }
+    // Back puts an open panel away first, as it would a menu, before it leaves the terminal.
+    BackHandler(enabled = openGroup != null) { pinned = null }
+    val onGroup = { id: String -> pinned = if (openGroup == id) null else id }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        // How many keys each pill has decides how the wide pill and the right one share what the
-        // left pill leaves, so both show their hint and the right pill's last key shows whole where it fits.
-        val leftTaken = if (left.isEmpty()) 0.dp else KEY_SIZE * left.size + PILL_PAD * 2 + GROUP_GAP
-        val widths = keyBarWidths((maxWidth - leftTaken).value, keys.size, restKeys.size, KEY_SIZE.value, PILL_PAD.value, GROUP_GAP.value)
+        // How many keys each pill has decides how they share the bar: see keyBarSplit.
+        val split = keyBarSplit(maxWidth.value, left.size, keys.size, rest.size, KEY_SIZE.value, PILL_PAD.value, GROUP_GAP.value)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(GROUP_GAP),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Left utility capsule: Command Palette + Compose Input toggle (Android-native Material icons).
-            if (left.isNotEmpty()) Row(
-                Modifier.height(BAR_HEIGHT).floating(pill).padding(horizontal = PILL_PAD),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (barKey in left) when (barKey) {
-                    BarKey.CommandPalette -> Key(
-                        label = stringResource(R.string.command_palette),
-                        modifier = Modifier.size(KEY_SIZE).guideTarget(GuideSpot.KeyPalette),
-                        icon = R.drawable.ic_bolt,
-                    ) { onCommandPalette() }
-                    BarKey.ComposeInput -> Key(
-                        label = stringResource(R.string.compose_toggle),
-                        modifier = Modifier.size(KEY_SIZE).guideTarget(GuideSpot.KeyCompose),
-                        color = if (composeOpen) Colors.accent else Colors.ink,
-                        plate = if (composeOpen) Colors.keyOn else Colors.clear,
-                        icon = R.drawable.ic_compose,
-                    ) { onComposeToggle() }
-                    else -> Unit
+            if (left.isNotEmpty()) {
+                KeyPill(left, arrangement, actions, openGroup, onGroup, Modifier.then(if (split.leftWhole) Modifier else Modifier.width(split.left.dp)), LEFT_PILL_TAG, fade = 20.dp)
+            }
+            // The wide pill takes what the others leave, so together they always fill the bar. With
+            // none, the right pill keeps its place at the right.
+            if (keys.isNotEmpty()) {
+                KeyPill(keys, arrangement, actions, openGroup, onGroup, Modifier.weight(1f), KEY_PILL_TAG, fade = 24.dp)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            // Whole where the bar has room, otherwise a part of its last key shows at the edge, as
+            // the wide pill shows its further keys, a swipe away. Whole, the pill wraps its keys, so
+            // rounding the widths to pixels never leaves it a pixel short and scrolling.
+            if (rest.isNotEmpty()) {
+                KeyPill(rest, arrangement, actions, openGroup, onGroup, Modifier.then(if (split.restWhole) Modifier else Modifier.width(split.rest.dp)), REST_PILL_TAG, fade = 20.dp)
+            }
+        }
+    }
+}
+
+/**
+ * One pill of the bar: its [keys] in a row that scrolls when the pill is narrower than they are,
+ * under a fade at the end where more follow. Every key is drawn the same on any pill. The arrow
+ * stick takes its own drags before this scroll sees them, so steering never scrolls it.
+ */
+@Composable
+private fun KeyPill(
+    keys: List<BarKey>,
+    arrangement: KeyArrangement,
+    actions: KeyActions,
+    openGroup: String?,
+    onGroup: (String) -> Unit,
+    modifier: Modifier,
+    tag: String,
+    fade: Dp,
+) {
+    val scroll = rememberScrollState()
+    Box(modifier.height(BAR_HEIGHT).floating(RoundedCornerShape(50)).testTag(tag)) {
+        Row(
+            Modifier.fillMaxHeight().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val key = Modifier.size(KEY_SIZE)
+            for (barKey in keys) {
+                if (barKey is BarKey.Group) {
+                    val group = arrangement.group(barKey.id) ?: continue
+                    GroupKey(group, key, open = openGroup == group.id, actions = actions) { onGroup(group.id) }
+                } else {
+                    BarKeyFace(barKey, key.guideTarget(guideSpotOf(barKey)), Colors.clear, actions)
                 }
             }
-
-            // With every key of the wide pill hidden, the right pill keeps its place at the right.
-            if (keys.isEmpty()) Spacer(Modifier.weight(1f))
-            // Center scrollable key capsule: clear Android/PC labels and common terminal symbols. It
-            // takes what the right pill leaves, so together they always fill the bar.
-            if (keys.isNotEmpty()) Box(Modifier.weight(1f).height(BAR_HEIGHT).floating(pill).testTag(KEY_PILL_TAG)) {
-                Row(
-                    Modifier.fillMaxSize().horizontalScroll(scroll).padding(horizontal = PILL_PAD),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val key = Modifier.size(KEY_SIZE)
-                    for (barKey in keys) {
-                        if (barKey is BarKey.Group) {
-                            val group = arrangement.group(barKey.id) ?: continue
-                            GroupKey(group, key, open = openGroup == group.id, actions = actions) {
-                                pinned = if (openGroup == group.id) null else group.id
-                            }
-                        } else {
-                            BarKeyFace(barKey, key.guideTarget(guideSpotOf(barKey)), Colors.clear, actions)
-                        }
-                    }
-                }
-                // The pill goes on under this fade, so the key half under it reads as more to swipe to.
-                if (scroll.canScrollForward) {
-                    Box(
-                        Modifier.align(Alignment.CenterEnd).width(24.dp).fillMaxHeight()
-                            .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
-                    )
-                }
-                if (scroll.canScrollBackward) {
-                    Box(
-                        Modifier.align(Alignment.CenterStart).width(24.dp).fillMaxHeight()
-                            .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
-                    )
-                }
-            }
-
-            // Right control capsule: the stick, the keyboard key and the resize switch, in the
-            // person's order. Whole where the bar has room, otherwise a part of its last key shows at
-            // the edge, as the wide pill shows its further keys, a swipe away. Whole, the pill wraps
-            // its keys, so rounding the widths to pixels never leaves it a pixel short and scrolling.
-            // The stick takes its own drags before this scroll sees them, so steering never scrolls it.
-            val controls = rememberScrollState()
+        }
+        // The pill goes on under these fades, so a key half under one reads as more to swipe to.
+        if (scroll.canScrollForward) {
             Box(
-                Modifier
-                    .then(if (widths.restWhole) Modifier else Modifier.width(widths.rest.dp))
-                    .height(BAR_HEIGHT)
-                    .floating(pill)
-                    .testTag(REST_PILL_TAG),
-            ) {
-                Row(
-                    Modifier.fillMaxHeight().horizontalScroll(controls).padding(horizontal = PILL_PAD),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (barKey in restKeys) when (barKey) {
-                        BarKey.Arrows -> ArrowStick(Modifier.size(KEY_SIZE)) { code -> onKey(KeyPress(code, 0), "") }
-                        BarKey.Keyboard -> Key(
-                            stringResource(R.string.key_keyboard),
-                            Modifier.size(KEY_SIZE),
-                            icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
-                        ) { onKeyboard() }
-                        BarKey.ResizeOnKeyboard -> Key(
-                            label = stringResource(
-                                if (resizeOnKeyboard) R.string.terminal_resize_keyboard_on
-                                else R.string.terminal_resize_keyboard_off,
-                            ),
-                            modifier = Modifier.size(KEY_SIZE),
-                            color = if (resizeOnKeyboard) Colors.accent else Colors.ink,
-                            plate = if (resizeOnKeyboard) Colors.keyOn else Colors.clear,
-                            plateShape = RoundedCornerShape(50),
-                            icon = R.drawable.ic_keyboard_resize,
-                        ) { onResizeOnKeyboardToggle() }
-                        BarKey.FullScreen -> Key(
-                            stringResource(R.string.action_full_screen),
-                            Modifier.size(KEY_SIZE),
-                            icon = R.drawable.ic_fullscreen,
-                        ) { onFullScreen?.invoke() }
-                        else -> Unit
-                    }
-                }
-                // The pill goes on under these fades, so a key half under one reads as more to swipe to.
-                if (controls.canScrollForward) {
-                    Box(
-                        Modifier.align(Alignment.CenterEnd).width(20.dp).fillMaxHeight()
-                            .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
-                    )
-                }
-                if (controls.canScrollBackward) {
-                    Box(
-                        Modifier.align(Alignment.CenterStart).width(20.dp).fillMaxHeight()
-                            .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
-                    )
-                }
-            }
+                Modifier.align(Alignment.CenterEnd).width(fade).fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(Colors.clear, Colors.raised))),
+            )
+        }
+        if (scroll.canScrollBackward) {
+            Box(
+                Modifier.align(Alignment.CenterStart).width(fade).fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(Colors.raised, Colors.clear))),
+            )
         }
     }
 }
@@ -527,11 +479,23 @@ private class KeyActions(
     val onAttach: () -> Unit,
     val attachReady: Boolean,
     val onInsertPath: () -> Unit,
-)
+    val imeUp: Boolean,
+    val composeOpen: Boolean,
+    val resizeOnKeyboard: Boolean,
+    val onResizeOnKeyboardToggle: () -> Unit,
+    val onCommandPalette: () -> Unit,
+    val onComposeToggle: () -> Unit,
+    /** Null where the screen cannot go full screen: the full screen key is then not drawn. */
+    val onFullScreen: (() -> Unit)?,
+    val onKeyboard: () -> Unit,
+) {
+    /** Whether [key] is drawn here: a key this build does not know never is, nor full screen where the screen cannot go there. */
+    fun draws(key: BarKey): Boolean = key !is BarKey.Unknown && (key != BarKey.FullScreen || onFullScreen != null)
+}
 
 /**
- * One key of the key pill or of a group's panel, on its [plate]: it does the same wherever it sits,
- * with the modifiers the row holds. Group keys and the small pills' keys are drawn by the bar itself.
+ * One key of a pill or of a group's panel, on its [plate]: it does the same wherever it sits, with
+ * the modifiers the row holds. Group keys, which open a panel, are drawn by the pill.
  */
 @Composable
 private fun BarKeyFace(barKey: BarKey, modifier: Modifier, plate: Color, a: KeyActions) {
@@ -616,10 +580,37 @@ private fun BarKeyFace(barKey: BarKey, modifier: Modifier, plate: Color, a: KeyA
                 description = if (c == ' ') stringResource(R.string.key_space) else null,
             ) { typedPress(c)?.let { a.onKey(it, "") } }
         }
-        // Full screen sits on the right pill only, and a key this build does not know is never drawn.
-        is BarKey.Group, BarKey.CommandPalette, BarKey.ComposeInput, BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard,
-        BarKey.FullScreen, is BarKey.Unknown,
-        -> Unit
+        BarKey.CommandPalette -> Key(stringResource(R.string.command_palette), modifier, plate = plate, icon = R.drawable.ic_bolt) { a.onCommandPalette() }
+        BarKey.ComposeInput -> Key(
+            label = stringResource(R.string.compose_toggle),
+            modifier = modifier,
+            color = if (a.composeOpen) Colors.accent else Colors.ink,
+            plate = if (a.composeOpen) Colors.keyOn else plate,
+            icon = R.drawable.ic_compose,
+        ) { a.onComposeToggle() }
+        BarKey.Arrows -> ArrowStick(modifier) { code -> a.onKey(KeyPress(code, 0), "") }
+        BarKey.Keyboard -> Key(
+            stringResource(R.string.key_keyboard),
+            modifier,
+            plate = plate,
+            icon = if (a.imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
+        ) { a.onKeyboard() }
+        BarKey.ResizeOnKeyboard -> Key(
+            label = stringResource(
+                if (a.resizeOnKeyboard) R.string.terminal_resize_keyboard_on
+                else R.string.terminal_resize_keyboard_off,
+            ),
+            modifier = modifier,
+            color = if (a.resizeOnKeyboard) Colors.accent else Colors.ink,
+            plate = if (a.resizeOnKeyboard) Colors.keyOn else plate,
+            plateShape = RoundedCornerShape(50),
+            icon = R.drawable.ic_keyboard_resize,
+        ) { a.onResizeOnKeyboardToggle() }
+        BarKey.FullScreen -> a.onFullScreen?.let { onFullScreen ->
+            Key(stringResource(R.string.action_full_screen), modifier, plate = plate, icon = R.drawable.ic_fullscreen) { onFullScreen() }
+        }
+        // A group key is the pill's to draw, and a key this build does not know is never drawn.
+        is BarKey.Group, is BarKey.Unknown -> Unit
     }
 }
 
@@ -646,7 +637,8 @@ internal fun arrowFace(code: String): Pair<Int, Int> = when (code) {
     else -> R.drawable.ic_arrow_right to R.string.key_right
 }
 
-/** The tags of the bar's two pills, and of [group]'s key on the bar and its panel (Fn keeps the tags it had), for the screen tests. */
+/** The tags of the bar's three pills, and of [group]'s key on the bar and its panel (Fn keeps the tags it had), for the screen tests. */
+internal const val LEFT_PILL_TAG = "left-pill"
 internal const val KEY_PILL_TAG = "key-pill"
 internal const val REST_PILL_TAG = "rest-pill"
 internal const val MORE_KEYS_TAG = "more_keys"
@@ -701,7 +693,7 @@ private fun GroupPanel(group: KeyGroup, maxHeight: Dp, a: KeyActions) {
             .testTag(groupPanelTag(group.id)),
         verticalArrangement = Arrangement.spacedBy(CHORD_GAP),
     ) {
-        for (row in panelRows(group.shown)) {
+        for (row in panelRows(group.shown.filter(a::draws))) {
             Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(CHORD_GAP)) {
                 for (k in row.keys) BarKeyFace(k, Modifier.weight(1f).fillMaxHeight(), Colors.key, a)
                 repeat(row.slots - row.keys.size) { Spacer(Modifier.weight(1f)) }

@@ -268,9 +268,10 @@ object SettingsFormat {
      * `keyBar`: when the bar is drawn, whether a desk keyboard hides it, the C-c key, and the
      * arrangement as the phone stores it. The mode is `mode` and the desk keyboard's `deskHides`; a
      * file from before them has the `always` switch, read as the phone reads its stored one: the
-     * mode always, and a desk keyboard hiding the bar unless the switch kept it. A key name this
-     * version does not know is a newer app's key and is kept as it was, as a stored one is; a group
-     * id or name that is not one is refused.
+     * mode always, and a desk keyboard hiding the bar unless the switch kept it. The keys are each
+     * pill's under `pills`; a file from before them has the one `order`, split as that build drew it.
+     * A key name this version does not know is a newer app's key and is kept as it was, as a stored
+     * one is; a group id or name that is not one is refused.
      */
     private fun readKeyBar(k: JSONObject): KeyBarPrefs {
         val ctrlC = k.opt("ctrlC").let { v ->
@@ -295,6 +296,14 @@ object SettingsFormat {
         }
         val order = names("order", k, "keyBar.order")
         val hidden = names("hidden", k, "keyBar.hidden")
+        // Each pill's keys, from a file of a build that keeps them apart; an older file has `order` alone.
+        val pills = k.opt("pills").let { v ->
+            if (v == null || v == JSONObject.NULL) null else v as? JSONObject ?: refuse(SettingsProblem.Kind.BadValue, "keyBar.pills")
+        }
+        fun pill(field: String) = pills?.let { names(field, it, "keyBar.pills.$field") }
+        val left = pill("left")
+        val keys = pill("keys")
+        val rest = pill("rest")
         val groupsV = k.opt("groups")
         val groups = if (groupsV == null || groupsV == JSONObject.NULL) null else {
             val arr = groupsV as? JSONArray ?: refuse(SettingsProblem.Kind.BadValue, "keyBar.groups")
@@ -310,12 +319,15 @@ object SettingsFormat {
                 Triple(id, name, names("keys", g, "$path.keys").orEmpty())
             }.distinctBy { it.first }
         }
-        val arrangement = if (order == null && hidden == null && groups == null) null else KeyArrangement.fromStored(
+        val arrangement = if (order == null && hidden == null && groups == null && left == null && keys == null && rest == null) null else KeyArrangement.fromStored(
             order = order,
             hidden = hidden,
             groups = groups?.joinToString(",") { it.first },
             groupKeys = { id -> groups?.firstOrNull { it.first == id }?.third },
             groupName = { id -> groups?.firstOrNull { it.first == id }?.second },
+            left = left,
+            keys = keys,
+            rest = rest,
         )
         return KeyBarPrefs(mode = mode, deskHides = deskHides, ctrlC = ctrlC, arrangement = arrangement)
     }
@@ -351,8 +363,11 @@ object SettingsFormat {
         k.deskHides?.let { put("deskHides", it) }
         k.ctrlC?.let { put("ctrlC", if (it == CtrlCKey.Hold) CtrlCKey.Hold.pref else CtrlCKey.Tap.pref) }
         k.arrangement?.let { a ->
-            put("order", JSONArray(a.storedOrder().split(',').filter { it.isNotEmpty() }))
-            put("hidden", JSONArray(a.storedHidden().split(',').filter { it.isNotEmpty() }))
+            fun names(stored: String) = JSONArray(stored.split(',').filter { it.isNotEmpty() })
+            put("pills", JSONObject().apply { for (pill in Pill.entries) put(pill.name.lowercase(), names(a.storedPill(pill))) })
+            // The one order and the hidden keys, for an older build to read.
+            put("order", names(a.storedOrder()))
+            put("hidden", names(a.storedHidden()))
             put(
                 "groups",
                 JSONArray(a.groups.map { g -> JSONObject().put("id", g.id).put("name", g.name).put("keys", JSONArray(g.keys.map { it.pref })) }),

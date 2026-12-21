@@ -28,12 +28,18 @@ class KeyArrangementTest {
     private val home = BarKey.Desk(DeskKey.Home)
     private val symbols = "-|~".map { BarKey.Typed(it) }
 
-    /** A stored arrangement read back, as the store reads it. */
+    /** A stored arrangement read back, as the store reads it: each pill's list, the groups. */
     private fun KeyArrangement.roundTrip(): KeyArrangement {
-        val keys = groups.associate { it.id to storedGroupKeys(it.id) }
+        val panels = groups.associate { it.id to storedGroupKeys(it.id) }
         val names = groups.associate { it.id to it.name }
-        return KeyArrangement.fromStored(storedOrder(), storedHidden(), storedGroups(), keys::get, names::get)
+        return KeyArrangement.fromStored(
+            storedOrder(), storedHidden(), storedGroups(), panels::get, names::get,
+            left = storedPill(Pill.Left), keys = storedPill(Pill.Keys), rest = storedPill(Pill.Rest),
+        )
     }
+
+    /** Every key a bar has had by default, named as hidden: a stored bar that puts none of them back. */
+    private val allHidden = KeyArrangement.BAR_KEYS_SO_FAR.joinToString(",") { it.pref }
 
     @Test
     fun theDefaultIsTodaysBarAndTodaysFnPanel() {
@@ -69,10 +75,10 @@ class KeyArrangementTest {
 
     @Test
     fun anFnKeyAddedToThePillGoesAtTheEndAndCanBePlacedAnywhereAndRemoved() {
-        val added = default.add(f10)
+        val added = default.add(f10, Pill.Keys)
         assertEquals(default.keys + f10, added.keys)
         assertEquals("Fn keeps its own", default.groups, added.groups)
-        assertEquals(added, added.add(f10))
+        assertEquals(added, added.add(f10, Pill.Keys))
         val placed = added.moveTo(f10, 2)
         assertEquals(listOf(Escape, CtrlC, f10, Tab), placed.keys.take(4))
         assertEquals(listOf(Escape, CtrlC, Tab, f10), placed.move(f10, 1).keys.take(4))
@@ -83,26 +89,36 @@ class KeyArrangementTest {
     }
 
     @Test
-    fun keysGoOnlyWhereTheyBelong() {
-        // The small pills' keys stay in them, and nothing else goes there; group keys stay off panels.
-        assertEquals(default, default.add(Arrows))
-        assertEquals(default, default.add(CommandPalette))
+    fun anyKeyGoesOnAnyPillAndOnOneOnly() {
+        // The palette to the key pill, an Fn key and the keyboard key to the left pill.
+        val a = default.add(CommandPalette, Pill.Keys).add(f10, Pill.Left).add(Keyboard, Pill.Left)
+        assertEquals(listOf(ComposeInput, f10, Keyboard), a.left)
+        assertEquals(default.keys + CommandPalette, a.keys)
+        assertEquals(listOf(Arrows, ResizeOnKeyboard), a.rest)
+        assertEquals(Pill.Keys, a.pillOf(CommandPalette))
+        assertNull(a.pillOf(Shift))
+        assertEquals(a, a.add(f10, Pill.Left))
+        for (key in a.left + a.keys + a.rest) assertEquals(key.pref, 1, Pill.entries.count { key in a.order(it) })
+        // A group key may sit on any pill, as long as its group is there.
+        val fnRight = a.add(fn, Pill.Rest)
+        assertEquals(listOf(Arrows, ResizeOnKeyboard, fn), fnRight.rest)
+        assertFalse(fn in fnRight.keys)
+        assertTrue(fnRight.isShown(home))
+        assertEquals(default, default.add(BarKey.Group("nope"), Pill.Left))
+        // A move stays within the pill.
         assertEquals(listOf(Keyboard, Arrows, ResizeOnKeyboard), default.move(Arrows, 1).rest)
         assertEquals(listOf(ComposeInput, CommandPalette), default.move(CommandPalette, 1).left)
         assertEquals(default.keys, default.move(Arrows, -5).keys)
+        // A group takes every key but the group keys.
         assertEquals(default, default.addToGroup(BarKey.FN_GROUP, fn))
-        assertEquals(default, default.addToGroup(BarKey.FN_GROUP, Keyboard))
-        assertEquals(default, default.addToGroup(BarKey.FN_GROUP, ComposeInput))
-        assertEquals(default, default.add(BarKey.Group("nope")))
-        assertFalse(default.fits(Arrows, null))
-        assertFalse(default.fits(CommandPalette, null))
-        assertTrue(default.fits(f10, null))
+        val screen = listOf(Keyboard, ComposeInput, Arrows, BarKey.FullScreen)
+        assertEquals(screen, screen.fold(default) { s, k -> s.addToGroup(BarKey.FN_GROUP, k) }.group(BarKey.FN_GROUP)!!.keys.takeLast(4))
+        assertTrue(default.fits(Arrows, null) && default.fits(CommandPalette, null) && default.fits(f10, null))
+        assertFalse(default.fits(BarKey.Group("nope"), null))
         assertFalse(default.fits(fn, BarKey.FN_GROUP))
-        assertTrue(default.catalogue(Pill.Rest).none { it == Keyboard })
-        assertTrue(default.catalogue(Pill.Keys).none { it.pill != Pill.Keys })
-        assertTrue(default.catalogue(Pill.Keys, BarKey.FN_GROUP).none { it is BarKey.Group || it.pill != Pill.Keys })
-        assertEquals(listOf(Arrows, ResizeOnKeyboard, BarKey.FullScreen), default.catalogue(Pill.Rest))
-        assertEquals(listOf(CommandPalette, ComposeInput), default.catalogue(Pill.Left))
+        // Every pill's Add keys offers every key there is; a panel's, all but the group keys.
+        assertEquals((BarKey.catalogue + fn).toSet(), default.catalogue().toSet())
+        assertEquals(BarKey.catalogue, default.catalogue(BarKey.FN_GROUP))
     }
 
     @Test
@@ -114,6 +130,56 @@ class KeyArrangementTest {
         assertEquals(listOf(Keyboard), bare.shown(Pill.Rest))
         assertEquals(listOf(Keyboard), bare.roundTrip().rest)
         assertEquals(emptyList<BarKey>(), bare.roundTrip().left)
+        assertEquals(emptyList<BarKey>(), bare.roundTrip().keys)
+    }
+
+    @Test
+    fun theKeyboardKeyMovesToAnyPillAndStaysOnOne() {
+        val a = default.add(Keyboard, Pill.Keys).moveTo(Keyboard, 0)
+        assertEquals(Keyboard, a.keys.first())
+        assertEquals(listOf(Arrows, ResizeOnKeyboard), a.rest)
+        assertEquals(a, a.remove(Keyboard))
+        assertEquals(a, a.roundTrip())
+        // Stored on no pill (a file edited by hand), it comes back on the right pill.
+        val lost = KeyArrangement.fromStored(null, allHidden, left = "", keys = "escape", rest = "")
+        assertEquals(listOf(Keyboard), lost.rest)
+        assertEquals(listOf(Escape), lost.keys)
+    }
+
+    @Test
+    fun anEmptyLeftPillWithThePaletteInTheMiddleReadsBack() {
+        val a = default.add(CommandPalette, Pill.Keys).moveTo(CommandPalette, 3).remove(ComposeInput)
+        assertEquals(emptyList<BarKey>(), a.shown(Pill.Left))
+        assertEquals(listOf(Escape, CtrlC, Tab, CommandPalette, Enter), a.keys.take(5))
+        assertEquals("", a.storedPill(Pill.Left))
+        assertEquals(a, a.roundTrip())
+        assertTrue(a.isShown(CommandPalette))
+    }
+
+    @Test
+    fun eachPillsListIsTheBarAsStored() {
+        // A key named on two pills keeps the first; the keys a pill lists are not put back where
+        // an older build kept them, nor are the ones hidden.
+        val a = KeyArrangement.fromStored(null, allHidden, left = "escape,keyboard", keys = "escape,tab,warp", rest = "command_palette")
+        assertEquals(listOf(Escape, Keyboard), a.left)
+        assertEquals(listOf(Tab, BarKey.Unknown("warp")), a.keys)
+        assertEquals(listOf(CommandPalette), a.rest)
+        // A default key no list holds and the hidden list does not name came since: it goes back in its place.
+        assertEquals(listOf(Escape, Keyboard), KeyArrangement.fromStored(null, allHidden.replace("shift,", ""), left = "escape,keyboard", keys = "", rest = "").left)
+        assertTrue(KeyArrangement.fromStored(null, allHidden.replace("shift,", ""), left = "escape,keyboard", keys = "", rest = "").keys == listOf(Shift))
+    }
+
+    /** What pocket.212 stored: one order of every pill's keys, the left pill's first. */
+    @Test
+    fun a212BarComesBackOnTheSamePills() {
+        val order = "compose_input,escape,ctrl_c,tab,enter,ctrl,fn,paste,attach,insert_path,slash,char_2d,arrows,keyboard,resize_on_keyboard,full_screen"
+        val a = KeyArrangement.fromStored(order, "command_palette,shift,alt")
+        assertEquals(listOf(ComposeInput), a.left)
+        assertEquals(listOf(Escape, CtrlC, Tab, Enter, Ctrl, fn, Paste, Attach, BarKey.InsertPath, Slash, BarKey.Typed('-')), a.keys)
+        assertEquals(listOf(Arrows, Keyboard, ResizeOnKeyboard, BarKey.FullScreen), a.rest)
+        assertEquals(a, a.roundTrip())
+        // What it writes for pocket.212 to read is the order it stored.
+        assertEquals(order, a.storedOrder())
     }
 
     @Test
@@ -186,7 +252,8 @@ class KeyArrangementTest {
 
     @Test
     fun everyArrangementReadsBack() {
-        val a = default.add(f10).moveTo(f10, 1).remove(Tab).add(Alt).move(ResizeOnKeyboard, -2).remove(CommandPalette)
+        val a = default.add(f10, Pill.Keys).moveTo(f10, 1).remove(Tab).add(Alt, Pill.Keys).move(ResizeOnKeyboard, -2).remove(CommandPalette)
+            .add(Keyboard, Pill.Left).add(BarKey.Typed('~'), Pill.Rest)
             .remove(BarKey.Typed('|')).addPreset(KeyPreset.Vim).addGroup("日本語キーグループ").addToGroup("c1", BarKey.Chord('z'))
             .renameGroup("fn", "More").removeFromGroup("fn", home)
         assertEquals(a, a.roundTrip())
@@ -242,14 +309,14 @@ class KeyArrangementTest {
         assertFalse(off.roundTrip().has(ComposeInput))
         val noSymbol = default.remove(BarKey.Typed('~'))
         assertFalse(noSymbol.roundTrip().has(BarKey.Typed('~')))
-        assertTrue(BarKey.Typed('~') in default.catalogue(Pill.Keys))
+        assertTrue(BarKey.Typed('~') in default.catalogue())
     }
 
     @Test
     fun anOlderBuildReadsTheBarItKnows() {
         // What an older version's reader makes of this version's stored keys: it drops the names it
         // does not know and puts back any of its keys that neither list names. Each of them is named.
-        val a = default.add(f10).remove(Escape).addPreset(KeyPreset.Htop)
+        val a = default.add(f10, Pill.Keys).remove(Escape).addPreset(KeyPreset.Htop)
         val order = a.storedOrder().split(',')
         val hidden = a.storedHidden().split(',')
         for (key in KeyArrangement.BAR_KEYS_SO_FAR) assertTrue(key.pref, key.pref in order || key.pref in hidden)
@@ -266,15 +333,16 @@ class KeyArrangementTest {
         assertEquals(listOf(Slash, Escape, CtrlC, Enter, Ctrl, Shift, Alt, fn, Paste, Attach), a.shown(Pill.Keys))
         assertEquals("the keyboard key cannot be hidden", listOf(Keyboard, ResizeOnKeyboard, Arrows), a.rest)
         assertEquals(Escape, KeyArrangement.fromStored("tab,ctrl_c", "").keys.first())
-        // A group key whose group is gone, a group from a later build's ids, keys not allowed in a group.
+        // A group key whose group is gone, a group from a later build's ids, group keys in a group
+        // (the only keys a group does not take: the keyboard key may go in one).
         val b = KeyArrangement.fromStored(
             "escape,group_gone,fn,group_c1", "", "fn,c1,BAD,c1",
-            groupKeys = mapOf("fn" to "f10,fn,keyboard,warp,f10", "c1" to null)::get,
+            groupKeys = mapOf("fn" to "f10,fn,keyboard,group_c1,warp,f10", "c1" to null)::get,
             groupName = mapOf("c1" to "   ")::get,
         )
         assertEquals(listOf("fn", "c1"), b.groups.map { it.id })
-        assertEquals(listOf(f10, BarKey.Unknown("warp")), b.group("fn")!!.keys)
-        assertEquals("only the keys this build knows are listed", listOf(f10), b.group("fn")!!.shown)
+        assertEquals(listOf(f10, Keyboard, BarKey.Unknown("warp")), b.group("fn")!!.keys)
+        assertEquals("only the keys this build knows are listed", listOf(f10, Keyboard), b.group("fn")!!.shown)
         assertEquals("c1", b.group("c1")!!.name)
         assertFalse(BarKey.Group("gone") in b.keys)
         assertTrue(BarKey.Group("c1") in b.keys)
@@ -295,12 +363,10 @@ class KeyArrangementTest {
     fun insertPathAndFullScreenAreKeysOfTheirOwn() {
         assertEquals(BarKey.InsertPath, BarKey.fromPref("insert_path"))
         assertEquals(BarKey.FullScreen, BarKey.fromPref("full_screen"))
-        assertEquals(Pill.Keys, BarKey.InsertPath.pill)
-        assertEquals(Pill.Rest, BarKey.FullScreen.pill)
         assertTrue(BarKey.InsertPath.inGroups)
-        assertFalse(BarKey.FullScreen.inGroups)
-        assertTrue(BarKey.InsertPath in default.catalogue(Pill.Keys))
-        assertTrue(BarKey.FullScreen in default.catalogue(Pill.Rest))
+        assertTrue(BarKey.FullScreen.inGroups)
+        assertTrue(BarKey.InsertPath in default.catalogue())
+        assertTrue(BarKey.FullScreen in default.catalogue())
         val a = KeyArrangement.fromStored(forkStored, "shift,alt")
         assertTrue(a.has(BarKey.InsertPath))
         assertTrue(a.has(BarKey.FullScreen))
@@ -308,7 +374,7 @@ class KeyArrangementTest {
         assertEquals(listOf(Arrows, Keyboard, ResizeOnKeyboard, BarKey.FullScreen), a.shown(Pill.Rest))
         assertEquals(a, a.roundTrip())
         // Added by the person to a bar without them, they are stored and come back.
-        val added = default.add(BarKey.InsertPath).add(BarKey.FullScreen)
+        val added = default.add(BarKey.InsertPath, Pill.Keys).add(BarKey.FullScreen, Pill.Rest)
         assertEquals(added, added.roundTrip())
         assertEquals(default, added.remove(BarKey.InsertPath).remove(BarKey.FullScreen).roundTrip())
     }
@@ -347,7 +413,7 @@ class KeyArrangementTest {
         assertEquals(listOf(Escape, compose, Tab, Enter), a.move(Escape, -1).keys)
         assertEquals(listOf(Enter, compose, Escape, Tab), a.moveTo(Enter, 0).keys)
         assertEquals(listOf(Escape, compose, Enter), a.remove(Tab).keys)
-        assertEquals(listOf(Escape, compose, Tab, Enter, Slash), a.add(Slash).keys)
+        assertEquals(listOf(Escape, compose, Tab, Enter, Slash), a.add(Slash, Pill.Keys).keys)
         // A group's panel the same: stored, not listed, kept through moves.
         val g = KeyArrangement(groups = listOf(KeyGroup("c1", "C", listOf(home, compose, f10)))).moveInGroup("c1", home, 1)
         assertEquals(listOf(f10, compose, home), g.group("c1")!!.keys)
