@@ -13,6 +13,7 @@ import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TextScale
@@ -446,14 +447,35 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         prefs.edit().putString(KEY_TERMINAL_COLORS, colors.pref).apply()
     }
 
-    /**
-     * Whether the key bar stays on screen with a keyboard attached. Off by default: the bar is the
-     * screen keyboard's, and a desk keyboard already has every key on it.
-     */
-    fun keyBarAlways(): Boolean = prefs.getBoolean(KEY_KEY_BAR, false)
+    /** When the key bar is drawn; always, unless the person chose otherwise. */
+    fun keyBarMode(): KeyBarMode = KeyBarMode.fromStored(prefs.getString(KEY_KEY_BAR_MODE, null))
 
-    fun setKeyBarAlways(on: Boolean) {
-        prefs.edit().putBoolean(KEY_KEY_BAR, on).apply()
+    /**
+     * The mode, and the switch before it as near as it goes (on for [KeyBarMode.Always]) for an
+     * older build to read. What a desk keyboard does is read from that switch until it is stored,
+     * so it is stored first, as it is now.
+     */
+    fun setKeyBarMode(mode: KeyBarMode) {
+        val deskHides = keyBarDeskHides()
+        prefs.edit()
+            .putString(KEY_KEY_BAR_MODE, mode.pref)
+            .putBoolean(KEY_KEY_BAR_DESK_HIDES, deskHides)
+            .putBoolean(KEY_KEY_BAR, mode == KeyBarMode.Always)
+            .apply()
+    }
+
+    /**
+     * Whether a keyboard on the desk hides the key bar. With nothing stored yet it comes from the
+     * switch that came before it, as [KeyBarMode.deskHidesFromStored] reads it: on unless that
+     * switch kept the bar.
+     */
+    fun keyBarDeskHides(): Boolean = KeyBarMode.deskHidesFromStored(
+        if (prefs.contains(KEY_KEY_BAR_DESK_HIDES)) prefs.getBoolean(KEY_KEY_BAR_DESK_HIDES, true) else null,
+        if (prefs.contains(KEY_KEY_BAR)) prefs.getBoolean(KEY_KEY_BAR, false) else null,
+    )
+
+    fun setKeyBarDeskHides(on: Boolean) {
+        prefs.edit().putBoolean(KEY_KEY_BAR_DESK_HIDES, on).apply()
     }
 
     /** Settings › Security: the app lock, how long away before it asks, and the screenshot block; all off at first. */
@@ -656,6 +678,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_TERMINAL_COLORS = "terminal_colors"
         private const val KEY_KEY_BAR = "key_bar_always"
+        private const val KEY_KEY_BAR_MODE = "key_bar_mode"
+        private const val KEY_KEY_BAR_DESK_HIDES = "key_bar_desk_hides"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_APP_LOCK_AFTER = "app_lock_after"
         private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"

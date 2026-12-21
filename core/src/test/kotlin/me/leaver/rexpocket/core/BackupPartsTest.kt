@@ -37,7 +37,7 @@ class BackupPartsTest {
     private val snapshot = SettingsSnapshot(
         terminalFontScale = 1.1f,
         terminalFont = "jetbrains-nerd",
-        keyBar = KeyBarPrefs(always = true, ctrlC = CtrlCKey.Hold, arrangement = arrangement),
+        keyBar = KeyBarPrefs(mode = KeyBarMode.Keyboard, deskHides = false, ctrlC = CtrlCKey.Hold, arrangement = arrangement),
         gestures = gestures,
         security = SecurityPrefs(lock = true, lockAfterSeconds = 300, blockScreenshots = true),
         hosts = listOf(ssh),
@@ -57,7 +57,8 @@ class BackupPartsTest {
     fun thePartsRoundTrip() {
         val b = parsed(SettingsFormat.write(snapshot).text)
         assertEquals("jetbrains-nerd", b.terminalFont)
-        assertEquals(true, b.keyBar!!.always)
+        assertEquals(KeyBarMode.Keyboard, b.keyBar!!.mode)
+        assertEquals(false, b.keyBar!!.deskHides)
         assertEquals(CtrlCKey.Hold, b.keyBar!!.ctrlC)
         assertEquals(arrangement, b.keyBar!!.arrangement)
         assertEquals(gestures, b.gestures)
@@ -67,7 +68,8 @@ class BackupPartsTest {
         val current = CurrentSettings(
             terminalFontScale = 1.1f,
             terminalFont = "jetbrains-nerd",
-            keyBarAlways = true,
+            keyBarMode = KeyBarMode.Keyboard,
+            keyBarDeskHides = false,
             ctrlC = CtrlCKey.Hold,
             keyArrangement = arrangement,
             gestures = gestures,
@@ -79,7 +81,7 @@ class BackupPartsTest {
         assertTrue(
             keys.containsAll(
                 listOf(
-                    SettingKey.TerminalFont, SettingKey.KeyBarAlways, SettingKey.CtrlC, SettingKey.KeyArrangement,
+                    SettingKey.TerminalFont, SettingKey.KeyBarMode, SettingKey.KeyBarDeskHides, SettingKey.CtrlC, SettingKey.KeyArrangement,
                     SettingKey.Gestures, SettingKey.AppLock, SettingKey.LockAfter, SettingKey.BlockScreenshots,
                 ),
             ),
@@ -90,7 +92,7 @@ class BackupPartsTest {
     fun theDefaultsRoundTripToo() {
         val defaults = SettingsSnapshot(
             terminalFont = "system",
-            keyBar = KeyBarPrefs(always = false, ctrlC = CtrlCKey.Tap, arrangement = KeyArrangement()),
+            keyBar = KeyBarPrefs(mode = KeyBarMode.Always, deskHides = true, ctrlC = CtrlCKey.Tap, arrangement = KeyArrangement()),
             gestures = GestureSettings(),
             security = SecurityPrefs(),
         )
@@ -177,8 +179,8 @@ class BackupPartsTest {
         assertEquals(listOf(ImportAddress("me", "100.92.1.2", 22, true)), b.hosts[0].fallbacks)
         assertTrue(b.notRestored.isEmpty())
         // A file without the later parts changes none of them.
-        val keys = settingChanges(b, CurrentSettings(keyBarAlways = true, gestures = gestures), ImportPlan(emptyList())).map { it.key }
-        assertFalse(SettingKey.Gestures in keys || SettingKey.KeyBarAlways in keys || SettingKey.AppLock in keys || SettingKey.TerminalFont in keys)
+        val keys = settingChanges(b, CurrentSettings(keyBarMode = KeyBarMode.Never, keyBarDeskHides = false, gestures = gestures), ImportPlan(emptyList())).map { it.key }
+        assertFalse(SettingKey.Gestures in keys || SettingKey.KeyBarMode in keys || SettingKey.KeyBarDeskHides in keys || SettingKey.AppLock in keys || SettingKey.TerminalFont in keys)
     }
 
     @Test
@@ -193,6 +195,8 @@ class BackupPartsTest {
         fun with(edit: JSONObject.() -> Unit): SettingsProblem = problem(JSONObject(SettingsFormat.write(snapshot).text).apply(edit).toString())
         assertEquals("keyBar.ctrlC", with { getJSONObject("keyBar").put("ctrlC", "hidden") }.field)
         assertEquals("keyBar.always", with { getJSONObject("keyBar").put("always", "yes") }.field)
+        assertEquals("keyBar.mode", with { getJSONObject("keyBar").put("mode", "sometimes") }.field)
+        assertEquals("keyBar.deskHides", with { getJSONObject("keyBar").put("deskHides", "yes") }.field)
         assertEquals("keyBar.groups[1].id", with { getJSONObject("keyBar").getJSONArray("groups").getJSONObject(0).put("id", "Not An Id") }.field)
         assertEquals("keyBar.order[1]", with { getJSONObject("keyBar").put("order", JSONArray().put(5)) }.field)
         assertEquals("gestures.tap", with { getJSONObject("gestures").put("tap", "spin") }.field)
@@ -200,6 +204,29 @@ class BackupPartsTest {
         assertEquals("security.lockAfterSeconds", with { getJSONObject("security").put("lockAfterSeconds", 42) }.field)
         assertEquals("security.lock", with { getJSONObject("security").put("lock", 1) }.field)
         assertEquals("terminal.font", with { getJSONObject("terminal").put("font", "../../etc") }.field)
+    }
+
+    @Test
+    fun theKeyBarSettingsAreWrittenWithTheSwitchBeforeThemAndAnOlderFilesSwitchStillReads() {
+        for (mode in KeyBarMode.entries) for (deskHides in listOf(false, true)) {
+            val text = SettingsFormat.write(SettingsSnapshot(keyBar = KeyBarPrefs(mode = mode, deskHides = deskHides))).text
+            val keyBar = JSONObject(text).getJSONObject("keyBar")
+            assertEquals(mode.pref, keyBar.getString("mode"))
+            assertEquals(deskHides, keyBar.getBoolean("deskHides"))
+            // What an older build reads: on for always.
+            assertEquals(mode == KeyBarMode.Always, keyBar.getBoolean("always"))
+            assertEquals(KeyBarPrefs(mode = mode, deskHides = deskHides), parsed(text).keyBar)
+        }
+        fun older(always: Boolean?): KeyBarPrefs {
+            val keyBar = JSONObject()
+            always?.let { keyBar.put("always", it) }
+            return parsed(JSONObject().put("format", SettingsFormat.FORMAT).put("keyBar", keyBar).toString()).keyBar!!
+        }
+        // The old line's off only let a desk keyboard hide the bar; on (0.3.10's "Always shown") kept it.
+        assertEquals(KeyBarPrefs(mode = KeyBarMode.Always, deskHides = true), older(always = false))
+        assertEquals(KeyBarPrefs(mode = KeyBarMode.Always, deskHides = false), older(always = true))
+        // No switch at all leaves the phone's as they are.
+        assertEquals(KeyBarPrefs(), older(always = null))
     }
 
     @Test

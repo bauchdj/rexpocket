@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.DoubleTapAction
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.LongPressAction
@@ -172,16 +173,23 @@ class TerminalControlsTest {
 
     @Test
     fun theKeyBarRowsSayWhatTheyWereJustSetTo() = inSettings(controls = false) { model, app ->
-        // The key bar row is a switch, not a picker: a tap flips it.
-        assertRowSays(R.string.keybar_title, string(R.string.keybar_auto))
-        tapRow(R.string.keybar_title)
+        // The key bar is always there until the person picks otherwise in its picker.
         assertRowSays(R.string.keybar_title, string(R.string.keybar_always))
-        assertEquals(true, model.keyBar.value)
-        assertEquals(true, HostStore(app).keyBarAlways())
-        tapRow(R.string.keybar_title)
-        assertRowSays(R.string.keybar_title, string(R.string.keybar_auto))
-        assertEquals(false, HostStore(app).keyBarAlways())
-        tapRow(R.string.keybar_title)
+        pick(R.string.keybar_title, R.string.keybar_with_keyboard)
+        assertRowSays(R.string.keybar_title, string(R.string.keybar_with_keyboard))
+        assertEquals(KeyBarMode.Keyboard, model.keyBarMode.value)
+        assertEquals(KeyBarMode.Keyboard, HostStore(app).keyBarMode())
+        pick(R.string.keybar_title, R.string.keybar_never)
+        assertRowSays(R.string.keybar_title, string(R.string.keybar_never))
+        assertEquals(KeyBarMode.Never, HostStore(app).keyBarMode())
+
+        // The desk keyboard row is a switch: a desk keyboard hides the bar until it is turned off.
+        assertRowSays(R.string.keybar_desk_hides, string(R.string.filter_on))
+        tapRow(R.string.keybar_desk_hides)
+        assertRowSays(R.string.keybar_desk_hides, string(R.string.filter_off))
+        assertEquals(false, model.keyBarDeskHides.value)
+        assertEquals(false, HostStore(app).keyBarDeskHides())
+        assertEquals("the mode stays", KeyBarMode.Never, HostStore(app).keyBarMode())
 
         // The C-c key row cycles: a tap sends it, and a hold sends it unless the program is busy.
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_tap))
@@ -194,7 +202,8 @@ class TerminalControlsTest {
         tapRow(R.string.controls_title)
         compose.onNodeWithContentDescription(string(R.string.action_back)).performClick()
         compose.waitForIdle()
-        assertRowSays(R.string.keybar_title, string(R.string.keybar_always))
+        assertRowSays(R.string.keybar_title, string(R.string.keybar_never))
+        assertRowSays(R.string.keybar_desk_hides, string(R.string.filter_off))
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_hold))
         tapRow(R.string.keybar_ctrl_c)
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_tap))

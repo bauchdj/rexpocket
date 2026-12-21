@@ -120,7 +120,9 @@ class ForkBackupImportTest {
         assertEquals(Appearance(AppTheme.Dark, TerminalColors.Light, AppTextSize.Large), b.appearance)
         assertEquals(1.25f, b.terminalFontScale!!, 0.0001f)
         assertEquals("jetbrains-nerd", b.terminalFont)
-        assertEquals(true, b.keyBar!!.always)
+        // The fork's on kept the bar with a desk keyboard.
+        assertEquals(KeyBarMode.Always, b.keyBar!!.mode)
+        assertEquals(false, b.keyBar!!.deskHides)
         assertEquals(CtrlCKey.Hold, b.keyBar!!.ctrlC)
         assertEquals(
             GestureSettings(TapAction.Toggle, DoubleTapAction.Nothing, LongPressAction.FullScreen, waitForDoubleTap = true, doubleTapMs = 250, longPressMs = 700),

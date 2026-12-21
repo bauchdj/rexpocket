@@ -21,13 +21,6 @@ internal fun rememberHardwareKeyboard(): Boolean {
 }
 
 /**
- * Whether the key bar is drawn. It is the screen keyboard's bar - the keys a phone's keyboard has
- * no room for - so with a keyboard on the desk it is in the way and the pane gets the space, unless
- * someone asked to keep it.
- */
-internal fun keyBarShown(hardwareKeyboard: Boolean, always: Boolean): Boolean = always || !hardwareKeyboard
-
-/**
  * Whether the pane's grid follows the screen keyboard's height instead of staying at the full one:
  * the pane's own switch ([resizeOnKeyboard]), or a program on the alternate screen
  * ([alternateScreen]) - nvim, htop, less - which fills every row of its grid and keeps no history,

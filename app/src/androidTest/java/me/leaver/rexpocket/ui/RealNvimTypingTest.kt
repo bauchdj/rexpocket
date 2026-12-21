@@ -222,7 +222,7 @@ class RealNvimTypingTest {
         val m = launchedModel(compose, app)
         model = m
         // The emulator reports a keyboard on the desk, which takes the key bar away; keep it, as on a phone.
-        compose.runOnUiThread { m.setKeyBar(true) }
+        compose.runOnUiThread { m.setKeyBarDeskHides(false) }
         compose.setContent { RexPocketApp(m) }
         // The shell's prompt is on the pane: it reads what is typed from now on.
         awaitScreen("the shell's prompt on the pane", 30_000) { it.isNotBlank() }

@@ -496,8 +496,13 @@
     <string name="gesture_full_screen_hint">Enters or leaves full screen</string>
     <string name="gesture_double_tap_nothing_hint">No double tap: every tap acts at once</string>
     <string name="gesture_select_hint">Selects the word under the finger; a link is still offered</string>
-    <string name="keybar_auto">Hidden with a keyboard</string>
     <string name="keybar_always">Always shown</string>
+    <string name="keybar_always_hint">The keys stay under the terminal, the screen keyboard up or down</string>
+    <string name="keybar_with_keyboard">Only with the screen keyboard</string>
+    <string name="keybar_with_keyboard_hint">Shown while the screen keyboard or Compose input is up; with them down the terminal gets the room</string>
+    <string name="keybar_never">Never shown</string>
+    <string name="keybar_never_hint">The terminal takes the whole screen; the terminal menu keeps the palette and the keyboard</string>
+    <string name="keybar_desk_hides">Hide with a desk keyboard</string>
     <string name="error_operation_failed">Operation failed</string>
     <string name="state_folded">Folded</string>
     <string name="filter_on">On</string>
