@@ -49,7 +49,7 @@ sends with the window, so a pane that spans two rows is drawn that way.
   programs are exactly as on the desk.
 - **Made for the phone.** Typing goes straight into the pane. A floating dock holds the keyboard,
   Return and a key row: `esc`, `C-c`, arrows that repeat while held, Tab, Return, `ctrl`, paste, a paperclip and `/`.
-  Settings → Keyboard → Arrange keys moves, adds and removes the keys on each pill of the dock, including optional `Shift` and `Alt` keys (hidden by default), and makes key groups. `C-c` can be made to need a hold while the
+  Settings → Keyboard → Arrange keys moves, adds and removes the keys on each pill of the dock, including optional `Shift` and `Alt` keys (hidden by default), and makes key groups. Any key can go on any pill, the command palette and the keyboard key too, and a pill left with no keys is not drawn. `C-c` can be made to need a hold while the
   program is idle, so a stray tap cannot wipe a half-written prompt, or taken off the bar in Arrange keys (`ctrl` then `c` still sends it). `Fn` is a key group: it pins a panel of Home, End, PgUp, PgDn, Ins, Del and
   F1-F12 and the symbols `` | ~ ` \ / - _ ``; the modifiers held in the row apply to them. Hold `ctrl` for
   `C-c` `C-d` `C-z` `C-r` `C-l` `C-a` `C-e` `C-w` `C-j`. Hold Tab and slide to `S-Tab`, `C-Tab` or `C-S-Tab`

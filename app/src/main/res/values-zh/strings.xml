@@ -937,7 +937,11 @@
     <string name="arrange_drag">拖动以移动%1$s</string>
     <string name="arrange_move_up">将%1$s上移</string>
     <string name="arrange_move_down">将%1$s下移</string>
-    <string name="arrange_always">始终在按键栏上：用它唤回键盘</string>
+    <string name="arrange_always">始终在某一组上：用它唤回键盘</string>
+    <string name="arrange_pill_empty">没有按键：这一组不会显示在按键栏上。</string>
+    <string name="arrange_pill_short_left">左侧</string>
+    <string name="arrange_pill_short_keys">中间</string>
+    <string name="arrange_pill_short_rest">右侧</string>
     <string name="arrange_reset">恢复默认</string>
     <string name="arrange_group_groups">按键组</string>
     <string name="arrange_group_panel">本组的按键</string>
@@ -949,7 +953,7 @@
     <string name="arrange_preset_added">已添加</string>
     <string name="arrange_empty_group">空按键组</string>
     <string name="arrange_group_empty">还没有按键。有按键之前，它的键不会出现在按键栏上。</string>
-    <string name="arrange_also_on_pill">也在按键条上</string>
+    <string name="arrange_also_on_bar">也在按键栏上</string>
     <string name="arrange_on_bar">放在按键栏上</string>
     <string name="arrange_on">开</string>
     <string name="arrange_off">关</string>
@@ -968,6 +972,7 @@
     <string name="arrange_group_summary_on">%1$s · 在按键栏上</string>
     <string name="arrange_group_summary_off">%1$s · 不在按键栏上</string>
     <string name="arrange_kind_bar">按键栏自带的键</string>
+    <string name="arrange_kind_screen">屏幕控制</string>
     <string name="arrange_kind_desk">桌面键盘按键</string>
     <string name="arrange_kind_arrows">方向键</string>
     <string name="arrange_kind_control">Ctrl 组合键</string>
@@ -975,6 +980,7 @@
     <string name="arrange_kind_letters">字母和数字</string>
     <string name="arrange_chip_added">已添加</string>
     <string name="arrange_chip_not_added">未添加</string>
+    <string name="arrange_chip_elsewhere">%1$s：点按移到这里</string>
     <string name="arrange_arrow_up">上方向键</string>
     <string name="arrange_arrow_down">下方向键</string>
     <string name="arrange_arrow_left">左方向键</string>

@@ -18,8 +18,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.BarKey
+import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyModifiers
+import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.data.DesignMode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,8 +38,8 @@ import org.junit.runner.RunWith
 class KeyBarLayoutInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    /** The bar as wide as a screen of [screenDp], whatever the emulator's own width. */
-    private fun show(screenDp: Int) {
+    /** The bar as wide as a screen of [screenDp], whatever the emulator's own width, with [arrangement]'s keys. */
+    private fun show(screenDp: Int, arrangement: KeyArrangement = KeyArrangement()) {
         compose.setContent {
             RexTheme(DesignMode.Light) {
                 Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).requiredWidth(screenDp.dp)) {
@@ -51,6 +55,7 @@ class KeyBarLayoutInstrumentedTest {
                         onAttach = {},
                         attachReady = true,
                         onKeyboard = {},
+                        arrangement = arrangement,
                     )
                 }
             }
@@ -117,5 +122,37 @@ class KeyBarLayoutInstrumentedTest {
         val keys = pill(KEY_PILL_TAG)
         val last = keyPillKeys().maxOf { it.right }
         assertTrue("last key ends at $last in pill ${keys.right}", last <= keys.right + 1f)
+    }
+
+    private fun pillCount(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun key(description: Int) = compose.onNodeWithContentDescription(compose.activity.getString(description), useUnmergedTree = true).rect()
+
+    @Test
+    fun withTheLeftPillEmptyThePaletteSitsInTheKeyPillAtTheBarsEdge() {
+        show(411, KeyArrangement().add(BarKey.CommandPalette, Pill.Keys).moveTo(BarKey.CommandPalette, 0).remove(BarKey.ComposeInput))
+        assertEquals("no left pill", 0, pillCount(LEFT_PILL_TAG))
+        val keys = pill(KEY_PILL_TAG)
+        assertEquals("the key pill starts at the bar's margin", 10f.px, keys.left, 1f)
+        val palette = key(R.string.command_palette)
+        assertTrue("palette $palette in the key pill $keys", palette.left >= keys.left && palette.right <= keys.right)
+    }
+
+    @Test
+    fun theKeyboardKeyMovedToTheLeftPillIsDrawnThere() {
+        show(411, KeyArrangement().add(BarKey.Keyboard, Pill.Left))
+        val left = pill(LEFT_PILL_TAG)
+        val keyboard = key(R.string.key_keyboard)
+        assertTrue("keyboard $keyboard in the left pill $left", keyboard.left >= left.left && keyboard.right <= left.right + 1f)
+        assertTrue("the right pill keeps its last key whole", lastRestKey().right <= pill(REST_PILL_TAG).right + 1f)
+    }
+
+    @Test
+    fun withoutAKeyPillTheRightPillKeepsTheRight() {
+        val bare = KeyArrangement().keys.fold(KeyArrangement()) { a, k -> a.remove(k) }
+        show(411, bare)
+        assertEquals("no key pill", 0, pillCount(KEY_PILL_TAG))
+        val rest = pill(REST_PILL_TAG)
+        assertEquals("at the bar's right margin", (411f - 10f).px, rest.right, 1f)
     }
 }

@@ -13,6 +13,7 @@ import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TerminalColors
@@ -508,13 +509,20 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
 
     /**
      * The key bar's keys and its key groups. The first read after an upgrade builds them from what
-     * came before - the Shift, Alt and C-c switches - and stores them, so the bar stays as it was.
-     * The old keys are kept in their old form for an older build to read.
+     * came before - the one order, or the Shift, Alt and C-c switches - and stores them, so the bar
+     * stays as it was. Each pill has its own list; the one order is kept beside them for an older
+     * build to read, with the order the pills were written with, so an order an older build wrote
+     * since (after a downgrade) is read in place of pills it never knew about.
      */
     fun keyArrangement(): KeyArrangement {
         val order = prefs.getString(KEY_KEY_BAR_ORDER, null)
         val hidden = prefs.getString(KEY_KEY_BAR_HIDDEN, null)
         val groups = prefs.getString(KEY_KEY_BAR_GROUPS, null)
+        val pills = order != null && order == prefs.getString(KEY_KEY_BAR_PILLS_OF, null)
+        fun pill(key: String) = if (pills) prefs.getString(key, null) else null
+        val left = pill(KEY_KEY_BAR_LEFT)
+        val keys = pill(KEY_KEY_BAR_KEYS)
+        val rest = pill(KEY_KEY_BAR_REST)
         val arrangement = KeyArrangement.fromStored(
             order = order,
             hidden = hidden,
@@ -524,15 +532,23 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
             legacyShift = prefs.getBoolean(KEY_KEY_BAR_SHIFT, false),
             legacyAlt = prefs.getBoolean(KEY_KEY_BAR_ALT, false),
             legacyCtrlCHidden = prefs.getString(KEY_KEY_BAR_CTRL_C, null) == CtrlCKey.Hidden.pref,
+            left = left,
+            keys = keys,
+            rest = rest,
         )
-        if (order == null || hidden == null || groups == null) setKeyArrangement(arrangement)
+        if (hidden == null || groups == null || left == null || keys == null || rest == null) setKeyArrangement(arrangement)
         return arrangement
     }
 
     fun setKeyArrangement(arrangement: KeyArrangement) {
         val before = prefs.getString(KEY_KEY_BAR_GROUPS, null)?.split(',').orEmpty()
+        val order = arrangement.storedOrder()
         val edit = prefs.edit()
-            .putString(KEY_KEY_BAR_ORDER, arrangement.storedOrder())
+            .putString(KEY_KEY_BAR_LEFT, arrangement.storedPill(Pill.Left))
+            .putString(KEY_KEY_BAR_KEYS, arrangement.storedPill(Pill.Keys))
+            .putString(KEY_KEY_BAR_REST, arrangement.storedPill(Pill.Rest))
+            .putString(KEY_KEY_BAR_ORDER, order)
+            .putString(KEY_KEY_BAR_PILLS_OF, order)
             .putString(KEY_KEY_BAR_HIDDEN, arrangement.storedHidden())
             .putString(KEY_KEY_BAR_GROUPS, arrangement.storedGroups())
         for (group in arrangement.groups) {
@@ -690,6 +706,10 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"
         private const val KEY_KEY_BAR_ORDER = "keybar_order"
         private const val KEY_KEY_BAR_HIDDEN = "keybar_hidden"
+        private const val KEY_KEY_BAR_LEFT = "keybar_left"
+        private const val KEY_KEY_BAR_KEYS = "keybar_keys"
+        private const val KEY_KEY_BAR_REST = "keybar_rest"
+        private const val KEY_KEY_BAR_PILLS_OF = "keybar_pills_of"
         private const val KEY_KEY_BAR_GROUPS = "keybar_groups"
         private const val KEY_KEYBOARD_DOUBLE_TAP = "keyboard_double_tap"
         private const val KEY_DOUBLE_TAP_FULL_SCREEN = "double_tap_full_screen"

@@ -75,7 +75,7 @@ import kotlin.math.roundToInt
 private sealed interface ArrangePage {
     data object Main : ArrangePage
 
-    /** The catalogue for [pill], or for [group]'s panel when [group] is set (the key pill's keys). */
+    /** The catalogue for [pill], or for [group]'s panel when [group] is set. */
     data class Add(val pill: Pill, val group: String? = null) : ArrangePage
 
     data class Group(val id: String) : ArrangePage
@@ -98,10 +98,10 @@ private typealias Change = ((KeyArrangement) -> KeyArrangement) -> Unit
 
 /**
  * Arrange keys: the left pill's keys, the key pill's keys in their order, the key groups, the right
- * pill's keys, and Reset. A key row has a handle to drag it to its place, up and down for one step
- * (and for TalkBack, where a drag is awkward), and remove; the keyboard key has a lock that says why
- * it stays. Every change applies at once. Each group, and each place's "Add keys", is a page of the
- * sheet; back goes up one page.
+ * pill's keys, and Reset. Any key may sit on any pill, and a pill may be empty. A key row has a
+ * handle to drag it to its place, up and down for one step (and for TalkBack, where a drag is
+ * awkward), and remove; the keyboard key has a lock that says why it stays. Every change applies at
+ * once. Each group, and each pill's "Add keys", is a page of the sheet; back goes up one page.
  */
 @Composable
 internal fun ArrangeKeysSheet(arrangement: KeyArrangement, onChange: (KeyArrangement) -> Unit, onDismiss: () -> Unit) {
@@ -224,8 +224,17 @@ private fun SheetScope.MainPage(
     onDialog: (ArrangeDialog) -> Unit,
 ) {
     @Composable
-    fun SheetScope.PillRows(pill: Pill, order: List<BarKey>, addAlways: Boolean) {
+    fun SheetScope.PillRows(pill: Pill) {
+        val order = arrangement.listed(pill)
         Group(placeName(pill)) {
+            if (order.isEmpty()) {
+                Text(
+                    stringResource(R.string.arrange_pill_empty),
+                    color = Colors.muted,
+                    fontSize = TextStyles.label,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
             order.forEachIndexed { index, barKey ->
                 key(barKey) {
                     ArrangeRow(
@@ -243,13 +252,12 @@ private fun SheetScope.MainPage(
                     )
                 }
             }
-            if (addAlways || arrangement.catalogue(pill).any { !arrangement.has(it) }) {
-                SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true, opens = true) { onPage(ArrangePage.Add(pill)) }
-            }
+            // Every key may come to any pill, so each always has its Add keys.
+            SheetItem(stringResource(R.string.arrange_add_keys), icon = R.drawable.ic_add, keepOpen = true, opens = true) { onPage(ArrangePage.Add(pill)) }
         }
     }
-    PillRows(Pill.Left, arrangement.listed(Pill.Left), addAlways = false)
-    PillRows(Pill.Keys, arrangement.listed(Pill.Keys), addAlways = true)
+    PillRows(Pill.Left)
+    PillRows(Pill.Keys)
     Group(stringResource(R.string.arrange_group_groups)) {
         for (group in arrangement.groupsInOrder()) {
             key(group.id) {
@@ -272,7 +280,7 @@ private fun SheetScope.MainPage(
             )
         }
     }
-    PillRows(Pill.Rest, arrangement.listed(Pill.Rest), addAlways = false)
+    PillRows(Pill.Rest)
     Group {
         SheetItem(stringResource(R.string.arrange_reset), Colors.accent, icon = R.drawable.ic_restart, keepOpen = true) {
             // Groups the person made would go: ask first. A bar with only Fn resets at once.
@@ -304,7 +312,7 @@ private fun SheetScope.GroupPage(
                 ArrangeRow(
                     barKey = barKey,
                     name = keyName(barKey, arrangement),
-                    supporting = if (arrangement.has(barKey)) stringResource(R.string.arrange_also_on_pill) else null,
+                    supporting = if (arrangement.has(barKey)) stringResource(R.string.arrange_also_on_bar) else null,
                     first = index == 0,
                     last = index == group.shown.lastIndex,
                     onMove = { by -> change { it.moveInGroup(group.id, barKey, by) } },
@@ -323,7 +331,7 @@ private fun SheetScope.GroupPage(
             icon = R.drawable.ic_keyboard,
             detail = stringResource(if (onBar) R.string.arrange_on else R.string.arrange_off),
             keepOpen = true,
-        ) { change { if (onBar) it.remove(group.key) else it.add(group.key) } }
+        ) { change { if (onBar) it.remove(group.key) else it.add(group.key, Pill.Keys) } }
         SheetItem(stringResource(R.string.arrange_rename), icon = R.drawable.ic_edit, keepOpen = true, opens = true) { onPage(ArrangePage.Name(group.id)) }
         SheetItem(stringResource(R.string.arrange_delete), Colors.danger, icon = R.drawable.ic_delete, keepOpen = true) {
             onDialog(ArrangeDialog.Delete(group.id))
@@ -358,13 +366,14 @@ private fun SheetScope.NewGroupPage(arrangement: KeyArrangement, change: Change,
 
 /**
  * Add keys: every key that may go in the place, as chips under their headings. A chip is a toggle -
- * checked when the key is there - and the page stays open, so a group fills with a run of taps.
+ * checked when the key is there - and the page stays open, so a group fills with a run of taps. On a
+ * pill's page a key on another pill says which, and a tap moves it here: a key sits on one pill.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SheetScope.AddKeysPage(arrangement: KeyArrangement, page: ArrangePage.Add, change: Change) {
     val group = page.group?.let { arrangement.group(it) }
-    val keys = arrangement.catalogue(page.pill, page.group)
+    val keys = arrangement.catalogue(page.group)
     for ((kind, ofKind) in keys.groupBy { it.kind }) {
         Text(
             kindName(kind),
@@ -379,15 +388,16 @@ private fun SheetScope.AddKeysPage(arrangement: KeyArrangement, page: ArrangePag
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (barKey in ofKind) {
-                val there = if (group != null) barKey in group.keys else arrangement.has(barKey)
-                KeyChip(keyFace(barKey, arrangement), keyName(barKey, arrangement), barKey.pref, there) { on ->
-                    change {
-                        when {
-                            group != null && on -> it.addToGroup(group.id, barKey)
-                            group != null -> it.removeFromGroup(group.id, barKey)
-                            on -> it.add(barKey)
-                            else -> it.remove(barKey)
-                        }
+                val face = keyFace(barKey, arrangement)
+                val name = keyName(barKey, arrangement)
+                if (group != null) {
+                    KeyChip(face, name, barKey.pref, barKey in group.keys, elsewhere = null) { on ->
+                        change { if (on) it.addToGroup(group.id, barKey) else it.removeFromGroup(group.id, barKey) }
+                    }
+                } else {
+                    val on = arrangement.pillOf(barKey)
+                    KeyChip(face, name, barKey.pref, on == page.pill, elsewhere = on?.takeIf { it != page.pill }) {
+                        change { if (on == page.pill) it.remove(barKey) else it.add(barKey, page.pill) }
                     }
                 }
             }
@@ -396,9 +406,14 @@ private fun SheetScope.AddKeysPage(arrangement: KeyArrangement, page: ArrangePag
     Spacer(Modifier.size(8.dp))
 }
 
+/** A key's chip: checked when it is here; [elsewhere], the pill it is on instead, shown under its face. */
 @Composable
-private fun KeyChip(face: String, name: String, pref: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    val state = stringResource(if (checked) R.string.arrange_chip_added else R.string.arrange_chip_not_added)
+private fun KeyChip(face: String, name: String, pref: String, checked: Boolean, elsewhere: Pill?, onChecked: (Boolean) -> Unit) {
+    val state = when {
+        checked -> stringResource(R.string.arrange_chip_added)
+        elsewhere != null -> stringResource(R.string.arrange_chip_elsewhere, placeName(elsewhere))
+        else -> stringResource(R.string.arrange_chip_not_added)
+    }
     Box(
         Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
             .clip(RoundedCornerShape(Radius.chip))
@@ -410,16 +425,31 @@ private fun KeyChip(face: String, name: String, pref: String, checked: Boolean, 
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            face,
-            color = if (checked) Colors.accent else Colors.ink,
-            fontSize = TextStyles.body,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                face,
+                color = if (checked) Colors.accent else Colors.ink,
+                fontSize = TextStyles.body,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+            )
+            if (elsewhere != null) {
+                Text(pillShortName(elsewhere), color = Colors.muted, fontSize = TextStyles.label, maxLines = 1)
+            }
+        }
     }
 }
+
+/** A pill's name in a word, under a chip of a key on it. */
+@Composable
+private fun pillShortName(pill: Pill): String = stringResource(
+    when (pill) {
+        Pill.Left -> R.string.arrange_pill_short_left
+        Pill.Keys -> R.string.arrange_pill_short_keys
+        Pill.Rest -> R.string.arrange_pill_short_rest
+    },
+)
 
 /**
  * One key in a list. Dragged by its handle, the row follows the finger and takes the place of each
@@ -619,8 +649,7 @@ private fun kindName(kind: KeyKind): String = stringResource(
     when (kind) {
         KeyKind.Bar -> R.string.arrange_kind_bar
         KeyKind.Group -> R.string.arrange_group_groups
-        KeyKind.Left -> R.string.arrange_group_left
-        KeyKind.Rest -> R.string.arrange_group_rest
+        KeyKind.Screen -> R.string.arrange_kind_screen
         KeyKind.Desk -> R.string.arrange_kind_desk
         KeyKind.Arrow -> R.string.arrange_kind_arrows
         KeyKind.Control -> R.string.arrange_kind_control

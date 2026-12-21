@@ -3,28 +3,21 @@ package me.leaver.rexpocket.core
 // The key bar's keys, where each sits and in what order, as the person arranged them in Settings ›
 // Keyboard › Arrange keys, and the key groups - Fn and the panels like it.
 
-/** The bar's three groups: the small one at the left, the wide pill that scrolls, and the one at the right. */
+/** The bar's three groups: the small one at the left, the wide pill in the middle, and the one at the right. */
 enum class Pill { Left, Keys, Rest }
 
 /** The headings the catalogue of keys is offered under, in the order they are shown. */
-enum class KeyKind { Bar, Group, Left, Rest, Desk, Arrow, Control, Symbol, LetterOrDigit }
+enum class KeyKind { Bar, Group, Screen, Desk, Arrow, Control, Symbol, LetterOrDigit }
 
 /**
- * A key the bar can draw, on any pill or in a group's panel. Each has a stored name ([pref]) and
- * lives in one [pill]: the left and right pills hold only their own keys, the thumb's fixed places,
- * and every other key may sit in the key pill. Every key but the group keys and the small pills' may
- * also sit in a group's panel ([inGroups]). The keyboard key cannot be removed: it is the one way to
+ * A key the bar can draw, on any pill or in a group's panel. Each has a stored name ([pref]), and
+ * sits on one pill at most: which one is the person's. Every key but the group keys may also sit in
+ * a group's panel ([inGroups]). The keyboard key cannot be removed, only moved: it is the one way to
  * bring the phone keyboard back once it is down.
  */
 sealed class BarKey(val pref: String, val kind: KeyKind) {
-    val pill: Pill
-        get() = when (kind) {
-            KeyKind.Left -> Pill.Left
-            KeyKind.Rest -> Pill.Rest
-            else -> Pill.Keys
-        }
     val removable: Boolean get() = this != Keyboard
-    val inGroups: Boolean get() = kind != KeyKind.Group && kind != KeyKind.Left && kind != KeyKind.Rest
+    val inGroups: Boolean get() = kind != KeyKind.Group
 
     /** True when the key's face is one narrow character, so a panel row takes seven of them. */
     val narrow: Boolean get() = this is Typed || this is Arrow || this == Slash
@@ -41,21 +34,21 @@ sealed class BarKey(val pref: String, val kind: KeyKind) {
     data object Slash : BarKey("slash", KeyKind.Bar)
 
     /** Opens the command palette. */
-    data object CommandPalette : BarKey("command_palette", KeyKind.Left)
+    data object CommandPalette : BarKey("command_palette", KeyKind.Screen)
 
     /** Shows or puts away the compose bar above the key bar. */
-    data object ComposeInput : BarKey("compose_input", KeyKind.Left)
-    data object Arrows : BarKey("arrows", KeyKind.Rest)
-    data object Keyboard : BarKey("keyboard", KeyKind.Rest)
+    data object ComposeInput : BarKey("compose_input", KeyKind.Screen)
+    data object Arrows : BarKey("arrows", KeyKind.Screen)
+    data object Keyboard : BarKey("keyboard", KeyKind.Screen)
 
     /** Whether the terminal is resized for the keyboard: a switch, lit while it is on. */
-    data object ResizeOnKeyboard : BarKey("resize_on_keyboard", KeyKind.Rest)
+    data object ResizeOnKeyboard : BarKey("resize_on_keyboard", KeyKind.Screen)
 
     /** Opens Insert path: a folder browser of the host that types the path picked into the pane. */
     data object InsertPath : BarKey("insert_path", KeyKind.Bar)
 
     /** Turns full screen on or off for the terminal. */
-    data object FullScreen : BarKey("full_screen", KeyKind.Rest)
+    data object FullScreen : BarKey("full_screen", KeyKind.Screen)
 
     /**
      * A stored name this build does not know: a key of a later or an earlier build (the prompt
@@ -180,9 +173,9 @@ private fun deskKeys(from: DeskKey, to: DeskKey): List<DeskKey> = DeskKey.entrie
 private fun arrows(): List<BarKey> = listOf("arrow_left", "arrow_down", "arrow_up", "arrow_right").map { BarKey.Arrow(it) }
 
 /**
- * The keys of each pill in the person's order, and the key groups. Each pill holds a key at most
- * once and only keys that belong in it; the right pill always holds the keyboard key. A group key
- * on the pill always has its group. A key may be on the pill and in groups at once.
+ * The keys of each pill in the person's order, and the key groups. A key sits on one pill at most,
+ * and any pill may be empty; the keyboard key is always on one of them. A group key on a pill always
+ * has its group. A key may be on a pill and in groups at once.
  */
 data class KeyArrangement(
     val left: List<BarKey> = DEFAULT_LEFT,
@@ -203,53 +196,68 @@ data class KeyArrangement(
      */
     fun listed(pill: Pill): List<BarKey> = order(pill).filter { it !is BarKey.Unknown }
 
-    /** [pill]'s keys the bar draws, in order: a group with no keys has no key, as it opens nothing. */
-    fun shown(pill: Pill): List<BarKey> =
-        if (pill == Pill.Keys) listed(pill).filter { it !is BarKey.Group || group(it.id)?.shown?.isNotEmpty() == true } else listed(pill)
+    /**
+     * [pill]'s keys the bar draws, in order: a group with no keys has no key, as it opens nothing.
+     * A pill with none is not drawn.
+     */
+    fun shown(pill: Pill): List<BarKey> = listed(pill).filter { it !is BarKey.Group || group(it.id)?.shown?.isNotEmpty() == true }
 
     fun group(id: String): KeyGroup? = groups.firstOrNull { it.id == id }
 
-    /** Whether [key] is on its pill (drawn or not). */
-    fun has(key: BarKey): Boolean = key in order(key.pill)
+    /** The pill [key] is on, or null where it is on none. */
+    fun pillOf(key: BarKey): Pill? = Pill.entries.firstOrNull { key in order(it) }
+
+    /** Whether [key] is on a pill (drawn or not). */
+    fun has(key: BarKey): Boolean = pillOf(key) != null
 
     /**
      * Whether a person can reach [key] on the bar: drawn on a pill, or in a group whose key is.
      * A modifier that cannot be reached is let go, so it never stays held with no key to free it.
      */
     fun isShown(key: BarKey): Boolean {
-        val drawn = shown(Pill.Keys) + shown(Pill.Left) + shown(Pill.Rest)
+        val drawn = Pill.entries.flatMap(::shown)
         return key in drawn || groups.any { it.key in drawn && key in it.keys }
     }
 
-    /** [key] put at the end of its pill, if it may go there and is not there yet. */
-    fun add(key: BarKey): KeyArrangement {
-        if (has(key) || (key is BarKey.Group && group(key.id) == null)) return this
-        return withPill(key.pill, order(key.pill) + key)
+    /** [key] put at the end of [pill], off the pill it was on: a key sits on one pill. A group key needs its group. */
+    fun add(key: BarKey, pill: Pill): KeyArrangement {
+        if (key is BarKey.Group && group(key.id) == null) return this
+        val from = pillOf(key)
+        if (from == pill) return this
+        val off = if (from == null) this else withPill(from, order(from) - key)
+        return off.withPill(pill, off.order(pill) + key)
     }
 
-    /** [key] taken off its pill; the keyboard key always stays. */
-    fun remove(key: BarKey): KeyArrangement =
-        if (!key.removable || !has(key)) this else withPill(key.pill, order(key.pill) - key)
+    /** [key] taken off its pill; the keyboard key always stays on one. */
+    fun remove(key: BarKey): KeyArrangement {
+        val from = pillOf(key)
+        return if (!key.removable || from == null) this else withPill(from, order(from) - key)
+    }
 
     /** [key] moved [by] places within its pill (negative is towards the start), kept in bounds. */
-    fun move(key: BarKey, by: Int): KeyArrangement = moveTo(key, listed(key.pill).indexOf(key) + by)
+    fun move(key: BarKey, by: Int): KeyArrangement {
+        val pill = pillOf(key) ?: return this
+        return moveTo(key, listed(pill).indexOf(key) + by)
+    }
 
     /**
-     * [key] put at [index] of the pill's keys the person sees ([listed]), kept in bounds: where a
+     * [key] put at [index] of its pill's keys the person sees ([listed]), kept in bounds: where a
      * drag lets it go. Keys this build does not know keep the places they have in the stored order.
      */
-    fun moveTo(key: BarKey, index: Int): KeyArrangement =
-        withPill(key.pill, order(key.pill).reordered(key, index) ?: return this)
+    fun moveTo(key: BarKey, index: Int): KeyArrangement {
+        val pill = pillOf(key) ?: return this
+        return withPill(pill, order(pill).reordered(key, index) ?: return this)
+    }
 
-    /** The groups as settings lists them: in their keys' order on the bar, then those off it. */
+    /** The groups as settings lists them: in their keys' order on the bar, left to right, then those off it. */
     fun groupsInOrder(): List<KeyGroup> {
-        val at = keys.filterIsInstance<BarKey.Group>().map { it.id }
+        val at = (left + keys + rest).filterIsInstance<BarKey.Group>().map { it.id }
         return groups.sortedBy { at.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     }
 
     val canAddGroup: Boolean get() = groups.size < MAX_GROUPS
 
-    /** Group [preset] made, its key on the pill after the last group key; an existing one stays as it is. */
+    /** Group [preset] made, its key on the key pill after the last group key there; an existing one stays as it is. */
     fun addPreset(preset: KeyPreset): KeyArrangement =
         if (group(preset.id) != null || !canAddGroup) this else withGroup(preset.group())
 
@@ -268,9 +276,11 @@ data class KeyArrangement(
         return mapGroup(id) { it.copy(name = clean) }
     }
 
-    /** Group [id] gone, and its key off the pill. */
-    fun deleteGroup(id: String): KeyArrangement =
-        copy(groups = groups.filter { it.id != id }, keys = keys - BarKey.Group(id))
+    /** Group [id] gone, and its key off whichever pill it was on. */
+    fun deleteGroup(id: String): KeyArrangement {
+        val key = BarKey.Group(id)
+        return copy(groups = groups.filter { it.id != id }, left = left - key, keys = keys - key, rest = rest - key)
+    }
 
     fun addToGroup(id: String, key: BarKey): KeyArrangement =
         if (!key.inGroups) this else mapGroup(id) { if (key in it.keys) it else it.copy(keys = it.keys + key) }
@@ -286,26 +296,32 @@ data class KeyArrangement(
         g.copy(keys = g.keys.reordered(key, index) ?: return@mapGroup g)
     }
 
-    /** Whether [key] may be added to the key pill ([group] null) or to [group]. */
+    /** Whether [key] may be put on a pill ([group] null) or in [group]. */
     fun fits(key: BarKey, group: String?): Boolean =
-        if (group == null) key.pill == Pill.Keys && (key !is BarKey.Group || group(key.id) != null) else key.inGroups
+        if (group == null) key !is BarKey.Group || group(key.id) != null else key.inGroups
 
-    /** The keys the Add keys page of the key pill ([group] null), a small pill or [group] offers. */
-    fun catalogue(pill: Pill, group: String? = null): List<BarKey> = when {
-        group != null -> BarKey.catalogue.filter { it.inGroups }
-        pill == Pill.Left -> BarKey.catalogue.filter { it.pill == Pill.Left }
-        pill == Pill.Rest -> BarKey.catalogue.filter { it.pill == Pill.Rest && it.removable }
-        else -> BarKey.catalogue.filter { it.pill == Pill.Keys }.let { all ->
-            // Groups' keys after the bar's own, as the headings come.
-            val own = all.filter { it.kind == KeyKind.Bar }
-            own + groupsInOrder().map { it.key } + (all - own.toSet())
+    /**
+     * The keys an Add keys page offers: for any pill the same, every key there is, the groups' keys
+     * after the bar's own as the headings come; for [group]'s panel, every key but the group keys.
+     */
+    fun catalogue(group: String? = null): List<BarKey> =
+        if (group != null) {
+            BarKey.catalogue.filter { it.inGroups }
+        } else {
+            val own = BarKey.catalogue.filter { it.kind == KeyKind.Bar }
+            own + groupsInOrder().map { it.key } + (BarKey.catalogue - own.toSet())
         }
-    }
 
-    /** The order of the pills, as stored: the keys' names, the left pill's first and the right pill's last. */
+    /** [pill]'s keys as stored: their names, in order, empty for an empty pill. */
+    fun storedPill(pill: Pill): String = order(pill).joinToString(",") { it.pref }
+
+    /**
+     * The pills in one list, the left pill's first and the right pill's last: what an older build
+     * stored, and reads back putting each key on the pill it kept it on.
+     */
     fun storedOrder(): String = (left + keys + rest).joinToString(",") { it.pref }
 
-    /** The keys a bar had by default up to now that are not on their pill (what an older build calls hidden). */
+    /** The keys a bar had by default up to now that are on no pill (what an older build calls hidden). */
     fun storedHidden(): String = BAR_KEYS_SO_FAR.filter { !has(it) || (it is BarKey.Group && group(it.id) == null) }
         .joinToString(",") { it.pref }
 
@@ -366,13 +382,16 @@ data class KeyArrangement(
             list?.split(',')?.mapNotNull { if (keepUnknown) BarKey.fromStored(it) else BarKey.fromPref(it) }?.distinct()
 
         /**
-         * The arrangement as stored. With nothing stored yet ([order] and [hidden] null), it is the
-         * bar the person had: Shift and Alt on it if [legacyShift] and [legacyAlt] said so, and C-c
-         * off it if [legacyCtrlCHidden]. A stored order keeps its known keys in their pill and drops
-         * unknown ones; a default key it lacks that [hidden] does not name - one added since - goes
-         * back after the key before it by default; a key [hidden] names is off its pill, as an
-         * older version's hidden keys and this one's removed ones both are. With no [groups] stored
-         * there is Fn, as it always was.
+         * The arrangement as stored. Each pill's own list ([left], [keys], [rest]) is the bar as
+         * the person left it: a key named on two keeps the first, a list stored empty is an empty
+         * pill. Without them, as an older build stored it, the one [order] holds every pill's keys,
+         * and each goes on the pill that build kept it on. With nothing stored yet ([order] and
+         * [hidden] null too), it is the bar the person had: Shift and Alt on it if [legacyShift] and
+         * [legacyAlt] said so, and C-c off it if [legacyCtrlCHidden]. Either way a default key no
+         * pill holds and [hidden] does not name - one added since - goes back after the key before it
+         * by default; in [order], a key [hidden] names is off the bar, as an older version's hidden
+         * keys and this one's removed ones both are. The keyboard key is always on a pill. With no
+         * [groups] stored there is Fn, as it always was.
          */
         fun fromStored(
             order: String?,
@@ -383,14 +402,17 @@ data class KeyArrangement(
             legacyShift: Boolean = false,
             legacyAlt: Boolean = false,
             legacyCtrlCHidden: Boolean = false,
+            left: String? = null,
+            keys: String? = null,
+            rest: String? = null,
         ): KeyArrangement {
             val groupList = if (groups == null) {
                 listOf(KeyPreset.Fn.group())
             } else {
                 groups.split(',').map { it.trim() }.filter(BarKey::validGroupId).distinct().take(MAX_GROUPS).map { id ->
                     val preset = KeyPreset.byId(id)
-                    val keys = parse(groupKeys(id))?.filter { it.inGroups } ?: preset?.keys?.invoke().orEmpty()
-                    KeyGroup(id, groupName(id)?.let(::cleanName) ?: preset?.title ?: id, keys)
+                    val panel = parse(groupKeys(id))?.filter { it.inGroups } ?: preset?.keys?.invoke().orEmpty()
+                    KeyGroup(id, groupName(id)?.let(::cleanName) ?: preset?.title ?: id, panel)
                 }
             }
             val ids = groupList.map { it.id }.toSet()
@@ -399,21 +421,37 @@ data class KeyArrangement(
                 if (!legacyAlt) add(BarKey.Alt)
                 if (legacyCtrlCHidden) add(BarKey.CtrlC)
             }
-            val stored = parse(order)
-            // A bar with nothing stored starts from every key it has had, `- | ~` after the slash.
-            val fresh = BAR_KEYS_SO_FAR.toMutableList().apply { addAll(indexOf(BarKey.Slash) + 1, SYMBOL_KEYS) }
-            fun pill(pill: Pill): List<BarKey> {
-                val defaults = BAR_KEYS_SO_FAR.filter { it.pill == pill }
-                val list = (stored ?: fresh).filter { it.pill == pill }.toMutableList()
+            val perPill = left != null || keys != null || rest != null
+            val pills: Map<Pill, MutableList<BarKey>> = if (perPill) {
+                val seen = mutableSetOf<BarKey>()
+                mapOf(Pill.Left to left, Pill.Keys to keys, Pill.Rest to rest)
+                    .mapValues { (_, list) -> parse(list).orEmpty().filter(seen::add).toMutableList() }
+            } else {
+                // A bar with nothing stored starts from every key it has had, `- | ~` after the slash.
+                val all = parse(order) ?: BAR_KEYS_SO_FAR.toMutableList().apply { addAll(indexOf(BarKey.Slash) + 1, SYMBOL_KEYS) }
+                Pill.entries.associateWith { pill -> all.filter { legacyPill(it) == pill }.toMutableList() }
+            }
+            val placed = pills.values.flatten().toSet()
+            for ((pill, list) in pills) {
+                val defaults = BAR_KEYS_SO_FAR.filter { legacyPill(it) == pill }
                 for ((i, key) in defaults.withIndex()) {
-                    if (key in list || (key in off && key.removable)) continue
+                    if (key in placed || key in list || (key in off && key.removable)) continue
                     val before = defaults.subList(0, i).lastOrNull { it in list }
                     list.add(if (before == null) 0 else list.indexOf(before) + 1, key)
                 }
-                list.removeAll { (it in off && it.removable) || (it is BarKey.Group && it.id !in ids) }
-                return list
+                list.removeAll { (!perPill && it in off && it.removable) || (it is BarKey.Group && it.id !in ids) }
             }
-            return KeyArrangement(pill(Pill.Left), pill(Pill.Keys), pill(Pill.Rest), groupList)
+            return KeyArrangement(pills.getValue(Pill.Left), pills.getValue(Pill.Keys), pills.getValue(Pill.Rest), groupList)
+        }
+
+        /**
+         * The pill an older build kept [key] on, which put it there by its kind: the palette and
+         * Compose at the left, the stick and the screen's switches at the right, the rest between.
+         */
+        private fun legacyPill(key: BarKey): Pill = when (key) {
+            BarKey.CommandPalette, BarKey.ComposeInput -> Pill.Left
+            BarKey.Arrows, BarKey.Keyboard, BarKey.ResizeOnKeyboard, BarKey.FullScreen -> Pill.Rest
+            else -> Pill.Keys
         }
     }
 }

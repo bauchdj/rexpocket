@@ -195,5 +195,7 @@ internal fun guideSpotOf(key: BarKey): GuideSpot? = when (key) {
     BarKey.InsertPath -> GuideSpot.KeyInsertPath
     BarKey.Ctrl -> GuideSpot.KeyCtrl
     BarKey.Attach -> GuideSpot.KeyAttach
+    BarKey.CommandPalette -> GuideSpot.KeyPalette
+    BarKey.ComposeInput -> GuideSpot.KeyCompose
     else -> null
 }

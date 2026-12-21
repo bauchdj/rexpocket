@@ -154,8 +154,8 @@ class ArrangeKeysTest {
     /** A chip of Add keys, for [key]. */
     private fun chip(key: BarKey) = compose.onNodeWithTag("chip-${key.pref}")
 
-    /** Add keys of the place number [index] on the page: 0 is the key pill's. */
-    private fun openAddKeys(index: Int = 0) {
+    /** Add keys of the place number [index] on the page: on the list 0 is the left pill's and 1 the key pill's; a group's page has its own alone. */
+    private fun openAddKeys(index: Int = 1) {
         compose.onAllNodes(hasText(string(R.string.arrange_add_keys)) and hasClickAction())[index].performScrollTo().performClick()
         compose.waitForIdle()
     }
@@ -221,6 +221,43 @@ class ArrangeKeysTest {
         assertEquals(BarKey.Escape, stored().keys.last())
     }
 
+    /** Any key may come to any pill: one on another pill says which on its chip, and a tap moves it here. */
+    @Test
+    fun aKeyOnAnotherPillMovesHereFromAddKeys() {
+        openAddKeys(0)
+        val elsewhere = string(R.string.arrange_chip_elsewhere, string(R.string.arrange_group_keys))
+        chip(BarKey.Escape).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, elsewhere))
+        chip(BarKey.Escape).performScrollTo().performClick()
+        compose.waitForIdle()
+        chip(BarKey.Escape).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.arrange_chip_added)))
+        back()
+        assertEquals(listOf(BarKey.CommandPalette, BarKey.ComposeInput, BarKey.Escape), stored().left)
+        assertFalse(BarKey.Escape in stored().keys)
+        assertEquals("off the key pill", 0, inBarCount(name(BarKey.Escape)))
+        compose.onNode(hasText(name(BarKey.Escape)) and hasAnyAncestor(hasTestTag(LEFT_PILL_TAG)), useUnmergedTree = true).assertExists()
+    }
+
+    /** A pill whose last key is removed says it is empty and leaves the bar; the palette may then sit in the middle. */
+    @Test
+    fun anEmptiedPillLeavesTheBarAndThePaletteGoesInTheMiddle() {
+        tap(string(R.string.arrange_remove, string(R.string.command_palette)))
+        tap(string(R.string.arrange_remove, string(R.string.compose_toggle)))
+        compose.onNodeWithText(string(R.string.arrange_pill_empty)).performScrollTo().assertIsDisplayed()
+        compose.onAllNodes(hasTestTag(LEFT_PILL_TAG)).assertCountEquals(0)
+        assertEquals(emptyList<BarKey>(), stored().left)
+
+        openAddKeys(1)
+        chip(BarKey.CommandPalette).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.arrange_chip_not_added)))
+        chip(BarKey.CommandPalette).performScrollTo().performClick()
+        compose.waitForIdle()
+        back()
+        assertEquals(BarKey.CommandPalette, stored().keys.last())
+        assertEquals(emptyList<BarKey>(), stored().left)
+        val palette = string(R.string.command_palette)
+        compose.onNode((hasContentDescription(palette) or hasText(palette)) and inBar).assertExists()
+        compose.onAllNodes(hasTestTag(LEFT_PILL_TAG)).assertCountEquals(0)
+    }
+
     /** The user's case: F10 from Fn on the bar, through the sheet, sending F10 with the row's Ctrl. */
     @Test
     fun f10AddedThroughTheSheetIsInTheBarAndSendsF10WithTheRowsModifiers() {
@@ -266,7 +303,7 @@ class ArrangeKeysTest {
         back()
         openGroup("Fn")
         // The keys of Fn that the pill has too say so: `/`, `-`, `|` and `~` as by default, and Home now.
-        val also = string(R.string.arrange_also_on_pill)
+        val also = string(R.string.arrange_also_on_bar)
         compose.onAllNodes(hasText(also)).assertCountEquals(5)
         tap(string(R.string.arrange_remove, name(home)))
         assertFalse(rowShown(home))
@@ -337,7 +374,7 @@ class ArrangeKeysTest {
         assertEquals("Git", stored().group("c1")!!.name)
         compose.onAllNodes(hasTestTag(groupKeyTag("c1"))).assertCountEquals(0)
 
-        openAddKeys()
+        openAddKeys(0)
         chip(BarKey.Chord('z')).performScrollTo().performClick()
         compose.waitForIdle()
         back()
