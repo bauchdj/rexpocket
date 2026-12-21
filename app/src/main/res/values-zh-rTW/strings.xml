@@ -1300,4 +1300,8 @@
     <string name="rotation_landscape">橫向</string>
     <string name="rotation_landscape_hint">應用程式保持橫向（可左右翻轉），顯示更多欄</string>
     <string name="rotation_note">轉動手機時應用程式的方向。</string>
+    <string name="controls_reset">恢復預設</string>
+    <string name="controls_reset_body">手勢及其時長、語音輸入、自動修正、逐鍵傳送、按鍵列、外接鍵盤和 C-c 鍵</string>
+    <string name="controls_reset_title">重設鍵盤和操作？</string>
+    <string name="controls_reset_confirm_body">輕觸、輕觸兩下和長按恢復初始動作，使用手機本身的時長；語音輸入和自動修正關閉，全螢幕程式逐鍵接收，按鍵列一律顯示並在連接外接鍵盤時隱藏；C-c 輕觸即傳送。你的按鍵和膠囊保持不變：整理按鍵有自己的重設。</string>
 </resources>

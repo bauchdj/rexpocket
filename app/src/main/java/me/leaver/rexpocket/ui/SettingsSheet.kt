@@ -1152,6 +1152,19 @@ internal fun SettingsSheet(
                             onClick = { page = SettingsPage.Controls },
                         )
                     }
+                    KeyboardReset(
+                        atDefaults = gestures == GestureSettings() && keyBarMode == KeyBarMode.Always && keyBarDeskHides &&
+                            keyBarCtrlC != CtrlCKey.Hold && !autocorrect && !voiceTyping && screenPrefs.keyByKey,
+                    ) {
+                        onGestures(GestureSettings())
+                        onKeyBarMode(KeyBarMode.Always)
+                        onKeyBarDeskHides(true)
+                        // Hidden is Arrange keys' to undo; only a held C-c goes back to a tap.
+                        if (keyBarCtrlC == CtrlCKey.Hold) onKeyBarCtrlC(CtrlCKey.Tap)
+                        onAutocorrect(false)
+                        onVoiceTyping(false)
+                        onScreenPrefs(screenPrefs.copy(keyByKey = true))
+                    }
                 }
 
                 SettingsPage.Security -> {
