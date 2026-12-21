@@ -175,6 +175,37 @@ skip_tour() { # the guided tour a build may start with: Skip tour, when it is up
 	fi
 }
 
+# A Settings row is one clickable node: Compose may merge its label and detail into one text,
+# "Autocorrect, On", or keep the detail as the next text node after the label. Both are read.
+find_row() { # centre of the row labelled $1, in the last dump
+	nodes | grep -F -m1 -e " text=\"$1\"" -e " content-desc=\"$1\"" -e " text=\"$1, " | centre_of
+}
+
+tap_row() { # brings the row labelled $1 on screen (up to 6 swipes) and taps it; false when there is none
+	local i c
+	for i in 0 1 2 3 4 5 6; do
+		dump || return 1
+		c=$(find_row "$1")
+		if [ -n "$c" ]; then
+			# shellcheck disable=SC2086
+			tap_xy $c
+			return 0
+		fi
+		scroll_once || return 1
+	done
+	return 1
+}
+
+row_detail() { # what the row labelled $1 shows beside or under its label, in a fresh dump
+	dump || return 1
+	nodes | awk -v l="$1" '
+		!match($0, / text="[^"]*"/) { next }
+		{ t = substr($0, RSTART + 7, RLENGTH - 8) }
+		index(t, l ", ") == 1 { print substr(t, length(l) + 3); exit }
+		seen && t != "" { print t; exit }
+		t == l { seen = 1 }'
+}
+
 open_link() { # $1 address, $2 name: a rexpocket://add link, which opens Add host filled in
 	local addr
 	addr=$(jq -rn --arg s "$1" '$s|@uri')

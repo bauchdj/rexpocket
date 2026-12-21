@@ -43,3 +43,24 @@ tap_xy() { taps=$((taps + 1)); }
 if tap 'Join tailnet'; then echo 'a persistent launcher ANR incorrectly allowed a tap'; exit 1; fi
 [ "$taps" = 5 ] || { echo 'unexpected launcher retry bound'; exit 1; }
 echo 'PASS: launcher ANRs close, app ANRs and persistent obscuring dialogs fail'
+
+# Settings rows: the detail merged into the row's text, or as the next text node.
+screen=''
+ash() {
+	case "$1" in
+	uiautomator) return 0 ;;
+	cat) printf '%s\n' "$screen" ;;
+	*) echo "unexpected adb call: $*" >&2; return 1 ;;
+	esac
+}
+tapped=''
+tap_xy() { tapped="$1 $2"; }
+screen='<hierarchy><node text="Voice typing, Off" bounds="[0,0][100,100]"/><node text="Autocorrect, On" bounds="[0,100][100,200]"/><node text="C-c key, Hold unless busy" bounds="[0,200][100,300]"/></hierarchy>'
+[ "$(row_detail Autocorrect)" = On ] || { echo "merged row: got '$(row_detail Autocorrect)'"; exit 1; }
+[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] || { echo 'merged C-c row misread'; exit 1; }
+tap_row Autocorrect && [ "$tapped" = '50 150' ] || { echo "tap_row tapped '$tapped'"; exit 1; }
+screen='<hierarchy><node text="Autocorrect" bounds="[0,100][80,200]"/><node text="Off" bounds="[80,100][100,200]"/><node text="Ask the keyboard to autocorrect" bounds="[0,200][100,300]"/></hierarchy>'
+[ "$(row_detail Autocorrect)" = Off ] || { echo "separate row: got '$(row_detail Autocorrect)'"; exit 1; }
+tap_row Autocorrect && [ "$tapped" = '40 150' ] || { echo "tap_row tapped '$tapped'"; exit 1; }
+[ -z "$(row_detail 'Arrange keys')" ] || { echo 'a missing row has a detail'; exit 1; }
+echo 'PASS: Settings rows read merged or separate'

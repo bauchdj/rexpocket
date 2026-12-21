@@ -5,14 +5,20 @@
 #   - an SSH host (KeyProbe, ssh://probe@10.0.2.2:2222) that signs in with a private key, connected
 #     once so its host key is trusted and pinned, and the key seen accepted by the runner's sshd;
 #   - with NB_URL set (upgrade-test.yml's netbird-x86_64 job): a Netbird identity - the node joined
-#     with a setup key and seen connected on the management server.
+#     with a setup key and seen connected on the management server;
+#   - with REX_SESSION set (the release jobs, with a Rex on the runner that UpgradeProbe reaches):
+#     Settings › Keyboard's Autocorrect turned off and on again, so On is stored and not merely the
+#     old default; the C-c key at Hold; and Tab taken off the key bar in Arrange keys.
 # Then the new APK is installed over it (adb install -r keeps the data) and must still have all of
 # it, working: the hosts are listed, the saved key signs in again without a new trust prompt, the
-# same Netbird peer comes back without a setup key, and nothing crashed. Fails on the first loss,
-# with a `FAIL: ...` line and a screenshot.
+# same Netbird peer comes back without a setup key, Autocorrect is still On and the C-c key still
+# Hold, Tab is still off the bar, the key bar is on screen in UpgradeProbe's terminal with the
+# screen keyboard down (the old build left the key bar at its default), and nothing crashed. Fails
+# on the first loss, with a `FAIL: ...` line and a screenshot.
 #
 # Usage: upgrade-test.sh <old.apk> <new.apk> <shots-dir>
-# Env:   SSHD_DIR (from upgrade/sshd-up.sh); NB_URL, NB_PAT, NB_SETUP_KEY (from upgrade/netbird-up.sh).
+# Env:   SSHD_DIR (from upgrade/sshd-up.sh); NB_URL, NB_PAT, NB_SETUP_KEY (from upgrade/netbird-up.sh);
+#        REX_SESSION, the name of a session on the Rex at 10.0.2.2:7297.
 #
 # The APKs are release builds - not debuggable, no run-as - so everything is done and read through
 # the UI (uiautomator), adb, and the servers on the runner (sshd's log, Netbird's management API).
@@ -21,6 +27,7 @@ OLD=$1 NEW=$2 SHOTS=$3
 PKG=me.leaver.rexpocket
 SSHD_DIR=${SSHD_DIR:?SSHD_DIR: run tools/ci/upgrade/sshd-up.sh first}
 NB_URL=${NB_URL:-}
+REX_SESSION=${REX_SESSION:-}
 WORK=$(mktemp -d)
 mkdir -p "$SHOTS"
 # shellcheck source=upgrade/ui.sh
@@ -48,6 +55,104 @@ clear_popups() {
 		fi
 		sleep 2
 	done
+}
+
+# --- Keyboard settings and the key bar ------------------------------------------------------------
+
+# Home, with no sheet over it: Back until the home's own buttons are all there is, never past it
+# (Back on the home screen would leave the app).
+back_home() {
+	local i
+	for i in 1 2 3 4 5; do
+		dump || return 1
+		if [ -n "$(find_label 'Home actions')" ] &&
+			! grep -qE -e ' text="(Settings|Arrange keys)"' -e ' text="Keyboard(, [^"]*)?"' "$UI"; then
+			return 0
+		fi
+		ash input keyevent 4
+		sleep 1
+	done
+	return 1
+}
+
+open_keyboard_settings() { # $1 old|new: Settings › Keyboard, from the home screen
+	tap Settings || fail "no Settings button on the $1 home screen"
+	sleep 2
+	tap_row Keyboard || fail "no Keyboard row in the $1 build's Settings"
+	sleep 1
+	[ -n "$(row_detail Autocorrect)" ] || fail "no Autocorrect row with a detail on the $1 build's Settings › Keyboard"
+}
+
+# The key pill's Tab: on the bar it is the key named Tab; in Arrange keys its row has Remove Tab.
+tab_on_bar() { nodes | grep -qF -e ' content-desc="Tab"' -e ' text="Tab"'; }
+
+seed_keyboard() {
+	echo "== old: Autocorrect stored On, the C-c key at Hold, Tab off the key bar"
+	open_keyboard_settings old
+	echo "old: Autocorrect $(row_detail Autocorrect), C-c key $(row_detail 'C-c key')"
+	# On by default in this build and off by default from the next: Off, then On, so On is stored.
+	tap_row Autocorrect
+	sleep 1
+	[ "$(row_detail Autocorrect)" = Off ] || fail "Autocorrect did not turn off in the old build (it says $(row_detail Autocorrect))"
+	tap_row Autocorrect
+	sleep 1
+	[ "$(row_detail Autocorrect)" = On ] || fail "Autocorrect did not turn back on in the old build (it says $(row_detail Autocorrect))"
+	# The row steps Tap > Hold > Tap.
+	local i
+	for i in 1 2; do
+		[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] && break
+		tap_row 'C-c key' || fail "no C-c key row in the old build's Settings › Keyboard"
+		sleep 1
+	done
+	[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] || fail "the C-c key did not go to Hold in the old build (it says $(row_detail 'C-c key'))"
+	shot old-keyboard-settings
+	tap_row 'Arrange keys' || fail "no Arrange keys row in the old build's Settings › Keyboard"
+	wait_for 'content-desc="Remove Esc"' 15 || fail "the old build's Arrange keys did not open (no Remove Esc)"
+	scroll_to 'Remove Tab' || fail "no Remove Tab in the old build's Arrange keys: Tab is not on its key bar"
+	tap 'Remove Tab'
+	sleep 1
+	if has 'content-desc="Remove Tab"'; then fail "Remove Tab left Tab on the old build's key bar"; fi
+	shot old-arranged
+	back_home || fail "could not get back to the old home screen from Settings"
+}
+
+check_keyboard() {
+	echo "== new: Autocorrect still On, the C-c key still Hold, Tab still off the key bar"
+	open_keyboard_settings new
+	echo "new: Autocorrect $(row_detail Autocorrect), C-c key $(row_detail 'C-c key')"
+	shot new-keyboard-settings
+	[ "$(row_detail Autocorrect)" = On ] || fail "Autocorrect is $(row_detail Autocorrect) after the upgrade: the On the old build stored was lost (Off is the new default)"
+	[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] || fail "the C-c key is '$(row_detail 'C-c key')' after the upgrade: the old build's Hold was lost"
+	tap_row 'Arrange keys' || fail "no Arrange keys row in the new build's Settings › Keyboard"
+	wait_for 'content-desc="Remove Esc"' 15 || fail "the new build's Arrange keys did not open (no Remove Esc)"
+	shot new-arranged
+	if scroll_to 'Remove Tab'; then fail "Tab is back on the key bar after the upgrade: the old build's arrangement was lost"; fi
+	back_home || fail "could not get back to the new home screen from Settings"
+
+	echo "== new: the key bar is on screen in UpgradeProbe's terminal, the screen keyboard down"
+	# Connected to the runner's Rex, the host lists its sessions, each with its tabs ("bash ~");
+	# a tab's row opens its terminal.
+	if ! wait_for "$REX_SESSION" 20; then
+		tap_text_with UpgradeProbe || fail "no UpgradeProbe row on the new home screen"
+		wait_for "$REX_SESSION" 60 || fail "UpgradeProbe does not list the Rex session $REX_SESSION: the new build did not reach the runner's Rex"
+	fi
+	local tab
+	tab=$(nodes | awk -v s="$REX_SESSION" '
+		index($0, " text=\"") && index($0, s) { seen = 1; next }
+		seen && / text="[^"]/ && !/ text="[0-9]+ tabs?"/ { print; exit }' | centre_of)
+	[ -n "$tab" ] || fail "no tab row under the Rex session $REX_SESSION"
+	# shellcheck disable=SC2086
+	tap_xy $tab
+	wait_for 'content-desc="Back"' 30 || fail "UpgradeProbe's terminal did not open"
+	sleep 3
+	hide_ime
+	sleep 2
+	ime_shown && fail "the screen keyboard is still up; the key bar cannot be judged with it down"
+	dump || fail "no screen to read in UpgradeProbe's terminal"
+	shot new-terminal-keyboard-down
+	[ -n "$(find_label Esc)" ] || fail "the key bar is not on screen in the terminal with the screen keyboard down (no Esc key): the old build's default key bar did not become the new build's always-shown bar"
+	if tab_on_bar; then fail "Tab is on the terminal's key bar again after the upgrade"; fi
+	echo "new: Autocorrect On, C-c key Hold, Tab off the bar, the key bar on screen with the keyboard down"
 }
 
 # --- SSH ------------------------------------------------------------------------------------------
@@ -155,6 +260,7 @@ sleep 3
 clear_popups
 has UpgradeProbe || fail "the old build did not show the saved host"
 shot old-host
+if [ -n "$REX_SESSION" ]; then seed_keyboard; fi
 
 # The Netbird identity before the SSH host: the SSH connection ends in a failure (no Rex there),
 # and the tailnet steps start from the home screen. The SSH host's link brings the home back anyway.
@@ -221,8 +327,12 @@ fi
 has KeyProbe || fail "the old build did not show the saved SSH host"
 shot old-ssh-saved
 ssh_before=$(accepted)
-# The old home's host row has Connect in its action slot (fd1db16 HomeList.kt:912).
-tap_after KeyProbe Connect || fail "no Connect for KeyProbe on the old home screen"
+# The old home's host row has Connect in its action slot (fd1db16 HomeList.kt:912). With another
+# host online (UpgradeProbe on the runner's Rex) the old build connects the new host by itself
+# once it is saved, and its host-key prompt is already up: wait_ssh answers it.
+if ! { dump && [ -n "$(find_label 'Trust and connect')" ]; }; then
+	tap_after KeyProbe Connect || fail "no Connect for KeyProbe on the old home screen"
+fi
 # The first connection shows the machine's key (Trust KeyProbe? / Trust and connect); trusting pins it
 # and connects again, which reaches sign-in: sshd then logs the key accepted. Rex is not on that
 # machine, so the connection itself fails afterwards - expected, only the sign-in counts.
@@ -326,8 +436,13 @@ if [ -n "$NB_URL" ]; then
 	echo "new: Netbird peer $NB_ID connected again, no new peer, no setup key asked"
 fi
 
+if [ -n "$REX_SESSION" ]; then
+	back_home || fail "could not get back to the new home screen"
+	check_keyboard
+fi
+
 if adb logcat -d -b crash | grep -q "$PKG"; then
 	adb logcat -d -b crash | grep -A20 "$PKG" | head -40
 	fail "the new build crashed"
 fi
-echo "PASS: updated in place; the host, the SSH key${NB_URL:+ and the Netbird identity} are there and work; no crash"
+echo "PASS: updated in place; the host, the SSH key${NB_URL:+ and the Netbird identity}${REX_SESSION:+, the keyboard settings and the key bar} are there and work; no crash"
