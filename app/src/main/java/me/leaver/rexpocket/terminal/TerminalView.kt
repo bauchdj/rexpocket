@@ -1033,6 +1033,22 @@ internal class TerminalView(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * Starts a selection without a long press, for the menu's and the palette's Select text: a long
+     * press may be set to do something else. The last line with text is selected, with its handles
+     * to drag. False when there is nothing to select yet.
+     */
+    fun startSelection(): Boolean {
+        if (session == null) return false
+        val frame = currentFrame() ?: return false
+        clearSelection()
+        selection = TerminalSelection(frame, 0, 0).also { it.lastLine() }
+        selectionDrag = false
+        startSelectionMode()
+        invalidate()
+        return true
+    }
+
     private fun selectionEvent(event: MotionEvent): Boolean {
         val current = selection ?: return true
         when (event.actionMasked) {

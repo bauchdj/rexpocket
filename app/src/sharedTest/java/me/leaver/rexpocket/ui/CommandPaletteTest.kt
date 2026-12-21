@@ -51,6 +51,8 @@ class CommandPaletteTest {
 
     private val acts = mutableListOf<suspend PocketSession.() -> Unit>()
     private val openedSessions = mutableListOf<String>()
+    private val openedTabs = mutableListOf<Pair<String, String>>()
+    private var wentHome = false
 
     /** A live session "work" with tabs build and logs, and another session "tau". */
     private fun twoSessions(): PocketState {
@@ -66,7 +68,14 @@ class CommandPaletteTest {
     private fun show(state: PocketState = twoSessions()) {
         val model = termModel()
         compose.setContent {
-            TermOnModel(model, state, onAct = { acts += it }, onOpenSession = { openedSessions += it })
+            TermOnModel(
+                model,
+                state,
+                onAct = { acts += it },
+                onBack = { wentHome = true },
+                onOpenSession = { openedSessions += it },
+                onOpenTab = { session, tab -> openedTabs += session to tab },
+            )
         }
         compose.waitForIdle()
     }
@@ -170,5 +179,55 @@ class CommandPaletteTest {
         compose.waitForIdle()
         compose.onNodeWithText(compose.activity.getString(R.string.confirm_close_tab, "build")).assertIsDisplayed()
         assertTrue("nothing closed before the answer", acts.isEmpty())
+    }
+
+    @Test
+    fun theOldPalettesRowsAreBack() {
+        show()
+        open()
+        val all = rows()
+        for (id in listOf(
+            R.string.palette_next_pane, R.string.palette_previous_pane, R.string.palette_copy_pane_id,
+            R.string.select_text, R.string.palette_clear_terminal, R.string.palette_reset_terminal, R.string.palette_back_home,
+        )) {
+            assertTrue("${string(id)} is a row: $all", string(id) in all)
+        }
+        assertTrue("the keyboard is a row: $all", string(R.string.menu_show_keyboard) in all || string(R.string.menu_hide_keyboard) in all)
+    }
+
+    @Test
+    fun clearingTheTerminalAsksFirst() {
+        show()
+        open()
+        type("clear terminal")
+        compose.onNodeWithText(string(R.string.palette_clear_terminal)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.confirm_clear_terminal)).assertIsDisplayed()
+        assertTrue("nothing cleared before the answer", acts.isEmpty())
+        compose.onNodeWithText(string(R.string.action_clear)).performClick()
+        compose.waitForIdle()
+        assertEquals("Clear went to the session", 1, acts.size)
+    }
+
+    @Test
+    fun backToTheHostsLeavesTheTerminal() {
+        show()
+        open()
+        type(string(R.string.palette_back_home))
+        keys(Key.Enter)
+        assertTrue(wentHome)
+    }
+
+    @Test
+    fun aTabOfAnotherLoadedSessionOpensThere() {
+        val tauTab = tabOf(testPane("deploy"), id = "window:deploy", label = "deploy")
+        val tau = SessionView(3, "session:tau", "tau", tauTab.id, listOf(tauTab))
+        val state = twoSessions().let { it.copy(views = it.views + (tau.sessionId to tau)) }
+        show(state)
+        open()
+        type("deploy")
+        assertEquals("deploy", rows().first())
+        keys(Key.Enter)
+        assertEquals(listOf("session:tau" to "window:deploy"), openedTabs)
     }
 }

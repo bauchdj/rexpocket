@@ -1240,6 +1240,20 @@ class PocketSession(
     }
 
     /**
+     * Rex's Clear Terminal (`com.superlogical.terminal.clear`): the screen and scrollback go, the
+     * line being typed stays at the top. Nothing changes under a full-screen program.
+     */
+    suspend fun clearPane() = paneMethod("clear")
+
+    /** Rex's Reset Terminal (`…reset`): the terminal starts over, cleared; the program keeps running. */
+    suspend fun resetPane() = paneMethod("reset")
+
+    private suspend fun paneMethod(method: String) {
+        val (sid, block) = requireBlock()
+        rpc("block.method", JSONObject().put("session_id", sid).put("block_id", block).put("method", method))
+    }
+
+    /**
      * A folder of the host, as the shown pane's program would resolve [path]
      * (`com.superlogical.terminal.list_dir`): empty is the program's working directory, `~` its
      * home. Files are listed too, marked.

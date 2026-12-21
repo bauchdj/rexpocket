@@ -31,10 +31,11 @@ import org.junit.runner.RunWith
  * The terminal's ⋮ menu as the person reads it, top to bottom: the command palette, Find and the
  * shortcuts, then the key bar's keys that act on the phone (Paste, Send a file, Insert path, the
  * keyboard, Full screen, Compose input) whatever the bar shows, then the pane's rows (split,
- * rename, and Close pane once the tab has another), what it shows (copy, share) and the tab's
- * (new, rename, text size, mute, close). Which rows show follows the screen - a pane on screen, how
- * many panes the tab has, an upload - and not the key bar or who holds the pane: Release and Take
- * over are the palette's and the chip's.
+ * rename, and Close pane once the tab has another), what it shows (select, copy, share, and Rex's
+ * Clear and Reset, each asked first), the tab's (new, rename, Status details, text size, mute,
+ * close) and the session's (Sessions, rename, end), as the old release's menu had them. Which rows
+ * show follows the screen - a pane on screen, how many panes the tab has, an upload - and not the
+ * key bar or who holds the pane: Release and Take over are the palette's and the chip's.
  */
 @RunWith(AndroidJUnit4::class)
 class TermMenuTest {
@@ -96,15 +97,24 @@ class TermMenuTest {
         string(R.string.menu_split_right),
         string(R.string.menu_split_below),
         string(R.string.menu_rename_pane),
+        "# " + string(R.string.group_terminal),
+        string(R.string.select_text),
         string(R.string.menu_copy_output),
         string(R.string.menu_share_output),
+        string(R.string.palette_clear_terminal),
+        string(R.string.palette_reset_terminal),
         string(R.string.menu_new_tab),
         string(R.string.menu_rename_tab),
+        string(R.string.status_details),
         // The tab's text size: its name and size as one line, − and + (marks only), and Reset,
         // which waits while the size is the default.
         sizeCaption,
         string(R.string.menu_mute_tab),
         string(R.string.menu_close_tab),
+        "# " + string(R.string.level_session),
+        string(R.string.header_sessions),
+        string(R.string.menu_rename_session),
+        string(R.string.menu_kill_session),
     )
 
     @Test
@@ -161,6 +171,7 @@ class TermMenuTest {
     @Test
     fun aClosedPaneLeavesOnlyWhatNeedsNoPane() {
         val state = liveState().copy(closed = ClosedPane(TEST_SESSION, "block:gone", tabClosed = false))
+        val lines = texts(open(state))
         assertEquals(
             listOf(
                 string(R.string.command_palette),
@@ -170,8 +181,13 @@ class TermMenuTest {
                 string(R.string.menu_split_right),
                 string(R.string.menu_split_below),
             ),
-            texts(open(state)),
+            lines.takeWhile { !it.startsWith("# ") && it != string(R.string.menu_new_tab) },
         )
+        // Nothing that acts on the pane's text; the session's rows stay.
+        for (gone in listOf(R.string.select_text, R.string.palette_clear_terminal, R.string.palette_reset_terminal, R.string.key_paste)) {
+            assertFalse(string(gone) in lines)
+        }
+        assertTrue(string(R.string.header_sessions) in lines)
     }
 
     @Test

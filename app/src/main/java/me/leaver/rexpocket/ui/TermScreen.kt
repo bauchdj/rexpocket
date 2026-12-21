@@ -119,6 +119,7 @@ import me.leaver.rexpocket.core.PaneProgress
 import me.leaver.rexpocket.core.PocketState
 import me.leaver.rexpocket.core.ProgramMark
 import me.leaver.rexpocket.core.programMark
+import me.leaver.rexpocket.core.tabDetails
 import me.leaver.rexpocket.core.QuickReplies
 import me.leaver.rexpocket.core.ProgramRecord
 import me.leaver.rexpocket.core.ServerAction
@@ -220,7 +221,13 @@ internal sealed interface Sheet {
 
     /** Insert path: the host's folders, from where the pane's program is. */
     data object InsertPath : Sheet
+
+    /** A tab's Status details: every record Rex reported for its panes. */
+    data class StatusDetails(val windowId: String) : Sheet
 }
+
+/** Clear terminal or Reset terminal, asked about before it runs. */
+internal enum class Wipe { Clear, Reset }
 
 @Composable
 internal fun TermScreen(
@@ -238,6 +245,8 @@ internal fun TermScreen(
     onTemplates: ((List<LaunchTemplate>) -> Unit)? = null,
     watchPane: (String) -> Flow<TerminalFeed>,
     onRetry: () -> Unit,
+    /** The phone's seen mark of a pane, by its id, for Status details. */
+    seenMark: (blockId: String) -> String? = { null },
     onDismissNotice: (Long) -> Unit,
     onAct: (suspend PocketSession.() -> Unit) -> Unit,
     upload: UploadStatus?,
@@ -307,6 +316,7 @@ internal fun TermScreen(
     var link by remember { mutableStateOf<TerminalLink?>(null) }
     var rename by remember { mutableStateOf<Rename?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
+    var wipe by remember { mutableStateOf<Wipe?>(null) }
     var pendingServerAction by remember { mutableStateOf<ServerAction?>(null) }
     var termSession by remember { mutableStateOf<TerminalSession?>(null) }
     var composeOpen by remember { mutableStateOf(false) }
@@ -376,6 +386,14 @@ internal fun TermScreen(
     var grid by remember(focused?.id) { mutableStateOf<Pair<Int, Int>?>(null) }
 
     /** Puts what the clipboard holds into the program, where a key on the bar or the menu asks for it. */
+    /**
+     * Starts a selection on the pane on screen, its last line selected with handles to drag: the
+     * way to select when a long press is set to do something else.
+     */
+    fun selectText() {
+        if (keyboard?.pane?.startSelection() != true) toast(context, context.getString(R.string.select_text_nothing))
+    }
+
     fun pasteClipboard() {
         if (closed != null) return
         if (!paneInput.paste(clipboard(context))) {
@@ -873,6 +891,8 @@ internal fun TermScreen(
             onAttach = { filePicker.launch("*/*") },
             onKeyboard = { toggleKeyboard() },
             onToggleCompose = { toggleCompose() },
+            onSelectText = { selectText() },
+            onWipe = { wipe = it },
         )
         Sheet.CommandPalette -> TermCommandPalette(
             state = state,
@@ -910,6 +930,12 @@ internal fun TermScreen(
             onTabScale = ::setTabScale,
             onResetTabScale = ::resetTabScale,
             onQuickReply = ::sendQuickReply,
+            imeUp = imeUp,
+            onKeyboard = { toggleKeyboard() },
+            onSelectText = { selectText() },
+            onWipe = { wipe = it },
+            onOpenTab = onOpenTab,
+            onHome = onBack,
         )
         Sheet.Navigator -> if (view != null) {
             TermNavigatorSheet(
@@ -944,6 +970,15 @@ internal fun TermScreen(
             onAct = onAct,
             onAddTemplate = { addingTemplate = true },
         )
+        is Sheet.StatusDetails -> {
+            // Gone with its tab, as the tab's sheet is.
+            val details = tabDetails(state, open.windowId, seenMark)
+            if (view != null && details != null) {
+                StatusDetailsSheet(tabTitle(view, details.window, state).text, details) { sheet = null }
+            } else {
+                LaunchedEffect(open) { sheet = null }
+            }
+        }
         is Sheet.PaneActions -> PaneActionsSheet(
             blockId = open.blockId,
             state = state,
@@ -991,6 +1026,7 @@ internal fun TermScreen(
     link?.let { pressed -> TermLinkSheet(pressed, state, onDismiss = { link = null }, onAct = onAct) }
     rename?.let { target -> TermRenameDialog(target, onDismiss = { rename = null }, onAct = onAct) }
     confirm?.let { target -> TermConfirmDialog(target, onDismiss = { confirm = null }, onAct = onAct) }
+    wipe?.let { target -> TermWipeDialog(target, onDismiss = { wipe = null }, onAct = onAct) }
     pendingServerAction?.let { action -> ServerActionArgsDialog(action, onDismiss = { pendingServerAction = null }, onAct = onAct) }
 }
 
@@ -1122,10 +1158,10 @@ private fun TermActionSheet(
     onAttach: () -> Unit,
     onKeyboard: () -> Unit,
     onToggleCompose: () -> Unit,
+    onSelectText: () -> Unit,
+    onWipe: (Wipe) -> Unit,
 ) {
     ActionSheet(onDismiss = onDismiss) {
-        // Pane and tab actions only; session-level rename/end live in SessionGridSheet's menu
-        // and the command palette.
         // First the palette, Find and the shortcuts, then the key bar's keys that act on the phone
         // rather than send a key, in the bar's order, whatever the bar shows: Settings can keep the
         // bar away, a keyboard on the desk can hide it, Arrange keys can leave a key off it, and
@@ -1171,10 +1207,18 @@ private fun TermActionSheet(
                 }
             }
         }
+        // What the pane shows: taken (selected, copied, shared), then erased by Rex's own two pane
+        // actions, each asking first.
         if (focused != null) {
-            Group {
+            Group(stringResource(R.string.group_terminal)) {
+                // Selecting without a long press, which may be set to do something else.
+                SheetItem(stringResource(R.string.select_text), icon = R.drawable.ic_text_select) { onSelectText() }
                 SheetItem(stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, modifier = Modifier.guideTarget(GuideSpot.TermCopyOutput)) { onCopyOutput() }
                 SheetItem(stringResource(R.string.menu_share_output), icon = R.drawable.ic_share) { onShareOutput() }
+                if (closed == null) {
+                    SheetItem(stringResource(R.string.palette_clear_terminal), Colors.danger, icon = R.drawable.ic_clear_all) { onWipe(Wipe.Clear) }
+                    SheetItem(stringResource(R.string.palette_reset_terminal), Colors.danger, icon = R.drawable.ic_restart) { onWipe(Wipe.Reset) }
+                }
             }
         }
         if (view != null && tab != null) {
@@ -1184,6 +1228,7 @@ private fun TermActionSheet(
                 SheetItem(stringResource(R.string.menu_rename_tab), icon = R.drawable.ic_edit) {
                     onRename(Rename(Level.Tab, tab.id, tab.label))
                 }
+                SheetItem(stringResource(R.string.status_details), icon = R.drawable.ic_eye) { onSheet(Sheet.StatusDetails(tab.id)) }
                 // The tab's text size, which only a pinch reached before: − / +, Reset, the grid.
                 if (focused != null) {
                     TextSizeRow(tabScale, fontScale, grid, onScale = onTabScale, onReset = onResetTabScale, modifier = Modifier.guideTarget(GuideSpot.TermTextSize))
@@ -1197,6 +1242,17 @@ private fun TermActionSheet(
                 ) { onMuteTab(tab.id, !muted) }
                 SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
                     onConfirm(Confirm(Level.Tab, tab.id, activeTabTitle))
+                }
+            }
+        }
+        Group(stringResource(R.string.level_session)) {
+            SheetItem(stringResource(R.string.header_sessions), icon = R.drawable.ic_sessions) { onSheet(Sheet.Sessions) }
+            if (view != null) {
+                SheetItem(stringResource(R.string.menu_rename_session), icon = R.drawable.ic_edit) {
+                    onRename(Rename(Level.Session, view.sessionId, view.label))
+                }
+                SheetItem(stringResource(R.string.menu_kill_session), Colors.danger, icon = R.drawable.ic_delete) {
+                    onConfirm(Confirm(Level.Session, view.sessionId, view.label))
                 }
             }
         }
@@ -1253,7 +1309,16 @@ private fun TermCommandPalette(
     onTabScale: (Float) -> Unit,
     onResetTabScale: () -> Unit,
     onQuickReply: (String) -> Unit,
+    imeUp: Boolean,
+    onKeyboard: () -> Unit,
+    onSelectText: () -> Unit,
+    onWipe: (Wipe) -> Unit,
+    onOpenTab: (sessionId: String, windowId: String) -> Unit,
+    /** Back to the hosts: the home. */
+    onHome: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val copied = stringResource(R.string.toast_copied)
     val navGroup = stringResource(R.string.command_group_navigation)
     val tabsGroup = stringResource(R.string.command_group_tabs)
     val panesGroup = stringResource(R.string.command_group_panes)
@@ -1269,7 +1334,15 @@ private fun TermCommandPalette(
         add(PaletteCommand(navGroup, stringResource(R.string.session_new), icon = R.drawable.ic_add, keywords = "new session shell") { onAct { createShell(null) } })
         state.sessions.filter { it.id != state.activeSessionId && state.phase == Phase.Live }.forEach { s ->
             add(PaletteCommand(navGroup, s.label, detail = stringResource(R.string.level_session), icon = R.drawable.ic_sessions, keywords = "session ${s.label}") { onOpenSession(s.id) })
+            // The tabs of the other sessions the phone has loaded, each one tap away as before.
+            state.views[s.id]?.let { other ->
+                other.windows.forEach { w ->
+                    val title = tabTitle(other, w, state).text
+                    add(PaletteCommand(navGroup, title, detail = s.label, icon = R.drawable.ic_chevron_right, keywords = "go to tab $title ${s.label}") { onOpenTab(s.id, w.id) })
+                }
+            }
         }
+        add(PaletteCommand(navGroup, stringResource(R.string.palette_back_home), icon = R.drawable.ic_arrow_left, keywords = "home hosts back leave") { onHome() })
         if (view != null) {
             add(PaletteCommand(tabsGroup, stringResource(R.string.menu_new_tab), icon = R.drawable.ic_add, keywords = "new tab window") { onAct { newWindow() } })
             // Each launch template of the host, as New tab's sheet offers them.
@@ -1298,7 +1371,18 @@ private fun TermCommandPalette(
         add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, keywords = "split pane right horizontal") { onAct { split(vertical = false) } })
         add(PaletteCommand(panesGroup, stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below, keywords = "split pane below vertical") { onAct { split(vertical = true) } })
         if (focused != null) {
+            if (panes.size > 1) {
+                val index = panes.indexOfFirst { it.id == focused.id }
+                val next = panes[(index + 1) % panes.size]
+                val previous = panes[(index - 1 + panes.size) % panes.size]
+                add(PaletteCommand(panesGroup, stringResource(R.string.palette_next_pane), icon = R.drawable.ic_arrow_right, keywords = "focus next pane pane.focus_next") { onAct { focusBlock(next.id) } })
+                add(PaletteCommand(panesGroup, stringResource(R.string.palette_previous_pane), icon = R.drawable.ic_arrow_left, keywords = "focus previous pane pane.focus_previous") { onAct { focusBlock(previous.id) } })
+            }
             add(PaletteCommand(panesGroup, stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit, keywords = "rename pane") { onRename(Rename(Level.Pane, focused.id, focused.label)) })
+            add(PaletteCommand(panesGroup, stringResource(R.string.palette_copy_pane_id), icon = R.drawable.ic_copy, keywords = "copy block id pane.copy_id") {
+                clipboardSet(context, focused.id)
+                toast(context, copied)
+            })
         }
         if (focused != null && panes.size > 1) {
             add(PaletteCommand(panesGroup, stringResource(R.string.menu_close_pane), icon = R.drawable.ic_close, danger = true, keywords = "close pane") {
@@ -1319,6 +1403,20 @@ private fun TermCommandPalette(
             ) { onResizeTerminalOnKeyboard(!resizeTerminalOnKeyboard) },
         )
         add(PaletteCommand(termGroup, stringResource(R.string.key_paste), icon = R.drawable.ic_paste, keywords = "paste clipboard") { onPaste() })
+        if (focused != null && closed == null) {
+            add(
+                PaletteCommand(
+                    termGroup,
+                    stringResource(if (imeUp) R.string.menu_hide_keyboard else R.string.menu_show_keyboard),
+                    icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
+                    keywords = "show hide keyboard client.keyboard.show client.keyboard.hide",
+                ) { onKeyboard() },
+            )
+            add(PaletteCommand(termGroup, stringResource(R.string.select_text), icon = R.drawable.ic_text_select, keywords = "select text selection copy mark highlight") { onSelectText() })
+            // Rex's own two pane actions, each asked about first; Rex's palette entries for them are left out below.
+            add(PaletteCommand(termGroup, stringResource(R.string.palette_clear_terminal), icon = R.drawable.ic_clear_all, danger = true, keywords = "clear terminal screen scrollback erase cmd+k ctrl+l $TERMINAL_CLEAR") { onWipe(Wipe.Clear) })
+            add(PaletteCommand(termGroup, stringResource(R.string.palette_reset_terminal), icon = R.drawable.ic_restart, danger = true, keywords = "reset terminal clear scrollback emulator ris $TERMINAL_RESET") { onWipe(Wipe.Reset) })
+        }
         if (focused != null && closed == null) {
             add(PaletteCommand(termGroup, stringResource(R.string.menu_copy_output), icon = R.drawable.ic_copy, keywords = "copy output terminal text scrollback clipboard") { onCopyOutput() })
             add(PaletteCommand(termGroup, stringResource(R.string.menu_share_output), icon = R.drawable.ic_share, keywords = "share output terminal text scrollback send") { onShareOutput() })
@@ -1361,7 +1459,7 @@ private fun TermCommandPalette(
         for (reply in quickReplies) {
             add(PaletteCommand(replyGroup, QuickReplies.short(reply), icon = R.drawable.ic_return, keywords = "send reply snippet $reply") { onQuickReply(reply) })
         }
-        state.serverActions.forEach { action ->
+        state.serverActions.filter { it.name != TERMINAL_CLEAR && it.name != TERMINAL_RESET }.forEach { action ->
             add(
                 PaletteCommand(
                     group = action.category,
@@ -1661,6 +1759,40 @@ private fun TermRenameDialog(
 }
 
 /** Close a tab or pane, or end a session, once confirmed; [onDismiss] closes the dialog. */
+/** Rex's names of its Clear Terminal and Reset Terminal pane actions. */
+private const val TERMINAL_CLEAR = "com.superlogical.terminal.clear"
+private const val TERMINAL_RESET = "com.superlogical.terminal.reset"
+
+/** Clear terminal or Reset terminal: what goes, asked before Rex does it. */
+@Composable
+private fun TermWipeDialog(
+    target: Wipe,
+    onDismiss: () -> Unit,
+    onAct: (suspend PocketSession.() -> Unit) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Colors.surface,
+        title = {
+            Text(stringResource(if (target == Wipe.Clear) R.string.confirm_clear_terminal else R.string.confirm_reset_terminal), color = Colors.ink)
+        },
+        text = {
+            Text(stringResource(if (target == Wipe.Clear) R.string.confirm_clear_terminal_body else R.string.confirm_reset_terminal_body), color = Colors.muted)
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onAct { if (target == Wipe.Clear) clearPane() else resetPane() }
+            }) {
+                Text(stringResource(if (target == Wipe.Clear) R.string.action_clear else R.string.confirm_reset_action), color = Colors.danger)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+        },
+    )
+}
+
 @Composable
 private fun TermConfirmDialog(
     target: Confirm,
