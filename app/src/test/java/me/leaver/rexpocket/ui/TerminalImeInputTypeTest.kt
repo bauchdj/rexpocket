@@ -74,6 +74,22 @@ class TerminalImeInputTypeTest {
         assertTrue("back at the shell", asksForText())
     }
 
+    /** Settings › Keyboard › Key by key in full-screen programs, off: Autocorrect then applies there too. */
+    @Test
+    fun keyByKeyOffGivesAFullScreenProgramTheShellsField() {
+        keyboard.setAutocorrect(true)
+        keyboard.setAlternateScreen(true)
+        assertTrue(asksForKeysOneAtATime())
+        keyboard.setFullScreenKeyByKey(false)
+        assertTrue("a full-screen program, key by key off, autocorrect on", asksForText())
+        keyboard.setAutocorrect(false)
+        assertTrue("autocorrect off: the shell's keys, its layouts kept", asksForKeys())
+        assertFalse(asksForKeysOneAtATime())
+        keyboard.setAutocorrect(true)
+        keyboard.setFullScreenKeyByKey(true)
+        assertTrue("key by key on again", asksForKeysOneAtATime())
+    }
+
     @Test
     fun aWordBeingComposedIsSentBeforeAFullScreenProgramGetsKeys() {
         keyboard.setAutocorrect(true)

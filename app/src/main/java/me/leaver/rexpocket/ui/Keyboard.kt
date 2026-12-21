@@ -3,6 +3,7 @@ package me.leaver.rexpocket.ui
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
+import me.leaver.rexpocket.core.TopBarHide
 
 // The two keyboards a terminal has to live with: the screen's, which comes and goes over the pane,
 // and a real one on the desk, which needs the screen's bar out of the way.
@@ -25,9 +26,11 @@ internal fun rememberHardwareKeyboard(): Boolean {
  * the pane's own switch ([resizeOnKeyboard]), or a program on the alternate screen
  * ([alternateScreen]) - nvim, htop, less - which fills every row of its grid and keeps no history,
  * so the rows a held grid would hide behind the keyboard, or off the top, cannot be scrolled back to.
+ * [fullScreenResize] (on unless the person turns it off, Settings › Terminal › Screen) lets such a
+ * program's pane slide like a shell's instead.
  */
-internal fun terminalResizesForKeyboard(resizeOnKeyboard: Boolean, alternateScreen: Boolean): Boolean =
-    resizeOnKeyboard || alternateScreen
+internal fun terminalResizesForKeyboard(resizeOnKeyboard: Boolean, alternateScreen: Boolean, fullScreenResize: Boolean = true): Boolean =
+    resizeOnKeyboard || alternateScreen && fullScreenResize
 
 /**
  * Whether transient bottom chrome (the software keyboard, its animation insets, Compose Input, or
@@ -60,10 +63,13 @@ internal fun layoutHoldsTerminalGrid(resizeOnKeyboard: Boolean, imeBottomPx: Int
 
 /**
  * Whether the session header and pane bar step aside. They do in [fullScreen], whatever the
- * keyboard does; a resizing pane keeps those rows with a docked software keyboard.
- * A window below 480dp needs them even while its shell grid stays held. Its compact header stays
- * hidden until the closing inset clears, so it cannot cover the cursor. [dock] keeps navigation
- * reachable when a hardware keyboard takes the key bar away.
+ * keyboard does; otherwise as the person chose ([mode], Settings › Terminal › Screen). By default
+ * (upstream's) a pane that resizes with the keyboard ([resizeOnKeyboard]: its own switch, or a
+ * full-screen program) gives those rows to the program while a docked software keyboard is up.
+ * A window below 480dp needs them even while its shell grid stays held, unless the person chose
+ * [TopBarHide.Never]. Its compact header stays hidden until the closing inset clears, so it cannot
+ * cover the cursor. [dock] keeps navigation reachable when a hardware keyboard takes the key bar
+ * away, so a full-screen program ([alternateScreen]) does not hide the bar then either.
  */
 internal fun shouldHideTerminalChrome(
     resizeOnKeyboard: Boolean,
@@ -72,7 +78,18 @@ internal fun shouldHideTerminalChrome(
     dock: Boolean,
     windowHeightDp: Int,
     fullScreen: Boolean = false,
-): Boolean = fullScreen || (dock && imeBottomPx > 0 && (resizeOnKeyboard && imeVisible || windowHeightDp < 480))
+    mode: TopBarHide = TopBarHide.KeyboardInFullScreenPrograms,
+    alternateScreen: Boolean = false,
+): Boolean {
+    if (fullScreen) return true
+    val docked = dock && imeBottomPx > 0
+    return mode.hides(
+        keyboardUp = docked && imeVisible,
+        resizing = resizeOnKeyboard,
+        alternateScreen = dock && alternateScreen,
+        shortWindow = docked && windowHeightDp < 480,
+    )
+}
 
 /**
  * How far the pane slides up while the keyboard covers it. The terminal is not resized for the

@@ -142,6 +142,23 @@ class TerminalViewTest {
         assertEquals("the corner too", scheme, picture.getPixel(WIDTH - 1, HEIGHT - 1))
     }
 
+    /** Settings › Screen › Pane edges › The terminal's background: the strip past the grid keeps the terminal's own colour. */
+    @Test
+    fun withTerminalEdgesTheStripPastTheGridKeepsTheTerminalsBackground() {
+        var edge: Int? = null
+        onMain {
+            view.programEdges = false
+            view.onEdgeBackground = { edge = it }
+        }
+        val scheme = 0xFF24243A.toInt()
+        feed("\u001b[?1049h\u001b[48;2;36;36;58m\u001b[2J\u001b[Hline 1")
+        val picture = render()
+        assertEquals("the edge reported is the terminal's", theme.background, edge)
+        assertEquals("a cell is still the program's", scheme, picture.getPixel(0, 0))
+        assertEquals("the part of a row below the grid is the terminal's", theme.background, picture.getPixel(WIDTH / 2, HEIGHT - 1))
+        assertEquals("the part of a column past the grid is the terminal's", theme.background, picture.getPixel(WIDTH - 1, HEIGHT / 2))
+    }
+
     @Test
     fun draggingTheFingerDownMovesBackThroughTheHistory() {
         feed((1..200).joinToString("\r\n") { "line $it" })

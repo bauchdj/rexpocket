@@ -16,6 +16,7 @@ import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
@@ -467,6 +468,9 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     val keyBarDeskHides = MutableStateFlow(store.keyBarDeskHides())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
     val autocorrect = MutableStateFlow(store.autocorrect())
+
+    /** The terminal screen's choices: the top bar, full-screen programs, the pane's edges. */
+    val screenPrefs = MutableStateFlow(store.screenPrefs())
     val keyArrangement = MutableStateFlow(store.keyArrangement())
     val keyBarCtrlC = MutableStateFlow(store.keyBarCtrlC())
     val gestures = MutableStateFlow(store.gestures())
@@ -587,6 +591,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutocorrect(on: Boolean) {
         store.setAutocorrect(on)
         autocorrect.value = on
+    }
+
+    fun setScreenPrefs(screen: ScreenPrefs) {
+        store.setScreenPrefs(screen)
+        screenPrefs.value = screen
     }
 
     fun setKeyArrangement(arrangement: KeyArrangement) {

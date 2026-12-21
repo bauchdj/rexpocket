@@ -15,6 +15,9 @@ import me.leaver.rexpocket.core.BarKey
 import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.ScreenPrefs
+import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TextScale
@@ -507,6 +510,25 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         prefs.edit().putBoolean(KEY_AUTOCORRECT, on).apply()
     }
 
+    /** The terminal screen's choices, each at its default (see [ScreenPrefs]) until the person makes it. */
+    fun screenPrefs(): ScreenPrefs = ScreenPrefs(
+        topBarHide = TopBarHide.fromStored(prefs.getString(KEY_TOP_BAR_HIDE, null)),
+        keyByKey = prefs.getBoolean(KEY_FULL_SCREEN_KEY_BY_KEY, true),
+        resize = prefs.getBoolean(KEY_FULL_SCREEN_RESIZE, true),
+        paneEdge = PaneEdge.fromStored(prefs.getString(KEY_PANE_EDGE, null)),
+    )
+
+    /** Stores only what differs from what is stored, so a choice left alone keeps following its default. */
+    fun setScreenPrefs(screen: ScreenPrefs) {
+        val was = screenPrefs()
+        val edit = prefs.edit()
+        if (screen.topBarHide != was.topBarHide) edit.putString(KEY_TOP_BAR_HIDE, screen.topBarHide.pref)
+        if (screen.keyByKey != was.keyByKey) edit.putBoolean(KEY_FULL_SCREEN_KEY_BY_KEY, screen.keyByKey)
+        if (screen.resize != was.resize) edit.putBoolean(KEY_FULL_SCREEN_RESIZE, screen.resize)
+        if (screen.paneEdge != was.paneEdge) edit.putString(KEY_PANE_EDGE, screen.paneEdge.pref)
+        edit.apply()
+    }
+
     /**
      * The key bar's keys and its key groups. The first read after an upgrade builds them from what
      * came before - the one order, or the Shift, Alt and C-c switches - and stores them, so the bar
@@ -701,6 +723,10 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"
         private const val KEY_VOICE_TYPING = "voice_typing"
         private const val KEY_AUTOCORRECT = "autocorrect"
+        private const val KEY_FULL_SCREEN_KEY_BY_KEY = "full_screen_key_by_key"
+        private const val KEY_FULL_SCREEN_RESIZE = "full_screen_resize"
+        private const val KEY_TOP_BAR_HIDE = "top_bar_hide"
+        private const val KEY_PANE_EDGE = "pane_edge"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"

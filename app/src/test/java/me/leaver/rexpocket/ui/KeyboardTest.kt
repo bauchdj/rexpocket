@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.ui
 
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.terminal.viewportHiddenTopPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -415,6 +416,44 @@ class KeyboardTest {
         assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = true, alternateScreen = true))
         assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = true, alternateScreen = false))
         assertFalse(terminalResizesForKeyboard(resizeOnKeyboard = false, alternateScreen = false))
+    }
+
+    /** Settings › Screen › Fit full-screen programs above the keyboard, off: the program's pane slides like a shell's. */
+    @Test
+    fun `with fitting off a full-screen program follows the pane's switch too`() {
+        assertFalse(terminalResizesForKeyboard(resizeOnKeyboard = false, alternateScreen = true, fullScreenResize = false))
+        assertTrue(terminalResizesForKeyboard(resizeOnKeyboard = true, alternateScreen = true, fullScreenResize = false))
+    }
+
+    private fun hides(mode: TopBarHide, ime: Boolean, alternate: Boolean, resize: Boolean = alternate, dock: Boolean = true, height: Int = 800) =
+        shouldHideTerminalChrome(
+            resizeOnKeyboard = resize,
+            imeVisible = ime,
+            imeBottomPx = if (ime) 1000 else 0,
+            dock = dock,
+            windowHeightDp = height,
+            mode = mode,
+            alternateScreen = alternate,
+        )
+
+    /** Settings › Screen › Top bar hides: each choice, at a shell and in nvim, keyboard up and down. */
+    @Test
+    fun `the top bar hides as the person chose`() {
+        for (alternate in listOf(false, true)) for (ime in listOf(false, true)) {
+            val at = "alternate=$alternate ime=$ime"
+            assertFalse("never: $at", hides(TopBarHide.Never, ime, alternate))
+            assertEquals("with the keyboard: $at", ime, hides(TopBarHide.Keyboard, ime, alternate))
+            assertEquals("in full-screen programs: $at", alternate, hides(TopBarHide.FullScreenPrograms, ime, alternate))
+            assertEquals("with the keyboard in full-screen programs: $at", ime && alternate, hides(TopBarHide.KeyboardInFullScreenPrograms, ime, alternate))
+        }
+        // The default is upstream's, which a pane set to resize with the keyboard shares.
+        assertTrue(hides(TopBarHide.KeyboardInFullScreenPrograms, ime = true, alternate = false, resize = true))
+        assertEquals(TopBarHide.KeyboardInFullScreenPrograms, TopBarHide.fromStored(null))
+        // Never means never, even in a short window; the others give a short window its rows.
+        assertFalse(hides(TopBarHide.Never, ime = true, alternate = false, height = 400))
+        for (mode in TopBarHide.entries - TopBarHide.Never) assertTrue("$mode in a short window", hides(mode, ime = true, alternate = false, height = 400))
+        // A desk keyboard took the key bar away: the top bar is the way around, so it stays.
+        for (mode in TopBarHide.entries) assertFalse("$mode with a desk keyboard", hides(mode, ime = true, alternate = true, dock = false))
     }
 
     @Test
