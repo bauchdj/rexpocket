@@ -3,9 +3,15 @@ package me.leaver.rexpocket.ui
 import android.content.pm.ActivityInfo
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -93,6 +99,43 @@ internal fun SheetScope.KeyByKeyRow(screen: ScreenPrefs, onScreen: (ScreenPrefs)
         }
     }
     SettingNote(R.string.fullscreen_keys_note)
+}
+
+/**
+ * Settings › Keyboard's Reset to defaults, the old release's Terminal controls reset: after a
+ * confirm, everything on the page and in Terminal controls as the app comes, through [onReset].
+ * Arrange keys has its own Reset, so the keys and pills stay. Muted and off while [atDefaults].
+ */
+@Composable
+internal fun SheetScope.KeyboardReset(atDefaults: Boolean, onReset: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Group(icons = false) {
+        SheetItem(
+            label = stringResource(R.string.controls_reset),
+            color = if (atDefaults) Colors.muted else Colors.accent,
+            enabled = !atDefaults,
+            keepOpen = true,
+            onClick = { confirm = true },
+        )
+    }
+    SettingNote(R.string.controls_reset_body)
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            containerColor = Colors.surface,
+            title = { Text(stringResource(R.string.controls_reset_title), color = Colors.ink) },
+            text = { Text(stringResource(R.string.controls_reset_confirm_body), color = Colors.muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    onReset()
+                }) { Text(stringResource(R.string.notifications_reset_confirm), color = Colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.action_cancel), color = Colors.muted) }
+            },
+        )
+    }
 }
 
 /** The one line under a settings row that says what it is for. */

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -17,6 +18,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.GestureSettings
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.PaneEdge
 import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
@@ -124,6 +128,38 @@ class ScreenSettingsTest {
             compose.pickerOption(string(c.label)).assert(hasText(string(c.description)))
         }
         compose.pickerOption(string(R.string.topbar_keyboard_programs)).assertIsSelected()
+    }
+
+    /** The old release's Terminal controls reset, now at the foot of Keyboard: everything there back, after a confirm. */
+    @Test
+    fun resetPutsTheKeyboardPageBackAfterAConfirm() = inSettings(R.string.settings_keyboard) { model, app ->
+        compose.runOnUiThread {
+            model.setAutocorrect(true)
+            model.setVoiceTyping(true)
+            model.setKeyBarCtrlC(CtrlCKey.Hold)
+            model.setKeyBarMode(KeyBarMode.Never)
+            model.setKeyBarDeskHides(false)
+            model.setGestures(GestureSettings(waitForDoubleTap = true))
+            model.setScreenPrefs(ScreenPrefs(keyByKey = false, topBarHide = TopBarHide.Never))
+        }
+        compose.waitForIdle()
+        tapRow(R.string.controls_reset)
+        // Nothing changes before the confirm.
+        assertEquals(true, model.autocorrect.value)
+        compose.onNode(hasText(string(R.string.notifications_reset_confirm)) and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(false, model.autocorrect.value)
+        assertEquals(false, model.voiceTyping.value)
+        assertEquals(CtrlCKey.Tap, model.keyBarCtrlC.value)
+        assertEquals(KeyBarMode.Always, model.keyBarMode.value)
+        assertEquals(true, model.keyBarDeskHides.value)
+        assertEquals(GestureSettings(), model.gestures.value)
+        // Key by key is the Keyboard page's; the top bar is Screen's and stays as chosen.
+        assertEquals(ScreenPrefs(topBarHide = TopBarHide.Never), model.screenPrefs.value)
+        val store = HostStore(app)
+        assertEquals(false, store.autocorrect())
+        assertEquals(KeyBarMode.Always, store.keyBarMode())
+        assertEquals(ScreenPrefs(topBarHide = TopBarHide.Never), store.screenPrefs())
     }
 
     @Test
