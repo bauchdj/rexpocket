@@ -16,6 +16,7 @@ import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.core.TailscaleMode
@@ -516,6 +517,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         keyByKey = prefs.getBoolean(KEY_FULL_SCREEN_KEY_BY_KEY, true),
         resize = prefs.getBoolean(KEY_FULL_SCREEN_RESIZE, true),
         paneEdge = PaneEdge.fromStored(prefs.getString(KEY_PANE_EDGE, null)),
+        keyBarInFullScreen = prefs.getBoolean(KEY_KEY_BAR_IN_FULL_SCREEN, false),
+        rotation = Rotation.fromStored(prefs.getString(KEY_ROTATION, null)),
     )
 
     /** Stores only what differs from what is stored, so a choice left alone keeps following its default. */
@@ -526,6 +529,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         if (screen.keyByKey != was.keyByKey) edit.putBoolean(KEY_FULL_SCREEN_KEY_BY_KEY, screen.keyByKey)
         if (screen.resize != was.resize) edit.putBoolean(KEY_FULL_SCREEN_RESIZE, screen.resize)
         if (screen.paneEdge != was.paneEdge) edit.putString(KEY_PANE_EDGE, screen.paneEdge.pref)
+        if (screen.keyBarInFullScreen != was.keyBarInFullScreen) edit.putBoolean(KEY_KEY_BAR_IN_FULL_SCREEN, screen.keyBarInFullScreen)
+        if (screen.rotation != was.rotation) edit.putString(KEY_ROTATION, screen.rotation.pref)
         edit.apply()
     }
 
@@ -727,6 +732,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_FULL_SCREEN_RESIZE = "full_screen_resize"
         private const val KEY_TOP_BAR_HIDE = "top_bar_hide"
         private const val KEY_PANE_EDGE = "pane_edge"
+        private const val KEY_KEY_BAR_IN_FULL_SCREEN = "key_bar_in_full_screen"
+        private const val KEY_ROTATION = "rotation"
         private const val KEY_KEY_BAR_SHIFT = "keybar_shift"
         private const val KEY_KEY_BAR_ALT = "keybar_alt"
         private const val KEY_KEY_BAR_CTRL_C = "keybar_ctrl_c"

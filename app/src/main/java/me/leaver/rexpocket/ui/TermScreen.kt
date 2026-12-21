@@ -573,7 +573,7 @@ internal fun TermScreen(
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
     // navigation bar covers the pane, and moving by more would hide rows off the top for nothing.
     val hardwareKeys = rememberHardwareKeyboard()
-    val dock = chrome.keyBar(keyBarMode.docked(hardwareKeys, keyBarDeskHides)) && closed == null
+    val dock = chrome.keyBar(keyBarMode.docked(hardwareKeys, keyBarDeskHides), screenPrefs.keyBarInFullScreen) && closed == null
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId

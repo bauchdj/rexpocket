@@ -7,8 +7,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-// Full screen on the terminal: the pane takes the room of the top bar, the pane bar, the key bar and
-// the phone's own bars. It is a choice for this screen, not a setting: leaving the terminal and
+// Full screen on the terminal: the pane takes the room of the top bar, the pane bar, the key bar
+// (unless Settings › Screen keeps it) and the phone's own bars. It is a choice for this screen, not a setting: leaving the terminal and
 // coming back shows the bars again, so nobody opens a pane later and wonders where the controls went.
 
 /**
@@ -26,8 +26,11 @@ internal data class TermChrome(val fullScreen: Boolean = false) {
     /** Back leaves full screen before it leaves the terminal; null when Back is not taken here. */
     fun back(): TermChrome? = if (fullScreen) copy(fullScreen = false) else null
 
-    /** The key bar, which a keyboard on the desk may already have taken away. */
-    fun keyBar(dockWanted: Boolean): Boolean = dockWanted && !fullScreen
+    /**
+     * The key bar, which a keyboard on the desk may already have taken away. Full screen takes it
+     * too unless the person keeps it there ([inFullScreen], Settings › Screen).
+     */
+    fun keyBar(dockWanted: Boolean, inFullScreen: Boolean = false): Boolean = dockWanted && (!fullScreen || inFullScreen)
 
     /** The phone's status and navigation bars, which a swipe from the edge shows for a moment. */
     val systemBars: Boolean get() = !fullScreen

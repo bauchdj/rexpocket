@@ -1,6 +1,7 @@
 package me.leaver.rexpocket.ui
 
 import android.app.Application
+import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.data.HostStore
@@ -90,6 +92,27 @@ class ScreenSettingsTest {
         assertRowSays(R.string.topbar_title, R.string.topbar_never)
         assertRowSays(R.string.fullscreen_resize, R.string.gesture_off)
         assertRowSays(R.string.pane_edge_title, R.string.pane_edge_terminal)
+    }
+
+    @Test
+    fun fullScreenAndRotationStartAtTheirDefaultsAndRotationHoldsTheApp() = inSettings(R.string.settings_screen) { model, app ->
+        assertRowSays(R.string.fullscreen_keybar, R.string.gesture_off)
+        assertRowSays(R.string.rotation_title, R.string.rotation_phone)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, compose.activity.requestedOrientation)
+
+        pick(R.string.fullscreen_keybar, R.string.gesture_on)
+        assertRowSays(R.string.fullscreen_keybar, R.string.gesture_on)
+        pick(R.string.rotation_title, R.string.rotation_portrait)
+        assertRowSays(R.string.rotation_title, R.string.rotation_portrait)
+        compose.waitForIdle()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, compose.activity.requestedOrientation)
+
+        val expected = ScreenPrefs(keyBarInFullScreen = true, rotation = Rotation.Portrait)
+        assertEquals(expected, model.screenPrefs.value)
+        assertEquals(expected, HostStore(app).screenPrefs())
+        pick(R.string.rotation_title, R.string.rotation_phone)
+        compose.waitForIdle()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, compose.activity.requestedOrientation)
     }
 
     @Test

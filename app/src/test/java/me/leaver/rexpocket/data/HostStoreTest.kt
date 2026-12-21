@@ -7,6 +7,7 @@ import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.TopBarHide
@@ -326,11 +327,19 @@ class HostStoreTest {
     fun theScreenChoicesStartAtTheirDefaultsAndKeepWhatWasChosen() {
         assertEquals(ScreenPrefs(), working().screenPrefs())
         assertEquals(TopBarHide.KeyboardInFullScreenPrograms, working().screenPrefs().topBarHide)
-        val chosen = ScreenPrefs(topBarHide = TopBarHide.Never, keyByKey = false, resize = false, paneEdge = PaneEdge.Terminal)
+        val chosen = ScreenPrefs(
+            topBarHide = TopBarHide.Never,
+            keyByKey = false,
+            resize = false,
+            paneEdge = PaneEdge.Terminal,
+            keyBarInFullScreen = true,
+            rotation = Rotation.Landscape,
+        )
         working().setScreenPrefs(chosen)
         assertEquals(chosen, working().screenPrefs())
         assertEquals("never", prefs.getString("top_bar_hide", null))
         assertEquals("terminal", prefs.getString("pane_edge", null))
+        assertEquals("landscape", prefs.getString("rotation", null))
         // A choice left alone is not stored, so it keeps following its default.
         prefs.edit().clear().apply()
         working().setScreenPrefs(ScreenPrefs(resize = false))
@@ -339,7 +348,7 @@ class HostStoreTest {
         assertFalse(prefs.contains("pane_edge"))
         assertEquals(false, prefs.getBoolean("full_screen_resize", true))
         // An unknown value read back is the default, not a crash.
-        prefs.edit().putString("top_bar_hide", "sideways").putString("pane_edge", "plaid").apply()
+        prefs.edit().putString("top_bar_hide", "sideways").putString("pane_edge", "plaid").putString("rotation", "spinning").apply()
         assertEquals(ScreenPrefs(resize = false), working().screenPrefs())
     }
 
