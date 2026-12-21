@@ -1,0 +1,540 @@
+package me.leaver.rexpocket.ui
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
+import android.graphics.Rect
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.Desk
+import me.leaver.rexpocket.core.Endpoint
+import me.leaver.rexpocket.data.HostStore
+import me.leaver.rexpocket.data.SavedHost
+import me.leaver.rexpocket.terminal.TerminalFrame
+import me.leaver.rexpocket.terminal.TerminalView
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The owner's report on pocket.212: "the new rexpocket doesn't appear to send letters normally to
+ * nvim. i doesn't change to insert mode correctly." Here the emulator's own keyboard (Gboard on the
+ * google_apis image, the phone's keyboard; AOSP LatinIME where an image has that instead)
+ * types into real nvim, in a real shell, behind a real Rex on the CI runner, through the whole app:
+ * the test taps the keyboard's keys on screen as a person does, so the keyboard itself decides what
+ * it composes and commits. Esc is the key bar's. A fourth case types the same with key events sent
+ * through Android's input pipeline, as a keyboard on the desk does.
+ *
+ * Each case: `i` must put nvim in insert mode at once, the words typed must be in the buffer, Esc
+ * must leave insert mode, and `:w` must write exactly those words, read back through the pane once
+ * nvim has quit. The workflow checks the files on the runner afterwards too.
+ *
+ * Needs a Rex the emulator reaches without TLS, and a directory on its machine for the files: the
+ * instrumentation arguments rexHost, rexPort and typingDir (rex-real's `typing` job passes them).
+ * Without them it is skipped. Screens are written to /data/local/tmp/typing-shots.
+ */
+@RunWith(AndroidJUnit4::class)
+class RealNvimTypingTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val args = InstrumentationRegistry.getArguments()
+    private val endpoint = Endpoint(args.getString("rexHost").orEmpty(), args.getString("rexPort")?.toIntOrNull() ?: 7297, plaintext = true)
+    private val dir = args.getString("typingDir").orEmpty()
+    private val automation: UiAutomation get() = InstrumentationRegistry.getInstrumentation().uiAutomation
+    private val content: View get() = compose.activity.findViewById<ViewGroup>(android.R.id.content)
+
+    private lateinit var desk: Desk
+    private lateinit var sid: String
+    private lateinit var block: String
+    private var model: RexViewModel? = null
+    private var screenKeyboard: ScreenKeyboard? = null
+    private var showImeBefore = ""
+
+    @Before
+    fun rex() {
+        assumeTrue("rexHost, rexPort and typingDir name the Rex and the directory for the files", endpoint.host.isNotBlank() && dir.isNotBlank())
+        check(ghosttyLoads()) { "libghostty is not here to draw the pane" }
+        shell("mkdir -p $SHOTS")
+        // The image's own keyboard, picked as a person's keyboard: Gboard, or AOSP LatinIME.
+        val installed = shell("ime list -a -s").lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val latin = installed.firstOrNull { it.contains("inputmethod.latin/") }
+            ?: throw AssertionError("no Latin keyboard on the emulator; installed: $installed")
+        shell("ime enable $latin")
+        shell("ime set $latin")
+        val current = shell("settings get secure default_input_method").trim()
+        check(current == latin) { "the emulator's keyboard is $current, not $latin; installed: $installed" }
+        Log.i(TAG, "keyboard $latin")
+        showImeBefore = shell("settings get secure show_ime_with_hard_keyboard").trim()
+        // The keyboard's keys are read as nodes of its window, which it offers to accessibility clients.
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        }
+        compose.runOnUiThread { compose.activity.edgeToEdgeAsTheApp() }
+        desk = Desk(endpoint)
+        runBlocking {
+            desk.connect()
+            val made = desk.newSession(tabs = 1)
+            sid = made.first
+            block = made.second.first().second
+        }
+    }
+
+    @After
+    fun stop() {
+        model?.let { compose.disconnectAll(it) }
+        if (::desk.isInitialized) desk.close()
+        if (showImeBefore == "0" || showImeBefore == "1") shell("settings put secure show_ime_with_hard_keyboard $showImeBefore")
+    }
+
+    // ---- The cases ----------------------------------------------------------------------------
+
+    @Test
+    fun aFreshInstallTypesIntoNvimKeyByKey() = recording("defaults") {
+        launch(autocorrect = null)
+        softKeyboardScenario(file = "defaults.txt", text = "hello world")
+    }
+
+    @Test
+    fun withAutocorrectOnNvimStillGetsEachKey() = recording("autocorrect-on") {
+        launch(autocorrect = true)
+        softKeyboardScenario(file = "autocorrect-on.txt", text = "quick brown fox")
+    }
+
+    @Test
+    fun withAutocorrectOffNvimGetsEachKey() = recording("autocorrect-off") {
+        launch(autocorrect = false)
+        softKeyboardScenario(file = "autocorrect-off.txt", text = "jumps over")
+    }
+
+    @Test
+    fun aKeyboardOnTheDeskTypesIntoNvim() = recording("hardware") {
+        launch(autocorrect = null)
+        hardwareKeyboardScenario(file = "hardware.txt", text = "lazy dog")
+    }
+
+    // ---- The scenarios ------------------------------------------------------------------------
+
+    private fun softKeyboardScenario(file: String, text: String) {
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        raiseTheRealKeyboard()
+        val keys = ScreenKeyboard(automation).also { screenKeyboard = it }
+        Log.i(TAG, "$case: the keyboard's keys: ${keys.describe()}")
+        // The keyboard is up at the shell first, as when a person starts nvim from it.
+        startNvim(file)
+        keys.type("i")
+        awaitScreen("nvim is in insert mode after the keyboard's i") { "-- INSERT --" in it }
+        shot("$case-1-insert")
+        keys.type(text)
+        awaitScreen("the words are in nvim's buffer as typed") { screen -> screen.lines().any { it.trimEnd() == text } }
+        escapeFromTheKeyBar()
+        awaitScreen("Esc leaves insert mode") { "-- INSERT --" !in it && it.lines().any { line -> line.trimEnd() == text } }
+        shot("$case-2-normal")
+        keys.type(":w")
+        keys.enter()
+        awaitScreen("nvim wrote the file") { "written" in it }
+        shot("$case-3-written")
+        keys.type(":q")
+        keys.enter()
+        awaitShell()
+        assertFileReadsBack(file, text)
+    }
+
+    private fun hardwareKeyboardScenario(file: String, text: String) {
+        // A keyboard on the desk: the screen keyboard stays away, as Android has it by default.
+        shell("settings put secure show_ime_with_hard_keyboard 0")
+        // A tap on the pane, as a person gives it the keys; then the keys go wherever the app puts them.
+        compose.onNodeWithTag(PANE_TAG).performTouchInput { click() }
+        compose.waitForIdle()
+        Log.i(TAG, "$case: keys go to ${focusName()}")
+        // Each key the focused view is handed, in the log: a key lost on the way shows where.
+        compose.runOnUiThread {
+            compose.activity.currentFocus?.setOnKeyListener { view, keyCode, event ->
+                Log.i(TAG, "$case: ${view.javaClass.simpleName} is handed ${KeyEvent.keyCodeToString(keyCode)} action ${event.action}")
+                false
+            }
+        }
+        startNvim(file)
+        val keys = DeskKeyboard(automation)
+        keys.type("i")
+        awaitScreen("nvim is in insert mode after the desk keyboard's i (focus ${focusName()})") { "-- INSERT --" in it }
+        shot("$case-1-insert")
+        keys.type(text)
+        awaitScreen("the words are in nvim's buffer as typed") { screen -> screen.lines().any { it.trimEnd() == text } }
+        keys.press(KeyEvent.KEYCODE_ESCAPE)
+        awaitScreen("Esc leaves insert mode") { "-- INSERT --" !in it && it.lines().any { line -> line.trimEnd() == text } }
+        shot("$case-2-normal")
+        keys.type(":w")
+        keys.press(KeyEvent.KEYCODE_ENTER)
+        awaitScreen("nvim wrote the file") { "written" in it }
+        shot("$case-3-written")
+        keys.type(":q")
+        keys.press(KeyEvent.KEYCODE_ENTER)
+        awaitShell()
+        assertFileReadsBack(file, text)
+    }
+
+    // ---- The app and the program --------------------------------------------------------------
+
+    private var case = ""
+
+    /** The app as installed and opened on the runner's Rex, on the terminal of the new session. */
+    private fun launch(autocorrect: Boolean?) {
+        val app = freshApp()
+        val host = SavedHost(id = HOST_ID, label = "runner", host = endpoint.host, port = endpoint.port, plaintext = true)
+        val store = HostStore(app)
+        store.upsert(host)
+        store.setLastHost(host.id, terminalOpen = true)
+        store.setLastSession(host.id, sid)
+        autocorrect?.let(store::setAutocorrect)
+        app.getSharedPreferences("rexpocket", android.content.Context.MODE_PRIVATE).edit()
+            .putLong("update.checkedAt", System.currentTimeMillis()).commit()
+        // The text size tip would sit over nvim's last rows.
+        app.getSharedPreferences("terminal", android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("pinch_hint_seen", true).commit()
+        val m = launchedModel(compose, app)
+        model = m
+        // The emulator reports a keyboard on the desk, which takes the key bar away; keep it, as on a phone.
+        compose.runOnUiThread { m.setKeyBar(true) }
+        compose.setContent { RexPocketApp(m) }
+        // The shell's prompt is on the pane: it reads what is typed from now on.
+        awaitScreen("the shell's prompt on the pane", 30_000) { it.isNotBlank() }
+        Log.i(TAG, "$case: autocorrect ${m.autocorrect.value}")
+    }
+
+    /** nvim on a fresh file in the runner's directory, started in the pane's shell. */
+    private fun startNvim(file: String) {
+        runBlocking { desk.type(sid, block, "cd '$dir' && rm -f '$file' && nvim --clean '$file'\n") }
+        try {
+            compose.awaitThat(30_000) { frame()?.alternateScreen == true && "~" in screenText() }
+        } catch (e: AssertionError) {
+            throw AssertionError("nvim did not start", e)
+        }
+        // Long enough for the keyboard to be asked again for a full-screen program; a person is slower.
+        Thread.sleep(1_000)
+        compose.waitForIdle()
+    }
+
+    private fun awaitShell() {
+        try {
+            compose.awaitThat(20_000) { frame()?.alternateScreen == false }
+        } catch (e: AssertionError) {
+            throw AssertionError("nvim did not quit", e)
+        }
+    }
+
+    /** The file as the runner's shell reads it, on the pane: exactly the words typed. */
+    private fun assertFileReadsBack(file: String, text: String) {
+        runBlocking { desk.type(sid, block, "echo \"<<\$(cat '$file')>>\"\n") }
+        awaitScreen("the file holds exactly the words typed") { screen -> screen.lines().any { it.trim() == "<<$text>>" } }
+        shot("$case-4-file")
+    }
+
+    private fun escapeFromTheKeyBar() {
+        compose.onAllNodes(hasText(compose.activity.getString(R.string.key_escape)) and hasAnyAncestor(hasTestTag(KEY_PILL_TAG)))[0]
+            .performTouchInput { click() }
+        compose.waitForIdle()
+    }
+
+    /** Raises the emulator's keyboard through the app's keyboard key, as KeyboardRowsTest does. */
+    private fun raiseTheRealKeyboard() {
+        if (!imeUp()) compose.onNodeWithContentDescription(compose.activity.getString(R.string.key_keyboard)).performTouchInput { click() }
+        try {
+            compose.awaitThat(15_000) { imeUp() }
+        } catch (e: AssertionError) {
+            throw AssertionError("the app did not raise the emulator's keyboard; focus ${focusName()}", e)
+        }
+        // Let the keyboard finish coming up before its keys are read.
+        Thread.sleep(500)
+    }
+
+    private fun imeUp(): Boolean = ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+    private fun find(view: View): TerminalView? = when (view) {
+        is TerminalView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+        else -> null
+    }
+
+    private fun frame(): TerminalFrame? {
+        var found: TerminalView? = null
+        compose.runOnUiThread { found = find(compose.activity.window.decorView) }
+        return found?.session?.frame()
+    }
+
+    /** The pane's rows as the phone shows them. */
+    private fun screenText(): String = frame()?.let { f -> (0 until f.rows).joinToString("\n") { f.rowText(it).trimEnd() } }.orEmpty()
+
+    private fun awaitScreen(what: String, ms: Long = 10_000, condition: (String) -> Boolean) {
+        try {
+            compose.awaitThat(ms) { condition(screenText()) }
+        } catch (e: AssertionError) {
+            throw AssertionError(what, e)
+        }
+    }
+
+    private fun focusName(): String {
+        var name = ""
+        compose.runOnUiThread { name = compose.activity.currentFocus?.javaClass?.simpleName ?: "nothing" }
+        return name
+    }
+
+    // ---- Evidence -----------------------------------------------------------------------------
+
+    private fun shell(command: String): String =
+        automation.executeShellCommand(command).use { fd ->
+            ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().decodeToString()
+        }
+
+    private fun shot(name: String) {
+        shell("screencap -p $SHOTS/$name.png")
+    }
+
+    /** Runs a case; a failure carries the screen, the pane's text, the focus and the keyboard's keys. */
+    private fun recording(name: String, block: () -> Unit) {
+        case = name
+        try {
+            block()
+        } catch (e: Throwable) {
+            runCatching { shot("$name-failed") }
+            val keys = runCatching { screenKeyboard?.describe() ?: ScreenKeyboard(automation).describe() }.getOrElse { "unread: $it" }
+            throw AssertionError(
+                "$name: ${e.message}\n--- pane ---\n${runCatching { screenText() }.getOrDefault("")}\n--- focus ${runCatching { focusName() }.getOrDefault("?")}, " +
+                    "autocorrect ${model?.autocorrect?.value}, keyboard up ${runCatching { imeUp() }.getOrDefault(false)} ---\n--- keyboard ---\n$keys",
+                e,
+            )
+        }
+    }
+
+    // ---- The keyboards ------------------------------------------------------------------------
+
+    /**
+     * The emulator's screen keyboard, pressed with taps on its window. Gboard and LatinIME offer each
+     * key as a node of their window to an accessibility client (the instrumentation is one), named
+     * by what it types or by what it does ("Symbols", "Letters", "Enter"). Where a keyboard offers
+     * none, the keys are found on its QWERTY layout instead.
+     */
+    private class ScreenKeyboard(private val automation: UiAutomation) {
+        private data class Key(val label: String, val bounds: Rect)
+
+        private fun window(): AccessibilityWindowInfo? =
+            automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+        private fun nodes(): List<AccessibilityNodeInfo> {
+            val root = window()?.root ?: return emptyList()
+            val out = mutableListOf<AccessibilityNodeInfo>()
+            fun walk(node: AccessibilityNodeInfo) {
+                node.refresh()
+                out += node
+                for (i in 0 until node.childCount) node.getChild(i)?.let(::walk)
+            }
+            walk(root)
+            return out
+        }
+
+        /**
+         * The keys as the keyboard names them: nodes with a description (Gboard's keys, LatinIME's
+         * virtual ones), else leaves with text. LatinIME's own key nodes are preferred where it has them.
+         */
+        private fun keys(): List<Key> {
+            val named = nodes().mapNotNull { node ->
+                val label = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                    ?: node.text?.toString()?.takeIf { it.isNotBlank() && node.childCount == 0 }
+                label?.let { node to Key(it, Rect().also(node::getBoundsInScreen)) }
+            }
+            val keys = named.filter { (node, _) -> node.className?.endsWith(".Key") == true }.ifEmpty { named }
+            return keys.map { it.second }
+        }
+
+        /** The keys' area, for a keyboard that offers no node per key. */
+        private fun keyboardArea(): Rect? {
+            val all = nodes()
+            val view = all.firstOrNull { it.viewIdResourceName?.endsWith(":id/keyboard_view") == true }
+                ?: all.maxByOrNull { Rect().also(it::getBoundsInScreen).let { r -> r.width() * r.height() } }
+            return view?.let { Rect().also(it::getBoundsInScreen) }
+        }
+
+        fun describe(): String =
+            "window ${window()?.let { w -> Rect().also(w::getBoundsInScreen) }}; keys " +
+                keys().joinToString(", ") { "${it.label}@${it.bounds.centerX()},${it.bounds.centerY()}" } + "; nodes " +
+                nodes().joinToString(", ") {
+                    "${it.className?.toString()?.substringAfterLast('.')}/${it.viewIdResourceName?.substringAfterLast('/')}" +
+                        "[${it.contentDescription ?: ""}|${it.text ?: ""}]${Rect().also(it::getBoundsInScreen).toShortString()}"
+                }
+
+        fun type(text: String) {
+            for (c in text) {
+                press(Wanted.Typed(c))
+            }
+        }
+
+        fun enter() = press(Wanted.Enter)
+
+        /**
+         * The key that types [wanted]. The lowest one of that name: Gboard's suggestion strip above
+         * the keys names its words too, and a suggestion `i` is not the key `i`.
+         */
+        private fun List<Key>.keyFor(wanted: Wanted): Key? = filter { wanted.matches(it.label) }.maxByOrNull { it.bounds.centerY() }
+
+        private fun press(wanted: Wanted) {
+            // A keyboard that is still coming up, or changing its layout for a new field, offers
+            // only its navigation bar for a moment.
+            var keys = keys()
+            val settle = SystemClock.uptimeMillis() + 5_000
+            while (keys.isNotEmpty() && keys.keyFor(wanted) == null && keys.keyFor(wanted.otherLayer) == null &&
+                SystemClock.uptimeMillis() < settle
+            ) {
+                Thread.sleep(200)
+                keys = keys()
+            }
+            if (keys.isEmpty()) {
+                tapOnLayout(wanted)
+                return
+            }
+            val key = keys.keyFor(wanted) ?: run {
+                // On the other layer: letters and symbols each have the key to the other.
+                val switch = keys.keyFor(wanted.otherLayer)
+                    ?: throw AssertionError("no key for $wanted, nor one to switch to it, among ${keys.map { it.label }}")
+                tap(switch.bounds.centerX().toFloat(), switch.bounds.centerY().toFloat())
+                var found: Key? = null
+                val until = SystemClock.uptimeMillis() + 3_000
+                while (found == null && SystemClock.uptimeMillis() < until) {
+                    Thread.sleep(100)
+                    found = keys().keyFor(wanted)
+                }
+                found ?: throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
+            }
+            tap(key.bounds.centerX().toFloat(), key.bounds.centerY().toFloat())
+        }
+
+        private var onSymbols = false
+
+        /** LatinIME's QWERTY rows: ten key widths, the second row half a key in, the third after Shift. */
+        private fun tapOnLayout(wanted: Wanted) {
+            val area = keyboardArea() ?: throw AssertionError("the keyboard has no window")
+            fun at(column: Float, row: Int) = tap(area.left + area.width() * column / 10f, area.top + area.height() * (row + 0.5f) / 4f)
+            if (wanted.symbol != onSymbols) {
+                at(0.75f, 3) // ?123 or ABC
+                onSymbols = wanted.symbol
+                Thread.sleep(300)
+            }
+            val c = (wanted as? Wanted.Typed)?.char
+            when {
+                wanted == Wanted.Enter -> at(9.25f, 3)
+                c == ' ' -> at(5f, 3)
+                c == ':' -> at(5f, 2) // =\< * " ' : on the symbols' third row
+                c != null && c in ROW1 -> at(ROW1.indexOf(c) + 0.5f, 0)
+                c != null && c in ROW2 -> at(ROW2.indexOf(c) + 1f, 1)
+                c != null && c in ROW3 -> at(ROW3.indexOf(c) + 2f, 2)
+                else -> throw AssertionError("no place on the layout for $wanted")
+            }
+        }
+
+        private fun tap(x: Float, y: Float) {
+            val down = SystemClock.uptimeMillis()
+            inject(MotionEvent.ACTION_DOWN, down, down, x, y)
+            Thread.sleep(40)
+            inject(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x, y)
+            // About a person's pace, and room for the keyboard's own work between keys.
+            Thread.sleep(150)
+        }
+
+        private fun inject(action: Int, down: Long, time: Long, x: Float, y: Float) {
+            val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
+            val event = MotionEvent.obtain(down, time, action, 1, arrayOf(properties), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, 0)
+            check(automation.injectInputEvent(event, true)) { "the tap at $x,$y was not taken" }
+            event.recycle()
+        }
+
+        private sealed class Wanted(val symbol: Boolean) {
+            abstract fun matches(label: String): Boolean
+
+            /** The key to the layer this one is on. */
+            val otherLayer: Wanted get() = if (symbol) ToSymbols else ToLetters
+
+            data class Typed(val char: Char) : Wanted(char == ':') {
+                override fun matches(label: String): Boolean = when (char) {
+                    ' ' -> label.equals("Space", ignoreCase = true)
+                    ':' -> label == ":" || label.equals("Colon", ignoreCase = true)
+                    else -> label == char.toString()
+                }
+            }
+
+            data object Enter : Wanted(false) {
+                override fun matches(label: String): Boolean =
+                    label.contains("Return", ignoreCase = true) || label.contains("Enter", ignoreCase = true)
+            }
+
+            data object ToSymbols : Wanted(false) {
+                override fun matches(label: String): Boolean = label.startsWith("Symbol", ignoreCase = true) || label == "?123"
+            }
+
+            data object ToLetters : Wanted(true) {
+                override fun matches(label: String): Boolean = label.startsWith("Letter", ignoreCase = true) || label == "ABC"
+            }
+        }
+
+        private companion object {
+            const val ROW1 = "qwertyuiop"
+            const val ROW2 = "asdfghjkl"
+            const val ROW3 = "zxcvbnm"
+        }
+    }
+
+    /** A keyboard on the desk: its key events go through Android's input pipeline to the focused window. */
+    private class DeskKeyboard(private val automation: UiAutomation) {
+        private val map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+
+        fun type(text: String) {
+            val events = requireNotNull(map.getEvents(text.toCharArray())) { "no keys type $text" }
+            for (event in events) send(event.action, event.keyCode, event.metaState)
+        }
+
+        fun press(keyCode: Int) {
+            send(KeyEvent.ACTION_DOWN, keyCode, 0)
+            send(KeyEvent.ACTION_UP, keyCode, 0)
+        }
+
+        private fun send(action: Int, keyCode: Int, meta: Int) {
+            val now = SystemClock.uptimeMillis()
+            val event = KeyEvent(now, now, action, keyCode, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+            check(automation.injectInputEvent(event, true)) { "the key $keyCode was not taken" }
+            if (action == KeyEvent.ACTION_UP) Thread.sleep(80)
+        }
+    }
+
+    private companion object {
+        const val TAG = "RealNvimTypingTest"
+        const val HOST_ID = "runner-rex"
+        const val SHOTS = "/data/local/tmp/typing-shots"
+    }
+}

@@ -3,9 +3,10 @@ name: rex-real
 # The tests that need a real Rex, against a real Rex: the pane lifecycle scenarios, the core
 # integration tests, RexShapeTest (what Rex sends, against the shapes ScriptedRex is held to), the
 # native `rex open` scenario (RealRexClientOpenScenarioTest) and the app's own flows on Robolectric
-# (RealRexAppTest).
+# (RealRexAppTest). The `typing` job runs the app on an emulator against the same Rex, with real
+# nvim on the runner (RealNvimTypingTest).
 #
-# Rex is proprietary. The job installs the server pinned in tools/rex/pin.env from Superlogical's
+# Rex is proprietary. Each job installs the server pinned in tools/rex/pin.env from Superlogical's
 # own apt repository - archive key fingerprint and package checksum checked, see
 # tools/rex/install-rex.sh - and runs it in the foreground on loopback only, as the CI user, with
 # its state in the runner's temporary directory. Nothing of Rex is cached or uploaded: only the
@@ -159,3 +160,204 @@ jobs:
             core/build/reports/tests/test
             app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
+
+  # The owner's report on pocket.212: typing into nvim. The emulator's own keyboard (AOSP LatinIME)
+  # types into real nvim on this runner, through the whole app and a real Rex (RealNvimTypingTest);
+  # the emulator reaches the runner's loopback as 10.0.2.2. The APKs are the x86_64 debug build
+  # device-test makes, for the reason given there. The files nvim wrote are checked here afterwards.
+  typing:
+    name: typing (real Rex, nvim, API 34)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      NDK_VERSION: "27.2.12479018"
+      REX_TEST_HOST: 127.0.0.1
+      REX_TEST_PORT: '7297'
+      GRADLE_ARGS: -x :app:buildGhostty -x :app:buildTailnet -Prexpocket.netbird=true -Prexpocket.abi=x86_64 -Prexpocket.testBuildType=debug
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Allow KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install platform 36, build-tools 36.1.0 & NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.1.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Cache Ghostty & Zig downloads
+        uses: actions/cache@v6
+        with:
+          path: native/.build/cache
+          key: ghostty-cache-${{ runner.os }}-${{ hashFiles('native/ghostty/source.json') }}
+
+      - name: Build the Netbird library for x86_64
+        run: |
+          sed 's#-target android/arm64#-target android/amd64#' tools/build-tailnet.sh > tools/build-tailnet-x86_64.sh
+          grep -q 'android/amd64' tools/build-tailnet-x86_64.sh
+          REXPOCKET_NETBIRD=1 sh tools/build-tailnet-x86_64.sh
+
+      - name: Build libghostty for x86_64
+        run: |
+          sed -e 's#aarch64-linux-android#x86_64-linux-android#g' -e 's#prefix-arm64#prefix-x86_64#' \
+              -e 's#jniLibs/arm64-v8a/#jniLibs/x86_64/#' tools/build-ghostty.py > tools/build-ghostty-x86_64.py
+          python3 tools/build-ghostty-x86_64.py
+          file app/src/main/jniLibs/x86_64/libghostty_jni.so
+
+      - name: Build the app and test APKs
+        run: ./gradlew --no-daemon $GRADLE_ARGS :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Install Rex (pinned, key and checksum checked)
+        run: tools/rex/install-rex.sh
+
+      - name: Install nvim
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q neovim
+          nvim --version | head -1
+
+      - name: Start Rex on loopback
+        run: |
+          mkdir -p "$RUNNER_TEMP/rex-state" "$RUNNER_TEMP/typing"
+          # Loopback only: the plain-HTTP listener admits anyone who reaches it, with full access.
+          # The emulator's 10.0.2.2 is this loopback.
+          nohup rex server run \
+            --listen "unix://$RUNNER_TEMP/rex.sock" \
+            --extra-listen "http://$REX_TEST_HOST:$REX_TEST_PORT" \
+            --allow-anonymous \
+            --state-dir "$RUNNER_TEMP/rex-state" \
+            --log-level debug > "$RUNNER_TEMP/rex.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/rex.pid"
+          for i in $(seq 1 100); do
+            curl -fs -o /dev/null "http://$REX_TEST_HOST:$REX_TEST_PORT/llms.txt" && break
+            sleep 0.2
+          done
+          rex -S "unix://$RUNNER_TEMP/rex.sock" --autostart=false api call server.status '{}' \
+            | python3 -c 'import json,sys; s=json.load(sys.stdin); print("rex up: api revision", s.get("api_revision"))'
+
+      - name: Write the typing script
+        run: |
+          cat > "$RUNNER_TEMP/typing.sh" <<'SH'
+          set -u
+          adb shell getprop ro.build.version.sdk
+          adb shell ime list -a -s
+          # Stop only the Google image's first-boot launcher, never an app ANR.
+          adb shell am force-stop com.google.android.apps.nexuslauncher || true
+          adb logcat -c || true
+          mkdir -p out
+          status=0
+          ./gradlew --no-daemon -q $GRADLE_ARGS :app:connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=me.leaver.rexpocket.ui.RealNvimTypingTest \
+            -Pandroid.testInstrumentationRunnerArguments.rexHost=10.0.2.2 \
+            -Pandroid.testInstrumentationRunnerArguments.rexPort="$REX_TEST_PORT" \
+            -Pandroid.testInstrumentationRunnerArguments.typingDir="$RUNNER_TEMP/typing" || status=1
+          adb pull /data/local/tmp/typing-shots out/ || true
+          adb logcat -d > out/logcat.txt || true
+          exit $status
+          SH
+
+      - name: Type into nvim with the emulator's keyboard
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: sh "$RUNNER_TEMP/typing.sh"
+
+      - name: Every typing case ran and passed
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          want = {"aFreshInstallTypesIntoNvimKeyByKey", "withAutocorrectOnNvimStillGetsEachKey",
+                  "withAutocorrectOffNvimGetsEachKey", "aKeyboardOnTheDeskTypesIntoNvim"}
+          seen, bad = set(), []
+          for f in glob.glob("app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True):
+              for case in ET.parse(f).getroot().iter("testcase"):
+                  if not case.get("classname", "").endswith("RealNvimTypingTest"):
+                      continue
+                  name = case.get("name")
+                  failure = case.find("failure") if case.find("failure") is not None else case.find("error")
+                  verdict = "failed" if failure is not None else "skipped" if case.find("skipped") is not None else "passed"
+                  seen.add(name)
+                  print(f"{name}: {verdict}")
+                  if verdict != "passed":
+                      bad.append(name)
+                      if failure is not None:
+                          print("\n".join((failure.text or failure.get("message") or "").splitlines()[:60]))
+          missing = sorted(want - seen)
+          if missing or bad:
+              print("did not run:", missing, "not passed:", bad)
+              sys.exit(1)
+          PY
+
+      - name: The files nvim wrote, read on the runner
+        if: always()
+        run: |
+          status=0
+          check() {
+            if printf '%s\n' "$2" | cmp -s - "$RUNNER_TEMP/typing/$1"; then
+              echo "$1: exactly '$2'"
+            else
+              echo "$1: not what was typed ('$2'):"; od -c "$RUNNER_TEMP/typing/$1" 2>&1 | head -5; status=1
+            fi
+          }
+          check defaults.txt "hello world"
+          check autocorrect-on.txt "quick brown fox"
+          check autocorrect-off.txt "jumps over"
+          check hardware.txt "lazy dog"
+          exit $status
+
+      - name: Rex's log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/rex.log" | sed -E 's/ duration=.*//'
+
+      - name: Stop Rex
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/rex.pid" ] && kill "$(cat "$RUNNER_TEMP/rex.pid")" 2>/dev/null || true
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: typing-test-reports
+          path: |
+            out/
+            app/build/reports/androidTests
+            app/build/outputs/androidTest-results
+          if-no-files-found: warn
