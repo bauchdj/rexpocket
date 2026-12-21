@@ -274,9 +274,13 @@ if [ -n "$NB_URL" ]; then
 	*) echo "::warning::could not check the emulator's DNS for netbird.e2e: $out" ;;
 	esac
 	hide_ime
-	tap 'Home actions' || fail "no Home actions button on the old home screen"
+	# pocket.212 (queue 9cc932a7) has the tailnet under Settings › General: its first row, named for
+	# the backend ("Netbird"), says "Not joined" until it is (SettingsSheet.kt SettingsPage.General).
+	tap Settings || fail "no Settings button on the old home screen"
 	sleep 2
-	tap Tailnet || fail "no Tailnet item in the old build's Home actions"
+	tap_row General || fail "no General row in the old build's Settings"
+	sleep 1
+	tap_text_with 'Not joined' || fail "no tailnet row saying Not joined in the old build's Settings › General"
 	wait_for 'content-desc="Node name for this phone"' 15 || fail "the old build's Tailnet dialog did not open"
 	# A choice only when the build has more than one backend.
 	if dump && [ -n "$(find_label Netbird)" ]; then tap Netbird; sleep 1; fi
@@ -285,9 +289,11 @@ if [ -n "$NB_URL" ]; then
 	fill 'Setup key (first join only)' "$NB_SETUP_KEY" || fail "no Setup key field in the old Tailnet dialog"
 	hide_ime
 	shot old-netbird-filled
-	{ scroll_to 'Join tailnet' && tap 'Join tailnet'; } || fail "no Join tailnet button in the old Tailnet dialog"
+	# 9cc932a7's dialog confirms with "Sign in" (TailscaleDialog.kt: tailscale_join) for a node not joined yet.
+	{ scroll_to 'Sign in' && tap 'Sign in'; } || fail "no Sign in button in the old Tailnet dialog"
 	sleep 5
 	clear_popups
+	back_home || fail "could not get back to the old home screen after joining the tailnet"
 	# The node joined: one peer on this throwaway server, connected. Its id is the registration.
 	end=$(($(date +%s) + 240))
 	NB_ID=""
@@ -307,7 +313,7 @@ if [ -n "$NB_URL" ]; then
 fi
 
 echo "== old: an SSH host that signs in with a private key"
-# fd1db16 HostLink.parse takes an ssh:// address with its account; the dialog fills Username from it.
+# 9cc932a7 HostLink.parse takes an ssh:// address with its account; the dialog fills Username from it.
 open_link "$SSH_ADDR" KeyProbe
 wait_for 'content-desc="Address"' 20 || fail "the ssh:// rexpocket://add link did not open Add host"
 has 'text="probe"' || fail "Add host did not take the account from ssh://probe@... (no Username probe)"
@@ -327,16 +333,20 @@ fi
 has KeyProbe || fail "the old build did not show the saved SSH host"
 shot old-ssh-saved
 ssh_before=$(accepted)
-# The old home's host row has Connect in its action slot (fd1db16 HomeList.kt:912). With another
-# host online (UpgradeProbe on the runner's Rex) the old build connects the new host by itself
-# once it is saved, and its host-key prompt is already up: wait_ssh answers it.
-if ! { dump && [ -n "$(find_label 'Trust and connect')" ]; }; then
-	tap_after KeyProbe Connect || fail "no Connect for KeyProbe on the old home screen"
-fi
 # The first connection shows the machine's key (Trust KeyProbe? / Trust and connect); trusting pins it
 # and connects again, which reaches sign-in: sshd then logs the key accepted. Rex is not on that
 # machine, so the connection itself fails afterwards - expected, only the sign-in counts.
-wait_ssh "$ssh_before" 150 old || fail "the old build's saved key never signed in to the test sshd (no Accepted publickey)"
+# pocket.212 (queue 9cc932a7) connects a host saved while another is online by itself; otherwise a
+# tap on its row connects it (HomeScreen.kt HostHeader: onConnect for a host not connected), then
+# the row's Connect / Retry now / Retry after a failure, as the new build's steps below do.
+if ! wait_ssh "$ssh_before" 15 old; then
+	tap_text_with KeyProbe || fail "no KeyProbe row on the old home screen"
+	if ! wait_ssh "$ssh_before" 60 old; then
+		shot old-ssh-retry
+		tap_after KeyProbe Connect || tap_after KeyProbe 'Retry now' || tap_after KeyProbe Retry || true
+		wait_ssh "$ssh_before" 90 old || fail "the old build's saved key never signed in to the test sshd (no Accepted publickey)"
+	fi
+fi
 [ "$OLD_PINNED" = 1 ] || echo "note: the old build connected without a host-key prompt; nothing pinned to check"
 echo "old: key accepted, host key pinned=$OLD_PINNED"
 shot old-ssh-connected
