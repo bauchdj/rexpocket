@@ -62,7 +62,7 @@ class ClosedPaneTest {
                     onRetryUpload = {},
                     resizeTerminalOnKeyboard = false,
                     onResizeTerminalOnKeyboard = {},
-                    keyBarWithKeyboard = true,
+                    keyBarDeskHides = false,
                 )
             }
         }

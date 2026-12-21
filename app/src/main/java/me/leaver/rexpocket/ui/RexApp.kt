@@ -154,7 +154,8 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val keyArrangement by model.keyArrangement.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()
-    val keyBar by model.keyBar.collectAsState()
+    val keyBarMode by model.keyBarMode.collectAsState()
+    val keyBarDeskHides by model.keyBarDeskHides.collectAsState()
     val quickReplies by model.quickReplies.collectAsState()
     val upload by model.upload.collectAsState()
     val update by model.update.collectAsState()
@@ -427,7 +428,8 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                     paneHint = paneHint,
                     voiceTyping = voiceTyping,
                     autocorrect = autocorrect,
-                    keyBarWithKeyboard = keyBar,
+                    keyBarMode = keyBarMode,
+                    keyBarDeskHides = keyBarDeskHides,
                     resizeTerminalOnKeyboard = resizeTerminalOnKeyboard,
                     onResizeTerminalOnKeyboard = { enabled ->
                         target?.let { active ->
@@ -692,8 +694,10 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 autocorrect = autocorrect,
                 onAutocorrect = model::setAutocorrect,
                 onKeyBarCtrlC = model::setKeyBarCtrlC,
-                keyBar = keyBar,
-                onKeyBar = model::setKeyBar,
+                keyBarMode = keyBarMode,
+                onKeyBarMode = model::setKeyBarMode,
+                keyBarDeskHides = keyBarDeskHides,
+                onKeyBarDeskHides = model::setKeyBarDeskHides,
                 onFontSettings = { fontSettingsOpen = true },
                 onArrangeKeys = { arrangeKeysOpen = true },
                 clipboardReadPolicy = clipboardReadPolicy,

@@ -106,6 +106,7 @@ import me.leaver.rexpocket.core.BlockInfo
 import me.leaver.rexpocket.core.DirListing
 import me.leaver.rexpocket.core.ClosedPane
 import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.LaunchTemplate
@@ -246,8 +247,10 @@ internal fun TermScreen(
     onRetryUpload: () -> Unit,
     resizeTerminalOnKeyboard: Boolean,
     onResizeTerminalOnKeyboard: (Boolean) -> Unit,
-    /** True when the key bar is kept even with a keyboard on the desk. */
-    keyBarWithKeyboard: Boolean = false,
+    /** When the key bar is drawn: always (the default), only with the screen keyboard, or never. */
+    keyBarMode: KeyBarMode = KeyBarMode.Always,
+    /** True when a keyboard on the desk hides the key bar, as it does unless the person keeps it. */
+    keyBarDeskHides: Boolean = true,
     voiceTyping: Boolean = false,
     autocorrect: Boolean = false,
     gestures: GestureSettings = GestureSettings(),
@@ -548,7 +551,7 @@ internal fun TermScreen(
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
     // navigation bar covers the pane, and moving by more would hide rows off the top for nothing.
     val hardwareKeys = rememberHardwareKeyboard()
-    val dock = chrome.keyBar(keyBarShown(hardwareKeys, keyBarWithKeyboard)) && closed == null
+    val dock = chrome.keyBar(keyBarMode.docked(hardwareKeys, keyBarDeskHides)) && closed == null
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
@@ -570,7 +573,7 @@ internal fun TermScreen(
         }
     }
     val density = LocalDensity.current
-    val showKeyBar = dock && (imeUp || composeOpen || keyBarWithKeyboard)
+    val showKeyBar = keyBarMode.shown(dock, imeUp, composeOpen)
     val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
     keyBarTransition.targetState = showKeyBar
     val imeInsets = WindowInsets.ime
@@ -590,7 +593,7 @@ internal fun TermScreen(
         imeBottomPx = imeBottomPx,
         composeOpen = composeOpen,
         keyBarAnimating = !keyBarTransition.isIdle,
-        keyBarTemporary = showKeyBar && !keyBarWithKeyboard,
+        keyBarTemporary = keyBarMode.temporary(showKeyBar),
         resizeOnKeyboard = resizeForKeyboard,
     )
     // Read again as the pane is measured: the inset that layout uses arrives before this composition.
@@ -753,8 +756,9 @@ internal fun TermScreen(
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
         // keyboard can lift this stack without the terminal ever changing shape.
-        // Aligned with Rex iOS: the key bar hides when the soft keyboard is closed to maximize
-        // reading space, unless Compose Input is open or "Always shown" is enabled in Settings.
+        // The key bar is always there unless Settings › Keyboard › Key bar says otherwise: only
+        // while the screen keyboard or Compose Input is up (as Rex iOS), or never; a desk keyboard
+        // hides it too unless the person keeps it.
         Box(Modifier.align(Alignment.BottomCenter).imePadding()) {
             Column(Modifier.onSizeChanged { bottomPx = it.height }.testTag(DOCK_TAG)) {
                 DockControls(

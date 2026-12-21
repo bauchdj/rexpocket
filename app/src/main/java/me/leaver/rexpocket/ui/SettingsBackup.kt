@@ -57,6 +57,7 @@ import me.leaver.rexpocket.core.ImportPlan
 import me.leaver.rexpocket.core.ImportProblem
 import me.leaver.rexpocket.core.ImportStatus
 import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.KeyBarPrefs
 import me.leaver.rexpocket.core.LaunchTemplate
 import me.leaver.rexpocket.core.NotRestored
@@ -134,7 +135,8 @@ data class PhoneSettings(
     /** Each host's launch templates, by host id. */
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     val terminalFont: String = SYSTEM_FONT,
-    val keyBarAlways: Boolean = false,
+    val keyBarMode: KeyBarMode = KeyBarMode.Always,
+    val keyBarDeskHides: Boolean = true,
     val ctrlC: CtrlCKey = CtrlCKey.Tap,
     val keyArrangement: KeyArrangement = KeyArrangement(),
     val gestures: GestureSettings = GestureSettings(),
@@ -156,7 +158,8 @@ data class SettingsWrite(
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     /** A font of this version's list: applied, downloading it first when it is not on the phone. */
     val terminalFont: String? = null,
-    val keyBarAlways: Boolean? = null,
+    val keyBarMode: KeyBarMode? = null,
+    val keyBarDeskHides: Boolean? = null,
     val ctrlC: CtrlCKey? = null,
     val keyArrangement: KeyArrangement? = null,
     val gestures: GestureSettings? = null,
@@ -317,7 +320,7 @@ class SettingsBackupper(
             appearance = now.appearance,
             terminalFontScale = now.fontScale,
             terminalFont = now.terminalFont,
-            keyBar = KeyBarPrefs(always = now.keyBarAlways, ctrlC = now.ctrlC, arrangement = now.keyArrangement),
+            keyBar = KeyBarPrefs(mode = now.keyBarMode, deskHides = now.keyBarDeskHides, ctrlC = now.ctrlC, arrangement = now.keyArrangement),
             gestures = now.gestures,
             security = now.security,
             notifications = now.alertPrefs,
@@ -520,7 +523,8 @@ class SettingsBackupper(
             tiles = tileBindingsOf(app, hosts),
             templates = now.templates,
             terminalFont = now.terminalFont,
-            keyBarAlways = now.keyBarAlways,
+            keyBarMode = now.keyBarMode,
+            keyBarDeskHides = now.keyBarDeskHides,
             ctrlC = now.ctrlC,
             keyArrangement = now.keyArrangement,
             gestures = now.gestures,
@@ -691,7 +695,8 @@ class SettingsBackupper(
                     quickReplies = b.quickReplies,
                     templates = b.templates.mapNotNull { (n, list) -> id(n)?.let { it to list } }.toMap(),
                     terminalFont = b.terminalFont,
-                    keyBarAlways = b.keyBar?.always,
+                    keyBarMode = b.keyBar?.mode,
+                    keyBarDeskHides = b.keyBar?.deskHides,
                     ctrlC = b.keyBar?.ctrlC,
                     keyArrangement = b.keyBar?.arrangement,
                     gestures = b.gestures,
@@ -1159,7 +1164,8 @@ private fun settingName(key: SettingKey): Int = when (key) {
     SettingKey.TailnetSetup -> R.string.backup_setting_tailnet_setup
     SettingKey.Tile -> R.string.tile_group_all
     SettingKey.Templates -> R.string.backup_setting_templates
-    SettingKey.KeyBarAlways -> R.string.keybar_title
+    SettingKey.KeyBarMode -> R.string.keybar_title
+    SettingKey.KeyBarDeskHides -> R.string.keybar_desk_hides
     SettingKey.CtrlC -> R.string.keybar_ctrl_c
     SettingKey.KeyArrangement -> R.string.arrange_title
     SettingKey.Gestures -> R.string.controls_group_gestures
@@ -1180,6 +1186,7 @@ private fun settingValue(v: Any?): String = when (v) {
     is Float -> "${Math.round(v * 100)}%"
     is AppTheme -> stringResource(v.toDesign().label)
     is AppTextSize -> v.toTextSize().label()
+    is KeyBarMode -> stringResource(v.label)
     is TerminalColors -> stringResource(v.label)
     is CtrlCKey -> stringResource(if (v == CtrlCKey.Hold) R.string.keybar_ctrl_c_hold else R.string.keybar_ctrl_c_tap)
     is String -> when (v) {
