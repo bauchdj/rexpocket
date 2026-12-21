@@ -82,6 +82,21 @@ class SettingsBackupTest {
      * they are when not: a file from before them still imports, and changes nothing of them.
      */
     @Test
+    fun reopenTheLastTabIsCarriedInHomeAndListedWhenItDiffers() {
+        val off = snapshot.copy(home = snapshot.home!!.copy(reopenLastTab = false))
+        val root = JSONObject(SettingsFormat.write(off).text)
+        assertEquals(false, root.getJSONObject("home").getBoolean("reopenLastTab"))
+        val back = parsed(root.toString())
+        assertEquals(false, back.home!!.reopenLastTab)
+        val changes = settingChanges(back, CurrentSettings(), ImportPlan(emptyList()))
+        assertTrue(changes.any { it.key == SettingKey.ReopenLastTab && it.old == true && it.new == false })
+        root.getJSONObject("home").remove("reopenLastTab")
+        val older = parsed(root.toString())
+        assertNull(older.home!!.reopenLastTab)
+        assertTrue(settingChanges(older, CurrentSettings(), ImportPlan(emptyList())).none { it.key == SettingKey.ReopenLastTab })
+    }
+
+    @Test
     fun theActivitySettingsAreOptionalFieldsOfHome() {
         val root = JSONObject(SettingsFormat.write(snapshot).text)
         val home = root.getJSONObject("home")

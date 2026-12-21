@@ -1235,4 +1235,7 @@
     <string name="toast_command_copied">已複製指令</string>
     <string name="update_current_checked">已是最新版本 · %1$s檢查</string>
     <string name="update_current_just_now">已是最新版本 · 剛剛檢查</string>
+    <string name="reopen_last_tab">啟動時重新開啟上次的分頁</string>
+    <string name="reopen_last_tab_on">每次啟動都回到你離開的終端機</string>
+    <string name="reopen_last_tab_off">啟動時開啟主頁；僅在系統於終端機上關閉應用程式後才回到終端機</string>
 </resources>

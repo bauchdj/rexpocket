@@ -130,6 +130,7 @@ data class PhoneSettings(
     val filter: HomeFilter,
     val activity: ActivityPrefs,
     val background: BackgroundHosts,
+    val reopenLastTab: Boolean = true,
     val quickReplies: List<String> = QuickReplies.DEFAULTS,
     /** Each host's launch templates, by host id. */
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
@@ -150,6 +151,7 @@ data class SettingsWrite(
     val filter: HomeFilter? = null,
     val activityBySession: Boolean? = null,
     val activityIncludeIdle: Boolean? = null,
+    val reopenLastTab: Boolean? = null,
     val background: Map<String, HostBackground> = emptyMap(),
     val quickReplies: List<String>? = null,
     /** Launch templates, by host id: each host's replace that host's. */
@@ -327,6 +329,7 @@ class SettingsBackupper(
                 activityBySession = now.activity.bySession,
                 includeIdle = now.activity.includeIdle,
                 hostOrder = hosts.map { it.label },
+                reopenLastTab = now.reopenLastTab,
             ),
             hosts = hosts.map { it.exported(accounts()) },
             hostBackground = now.background.hosts.mapNotNull { (id, b) -> label[id]?.let { it to b } }.toMap(),
@@ -512,6 +515,7 @@ class SettingsBackupper(
             homeFilter = now.filter.name,
             activityBySession = now.activity.bySession,
             includeIdle = now.activity.includeIdle,
+            reopenLastTab = now.reopenLastTab,
             hosts = hosts.map { it.known(accounts()) },
             hostBackground = now.background.hosts,
             quickReplies = now.quickReplies,
@@ -684,6 +688,7 @@ class SettingsBackupper(
                     filter = b.home?.filter?.let(HomeFilter::of),
                     activityBySession = b.home?.activityBySession,
                     activityIncludeIdle = b.home?.includeIdle,
+                    reopenLastTab = b.home?.reopenLastTab,
                     background = b.hostBackground.mapNotNull { (n, bg) ->
                         // A file from before muted tabs leaves the phone's as they are.
                         id(n)?.let { it to if (n in b.mutedKept) bg.copy(muted = now.background.of(it).muted) else bg }
@@ -1152,6 +1157,7 @@ private fun settingName(key: SettingKey): Int = when (key) {
     SettingKey.HomeFilter -> R.string.backup_setting_filter
     SettingKey.ActivityBySession -> R.string.backup_setting_activity_by_session
     SettingKey.IncludeIdle -> R.string.activity_include_idle
+    SettingKey.ReopenLastTab -> R.string.reopen_last_tab
     SettingKey.HostOrder -> R.string.backup_setting_order
     SettingKey.HostBackground -> R.string.backup_setting_host_background
     SettingKey.QuickReplies -> R.string.quick_replies_title

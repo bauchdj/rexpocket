@@ -456,6 +456,17 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         prefs.edit().putBoolean(KEY_KEY_BAR, on).apply()
     }
 
+    /**
+     * Settings › General › Reopen the last tab on launch. On by default: a launch goes back to the
+     * terminal that was on screen when the app went away. Off, a launch opens the home, and the
+     * terminal comes back only after Android itself closed the app. The old release's key.
+     */
+    fun reopenLastTab(): Boolean = prefs.getBoolean(KEY_REOPEN_LAST_TAB, true)
+
+    fun setReopenLastTab(on: Boolean) {
+        prefs.edit().putBoolean(KEY_REOPEN_LAST_TAB, on).apply()
+    }
+
     /** Settings › Security: the app lock, how long away before it asks, and the screenshot block; all off at first. */
     fun security(): SecurityPrefs = SecurityPrefs(
         lock = prefs.getBoolean(KEY_APP_LOCK, false),
@@ -655,6 +666,7 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         private const val KEY_THEME_PRESET = "terminal_theme_preset"
         private const val KEY_TERMINAL_COLORS = "terminal_colors"
         private const val KEY_KEY_BAR = "key_bar_always"
+        private const val KEY_REOPEN_LAST_TAB = "reopen_last_tab"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_APP_LOCK_AFTER = "app_lock_after"
         private const val KEY_BLOCK_SCREENSHOTS = "block_screenshots"

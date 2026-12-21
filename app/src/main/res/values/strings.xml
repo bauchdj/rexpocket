@@ -1269,4 +1269,7 @@
     <string name="toast_command_copied">Command copied</string>
     <string name="update_current_checked">Up to date · checked %1$s</string>
     <string name="update_current_just_now">Up to date · checked just now</string>
+    <string name="reopen_last_tab">Reopen the last tab on launch</string>
+    <string name="reopen_last_tab_on">Every launch goes back to the terminal you left</string>
+    <string name="reopen_last_tab_off">Launches open the home; the terminal comes back only when Android closed the app on it</string>
 </resources>

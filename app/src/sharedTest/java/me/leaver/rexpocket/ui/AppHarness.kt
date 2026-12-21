@@ -125,10 +125,10 @@ internal class RexOnDesk(
     private val stores = mutableListOf<() -> Unit>()
 
     /** The app's view model on a store of its own, which [close] clears before the Rex goes. */
-    fun launch(compose: AppRule, app: Application): RexViewModel {
+    fun launch(compose: AppRule, app: Application, recreated: Boolean = false): RexViewModel {
         val store = ViewModelStore()
         stores += { compose.runOnUiThread { store.clear() } }
-        return launchedModel(compose, app, store)
+        return launchedModel(compose, app, store, recreated)
     }
 
     override fun close() {
@@ -141,12 +141,13 @@ internal class RexOnDesk(
 /**
  * A view model as Android makes one on a fresh start: the one the activity's store keeps, which is
  * cleared with the activity, or the one in [store]; restored as MainActivity restores it, which
- * connects the hosts that were connected.
+ * connects the hosts that were connected. [recreated] is a start after Android closed the app.
  */
 internal fun launchedModel(
     compose: AppRule,
     app: Application,
     store: ViewModelStore = compose.activity.viewModelStore,
+    recreated: Boolean = false,
 ): RexViewModel {
     lateinit var model: RexViewModel
     compose.runOnUiThread {
@@ -154,7 +155,7 @@ internal fun launchedModel(
         // was given for the whole JVM, and Robolectric makes a new one for each test, so a later
         // test's model would read and write an earlier test's preferences.
         model = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[RexViewModel::class.java]
-        model.restore()
+        model.restore(recreated)
     }
     return model
 }

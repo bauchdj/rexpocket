@@ -1236,4 +1236,7 @@
     <string name="toast_command_copied">已复制命令</string>
     <string name="update_current_checked">已是最新 · %1$s检查</string>
     <string name="update_current_just_now">已是最新 · 刚刚检查</string>
+    <string name="reopen_last_tab">启动时打开上次的标签页</string>
+    <string name="reopen_last_tab_on">每次启动都回到你离开的终端</string>
+    <string name="reopen_last_tab_off">启动时打开主页；仅在系统于终端上关闭应用后才回到终端</string>
 </resources>
