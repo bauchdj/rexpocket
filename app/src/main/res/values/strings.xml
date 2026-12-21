@@ -1301,4 +1301,16 @@
     <string name="fullscreen_keys_on_hint">nvim, htop and less get each key as you type it, even with Autocorrect on; the keyboard offers only its Latin layouts there</string>
     <string name="fullscreen_keys_off_hint">Full-screen programs get the shell\'s keyboard: its other layouts, and with Autocorrect on, each word held back until it is done</string>
     <string name="fullscreen_keys_note">nvim reads a letter as a command, so it needs each key at once. On, Autocorrect applies only at a shell.</string>
+    <string name="fullscreen_keybar">Key bar in full screen</string>
+    <string name="fullscreen_keybar_on_hint">Full screen hides the bars at the top and the phone\'s, and keeps the keys</string>
+    <string name="fullscreen_keybar_off_hint">Full screen gives the terminal the whole screen, the key bar\'s row too</string>
+    <string name="fullscreen_keybar_note">Full screen comes on from the ⋯ menu, the palette, or a gesture set to it in Terminal controls; Back or the corner button leaves it.</string>
+    <string name="rotation_title">Rotation</string>
+    <string name="rotation_phone">Follow the phone</string>
+    <string name="rotation_phone_hint">The app turns as the phone does, and keeps still when its rotation lock is on</string>
+    <string name="rotation_portrait">Upright</string>
+    <string name="rotation_portrait_hint">The app stays upright, either way up, whatever the phone\'s rotation setting</string>
+    <string name="rotation_landscape">On its side</string>
+    <string name="rotation_landscape_hint">The app stays on its side, either way round, for more columns</string>
+    <string name="rotation_note">Which way the app turns when you turn the phone.</string>
 </resources>

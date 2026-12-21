@@ -466,6 +466,8 @@ internal fun SettingsSheet(
                     stringResource(R.string.topbar_title),
                     stringResource(R.string.fullscreen_resize),
                     stringResource(R.string.pane_edge_title),
+                    stringResource(R.string.fullscreen_keybar),
+                    stringResource(R.string.rotation_title),
                 )
                 if (screenLabels.any { it.lowercase().contains(query) }) {
                     add {

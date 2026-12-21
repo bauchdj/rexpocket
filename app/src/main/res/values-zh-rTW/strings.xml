@@ -1267,4 +1267,16 @@
     <string name="fullscreen_keys_on_hint">nvim、htop 和 less 在輸入時逐一收到每個按鍵，即使開啟了自動修正；此時鍵盤只提供拉丁字母配置</string>
     <string name="fullscreen_keys_off_hint">全螢幕程式使用與 shell 相同的鍵盤：可用其他配置；開啟自動修正時，每個字完成後才傳送</string>
     <string name="fullscreen_keys_note">nvim 把字母當作命令，需要立即收到每個按鍵。開啟時，自動修正只在 shell 中生效。</string>
+    <string name="fullscreen_keybar">全螢幕時的按鍵列</string>
+    <string name="fullscreen_keybar_on_hint">全螢幕隱藏頂部各列和手機的系統列，保留按鍵</string>
+    <string name="fullscreen_keybar_off_hint">全螢幕把整個螢幕都給終端機，包括按鍵列那一列</string>
+    <string name="fullscreen_keybar_note">從 ⋯ 選單、指令面板或在終端機操作中設定的手勢進入全螢幕；按返回或角落的按鈕離開。</string>
+    <string name="rotation_title">旋轉</string>
+    <string name="rotation_phone">跟隨手機</string>
+    <string name="rotation_phone_hint">應用程式隨手機旋轉，手機開啟旋轉鎖定時保持不動</string>
+    <string name="rotation_portrait">直向</string>
+    <string name="rotation_portrait_hint">應用程式保持直向（可上下翻轉），不論手機的旋轉設定</string>
+    <string name="rotation_landscape">橫向</string>
+    <string name="rotation_landscape_hint">應用程式保持橫向（可左右翻轉），顯示更多欄</string>
+    <string name="rotation_note">轉動手機時應用程式的方向。</string>
 </resources>

@@ -152,6 +152,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val voiceTyping by model.voiceTyping.collectAsState()
     val autocorrect by model.autocorrect.collectAsState()
     val screenPrefs by model.screenPrefs.collectAsState()
+    AppRotation(screenPrefs.rotation)
     val keyArrangement by model.keyArrangement.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()

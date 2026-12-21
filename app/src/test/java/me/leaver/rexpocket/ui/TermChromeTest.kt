@@ -22,6 +22,16 @@ class TermChromeTest {
         assertFalse(chrome.systemBars)
     }
 
+    /** Settings › Screen › Key bar in full screen, on: full screen keeps the keys, a desk keyboard still takes them. */
+    @Test
+    fun `full screen keeps the key bar when the person chose so`() {
+        val chrome = TermChrome().toggled()
+        assertTrue(chrome.keyBar(dockWanted = true, inFullScreen = true))
+        assertFalse(chrome.keyBar(dockWanted = false, inFullScreen = true))
+        assertFalse(chrome.systemBars)
+        assertTrue(TermChrome().keyBar(dockWanted = true, inFullScreen = true))
+    }
+
     @Test
     fun `the same toggle brings them all back`() {
         assertEquals(TermChrome(), TermChrome().toggled().toggled())

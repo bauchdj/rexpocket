@@ -1,19 +1,25 @@
 package me.leaver.rexpocket.ui
 
+import android.content.pm.ActivityInfo
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.TopBarHide
 
 // Settings › Screen: when the terminal's top bar steps aside, whether a full-screen program fits
-// above the keyboard, and the colour of the pane's edges. Each row has its one line under it; each
+// above the keyboard, the colour of the pane's edges, whether full screen keeps the key bar, and
+// which way the app turns. Gestures (the double tap that turns full screen on, among them) are on
+// Settings › Keyboard › Terminal controls. Each row has its one line under it; each
 // picker says what every choice does. The values are the view model's (collected in RexApp); a
 // change goes out through onScreen and comes back as the new ScreenPrefs.
 
@@ -38,7 +44,45 @@ internal fun SheetScope.ScreenSettings(screen: ScreenPrefs, onScreen: (ScreenPre
         }
     }
     SettingNote(R.string.pane_edge_note)
+    Group {
+        ChoiceRow(stringResource(R.string.fullscreen_keybar), ON_OFF, screen.keyBarInFullScreen, ::fullScreenKeyBarChoice, icon = R.drawable.ic_fullscreen) {
+            onScreen(screen.copy(keyBarInFullScreen = it))
+        }
+    }
+    SettingNote(R.string.fullscreen_keybar_note)
+    Group {
+        ChoiceRow(stringResource(R.string.rotation_title), Rotation.entries, screen.rotation, ::choice, icon = R.drawable.ic_swap) {
+            onScreen(screen.copy(rotation = it))
+        }
+    }
+    SettingNote(R.string.rotation_note)
 }
+
+/** Holds the activity to the person's [rotation]; [Rotation.Phone] gives the choice back to the phone. */
+@Composable
+internal fun AppRotation(rotation: Rotation) {
+    val activity = LocalContext.current.findActivity() ?: return
+    LaunchedEffect(activity, rotation) {
+        activity.requestedOrientation = rotation.orientation
+    }
+}
+
+internal val Rotation.orientation: Int
+    get() = when (this) {
+        Rotation.Phone -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        Rotation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        Rotation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
+internal fun choice(rotation: Rotation): Choice = when (rotation) {
+    Rotation.Phone -> Choice(R.string.rotation_phone, R.drawable.ic_swap, R.string.rotation_phone_hint)
+    Rotation.Portrait -> Choice(R.string.rotation_portrait, R.drawable.ic_swap, R.string.rotation_portrait_hint)
+    Rotation.Landscape -> Choice(R.string.rotation_landscape, R.drawable.ic_swap, R.string.rotation_landscape_hint)
+}
+
+internal fun fullScreenKeyBarChoice(on: Boolean): Choice =
+    if (on) Choice(R.string.gesture_on, R.drawable.ic_keyboard, R.string.fullscreen_keybar_on_hint)
+    else Choice(R.string.gesture_off, R.drawable.ic_fullscreen, R.string.fullscreen_keybar_off_hint)
 
 /** Settings › Keyboard's row for the key-by-key rule, under Autocorrect, which it overrides. */
 @Composable

@@ -4,13 +4,16 @@ package me.leaver.rexpocket.core
  * The terminal screen's choices on Settings › Terminal › Screen, each with the phone-first default:
  * when the top bar steps aside ([topBarHide]), whether a full-screen program gets each key as typed
  * even with autocorrect on ([keyByKey]), whether its pane resizes above the screen keyboard
- * ([resize], else it slides), and the colour of the pane's edges ([paneEdge]).
+ * ([resize], else it slides), the colour of the pane's edges ([paneEdge]), whether full screen keeps
+ * the key bar ([keyBarInFullScreen]), and which way the app turns ([rotation]).
  */
 data class ScreenPrefs(
     val topBarHide: TopBarHide = TopBarHide.KeyboardInFullScreenPrograms,
     val keyByKey: Boolean = true,
     val resize: Boolean = true,
     val paneEdge: PaneEdge = PaneEdge.Program,
+    val keyBarInFullScreen: Boolean = false,
+    val rotation: Rotation = Rotation.Phone,
 )
 
 /**
@@ -65,5 +68,19 @@ enum class PaneEdge(val pref: String) {
     companion object {
         fun fromPref(value: String?): PaneEdge? = entries.firstOrNull { it.pref == value }
         fun fromStored(value: String?): PaneEdge = fromPref(value) ?: Program
+    }
+}
+
+/**
+ * Which way the app turns, on Settings › Screen. [Phone] (the default) follows the phone, its
+ * rotation lock included; [Portrait] and [Landscape] hold the app upright or on its side, either way
+ * up, whatever the phone's own setting.
+ */
+enum class Rotation(val pref: String) {
+    Phone("phone"), Portrait("portrait"), Landscape("landscape");
+
+    companion object {
+        fun fromPref(value: String?): Rotation? = entries.firstOrNull { it.pref == value }
+        fun fromStored(value: String?): Rotation = fromPref(value) ?: Phone
     }
 }
