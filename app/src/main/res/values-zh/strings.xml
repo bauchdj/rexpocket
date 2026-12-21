@@ -1249,4 +1249,19 @@
     <string name="toast_command_copied">已复制命令</string>
     <string name="update_current_checked">已是最新 · %1$s检查</string>
     <string name="update_current_just_now">已是最新 · 刚刚检查</string>
+    <string name="palette_clear_terminal">清除终端</string>
+    <string name="palette_reset_terminal">重置终端</string>
+    <string name="confirm_clear_terminal">清除终端？</string>
+    <string name="confirm_clear_terminal_body">屏幕和回滚记录会被清除，正在输入的那一行保留。此操作无法撤销。</string>
+    <string name="confirm_reset_terminal">重置终端？</string>
+    <string name="confirm_reset_terminal_body">终端会重新开始并清空，就像刚打开一样。其中的程序继续运行。</string>
+    <string name="confirm_reset_action">重置</string>
+    <string name="select_text">选择文本</string>
+    <string name="select_text_nothing">屏幕上还没有可选择的内容</string>
+    <string name="palette_next_pane">下一个窗格</string>
+    <string name="palette_previous_pane">上一个窗格</string>
+    <string name="palette_copy_pane_id">复制窗格 ID</string>
+    <string name="palette_back_home">返回主机列表</string>
+    <string name="group_terminal">终端</string>
+    <string name="header_sessions">会话</string>
 </resources>

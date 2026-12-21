@@ -53,6 +53,7 @@ import me.leaver.rexpocket.core.LoginLinkGate
 import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.Trouble
 import me.leaver.rexpocket.data.ClipboardReadPolicy
+import me.leaver.rexpocket.data.HomeMarks
 import me.leaver.rexpocket.data.SavedHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -423,6 +424,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                     panePictures = panePictures,
                     hostLabel = hostLabel,
                     hostId = target?.hostId,
+                    seenMark = { block -> target?.hostId?.let { seenMarks[HomeMarks.key(it, block)] } },
                     targetSessionId = target?.sessionId,
                     targetBlockId = target?.blockId,
                     paneHint = paneHint,

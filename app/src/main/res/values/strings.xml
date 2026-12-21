@@ -1282,4 +1282,19 @@
     <string name="toast_command_copied">Command copied</string>
     <string name="update_current_checked">Up to date · checked %1$s</string>
     <string name="update_current_just_now">Up to date · checked just now</string>
+    <string name="palette_clear_terminal">Clear terminal</string>
+    <string name="palette_reset_terminal">Reset terminal</string>
+    <string name="confirm_clear_terminal">Clear the terminal?</string>
+    <string name="confirm_clear_terminal_body">The screen and the scrollback are erased; the line being typed stays. This cannot be undone.</string>
+    <string name="confirm_reset_terminal">Reset the terminal?</string>
+    <string name="confirm_reset_terminal_body">The terminal starts over, cleared, as if just opened. The program in it keeps running.</string>
+    <string name="confirm_reset_action">Reset</string>
+    <string name="select_text">Select text</string>
+    <string name="select_text_nothing">Nothing on screen to select yet</string>
+    <string name="palette_next_pane">Next pane</string>
+    <string name="palette_previous_pane">Previous pane</string>
+    <string name="palette_copy_pane_id">Copy pane ID</string>
+    <string name="palette_back_home">Back to hosts</string>
+    <string name="group_terminal">Terminal</string>
+    <string name="header_sessions">Sessions</string>
 </resources>

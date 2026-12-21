@@ -1248,4 +1248,19 @@
     <string name="toast_command_copied">已複製指令</string>
     <string name="update_current_checked">已是最新版本 · %1$s檢查</string>
     <string name="update_current_just_now">已是最新版本 · 剛剛檢查</string>
+    <string name="palette_clear_terminal">清除終端機</string>
+    <string name="palette_reset_terminal">重設終端機</string>
+    <string name="confirm_clear_terminal">要清除終端機嗎？</string>
+    <string name="confirm_clear_terminal_body">畫面和捲動記錄都會清除，正在輸入的那一行會保留。此動作無法復原。</string>
+    <string name="confirm_reset_terminal">要重設終端機嗎？</string>
+    <string name="confirm_reset_terminal_body">終端機會重新開始並清空，如同剛開啟。其中的程式會繼續執行。</string>
+    <string name="confirm_reset_action">重設</string>
+    <string name="select_text">選取文字</string>
+    <string name="select_text_nothing">畫面上還沒有可選取的內容</string>
+    <string name="palette_next_pane">下一個窗格</string>
+    <string name="palette_previous_pane">上一個窗格</string>
+    <string name="palette_copy_pane_id">複製窗格 ID</string>
+    <string name="palette_back_home">返回主機清單</string>
+    <string name="group_terminal">終端機</string>
+    <string name="header_sessions">工作階段</string>
 </resources>
