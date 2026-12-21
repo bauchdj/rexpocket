@@ -15,7 +15,10 @@ name: promote
 #     run's very commit (push or dispatch, any branch), every job of its latest attempt green;
 #   - an upgrade-test of that very run (upgrade-test.yml's run-name and upgrade-record), on the same
 #     commit and from the release that is the newest now, succeeded in every job, and installed the
-#     run's `rexpocket-apks` artifact that is there now (a re-run of android-apk would replace it);
+#     run's one `rexpocket-apks` artifact. A re-run of android-apk does not replace that artifact:
+#     each attempt uploads its own under the same name and the run lists them all, so a re-run
+#     run has two until the older expires, and both this check and upgrade-test refuse it; a
+#     flaky android-apk run is dispatched again rather than re-run;
 #   - that artifact's rexpocket.apk, rexpocket-netbird.apk and rexpocket-netbird-addon.apk can still
 #     be downloaded (they are kept 3 days), verify with exactly the permanent signer, are the right
 #     packages, and carry one version, the run's `<upstream>-pocket.<run>` with versionCode 1000 + run;

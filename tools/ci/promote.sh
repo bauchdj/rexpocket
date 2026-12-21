@@ -161,6 +161,9 @@ runs() {
   queue_head=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null) || queue_head=unknown
   fact queue_head "$queue_head"
   # The run's one signed artifact, which upgrade-test must have tested and the publish job uploads.
+  # Every attempt uploads its own `rexpocket-apks` and the run lists all of them, so a re-run run
+  # has one per attempt (until the older expires) and it is refused rather than one guessed by time;
+  # a new android-apk dispatch costs one build. Checked on run 50914111641 (re-run: two artifacts).
   local artifact
   artifact=$(gh api "repos/$REPO/actions/runs/$id/artifacts?name=rexpocket-apks" \
     --jq '[.artifacts[] | select(.expired | not) | .id] | if length == 1 then .[0] else "none" end' 2>/dev/null) || artifact=none
@@ -175,7 +178,7 @@ apks() {
   : "${APKSIGNER:?APKSIGNER must be the build-tools apksigner}" "${AAPT2:?AAPT2 must be the build-tools aapt2}"
   artifact=$(known apk_artifact)
   if [ -z "$artifact" ] || [ "$artifact" = none ]; then
-    fail "APKs" "run $id has no single rexpocket-apks artifact left to download (signed APKs are kept 3 days)"
+    fail "APKs" "run $id has no single rexpocket-apks artifact: none left (signed APKs are kept 3 days), or one per attempt of a re-run (dispatch android-apk again)"
     return
   fi
   rm -rf "$out"
