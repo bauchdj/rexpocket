@@ -114,7 +114,7 @@ class HostsAndSecurityTest {
     @Test
     fun notificationsResetToHowTheAppComesAfterAConfirm() {
         val m = app()
-        // The progress bar's switch is another page's, so a reset leaves it as it is.
+        // The progress bars' switch is this page's, so a reset turns it off too, as the old release's did.
         compose.runOnUiThread { m.setAlertPrefs(AlertPrefs(waiting = false, bells = true, progress = true)) }
         compose.openSettings()
         tapSettings(string(R.string.notifications_title))
@@ -123,7 +123,7 @@ class HostsAndSecurityTest {
         assertFalse(m.alertPrefs.value.waiting)
         compose.onNodeWithText(string(R.string.notifications_reset_confirm)).performClick()
         compose.waitForIdle()
-        assertEquals(AlertPrefs(progress = true), m.alertPrefs.value)
+        assertEquals(AlertPrefs(), m.alertPrefs.value)
     }
 
     @Test

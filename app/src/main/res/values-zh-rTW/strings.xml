@@ -663,9 +663,9 @@
     <string name="notifications_group_channels">音效和震動</string>
     <string name="notifications_channel_off">已在 Android 中關閉</string>
     <string name="notifications_reset">恢復預設設定</string>
-    <string name="notifications_reset_body">提醒類型和震動</string>
+    <string name="notifications_reset_body">提醒類型、震動和進度列</string>
     <string name="notifications_reset_title">重設通知？</string>
-    <string name="notifications_reset_confirm_body">受阻、失敗、完成和訊息會再次提醒，響鈴不提醒，螢幕上的響鈴會震動。背景模式以及每台主機的設定保持不變。</string>
+    <string name="notifications_reset_confirm_body">受阻、失敗、完成和訊息會再次提醒，響鈴不提醒，螢幕上的響鈴會震動，進度列關閉。背景模式以及每台主機的設定保持不變。</string>
     <string name="notifications_reset_confirm">重設</string>
     <string name="bg_fix">修正</string>
     <string name="bg_group_checks">允許在背景執行</string>
