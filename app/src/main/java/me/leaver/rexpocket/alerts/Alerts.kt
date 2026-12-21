@@ -207,19 +207,34 @@ object Alerts {
     }
 
     /** Whether the person turned [kind]'s channel off in Android's settings. */
-    fun channelBlocked(context: Context, kind: AlertKind): Boolean {
+    fun channelBlocked(context: Context, kind: AlertKind): Boolean = channelOff(context, channelOf(kind))
+
+    /** Whether the person turned channel [id] off in Android's settings. */
+    fun channelOff(context: Context, id: String): Boolean {
         channels(context)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-        return manager.getNotificationChannel(channelOf(kind))?.importance == NotificationManager.IMPORTANCE_NONE
+        return manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
     }
 
+    /**
+     * True when Android hides the background-mode notification: notifications not allowed, or its
+     * channel switched off. The service runs either way; only its notification and buttons are gone.
+     */
+    fun watchHidden(context: Context): Boolean = !allowed(context) || channelOff(context, CHANNEL_WATCH)
+
+    /** Where to show the background-mode notification again: the app's notifications, or its channel. */
+    fun watchSettings(context: Context): Intent = channelSettings(context, if (allowed(context)) CHANNEL_WATCH else null)
+
     /** Android's page for the app's notifications, or for one [kind]'s channel: sound, vibration, lock screen. */
-    fun systemSettings(context: Context, kind: AlertKind? = null): Intent {
+    fun systemSettings(context: Context, kind: AlertKind? = null): Intent = channelSettings(context, kind?.let(::channelOf))
+
+    /** Android's page for the app's notifications, or for channel [id]. */
+    fun channelSettings(context: Context, id: String?): Intent {
         channels(context)
-        val intent = if (kind == null) {
+        val intent = if (id == null) {
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         } else {
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channelOf(kind))
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, id)
         }
         return intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

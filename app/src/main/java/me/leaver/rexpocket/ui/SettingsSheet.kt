@@ -684,6 +684,7 @@ internal fun SettingsSheet(
                     }
                     val checks = remember(resumed, alerts) { BackgroundChecks.read(context) }
                     val blocked = remember(resumed) { AlertKind.entries.associateWith { Alerts.channelBlocked(context, it) } }
+                    val progressOff = remember(resumed) { Alerts.channelOff(context, Alerts.CHANNEL_PROGRESS) }
                     val on = stringResource(R.string.alerts_on)
                     val off = stringResource(R.string.alerts_off)
                     val fix = stringResource(R.string.bg_fix)
@@ -757,8 +758,42 @@ internal fun SettingsSheet(
                             onClick = { onAlertPrefs(alertPrefs.copy(vibrate = !alertPrefs.vibrate)) },
                         )
                     }
+                    // A program's progress bar as a notification of its own while away: off by default, as it
+                    // is a notification that stays while the work goes on.
+                    Group(stringResource(R.string.notifications_group_progress), icons = false) {
+                        SheetItem(
+                            label = stringResource(R.string.notifications_progress),
+                            supporting = stringResource(R.string.notifications_progress_body),
+                            detail = if (alertPrefs.progress) on else off,
+                            keepOpen = true,
+                            onClick = { onAlertPrefs(alertPrefs.copy(progress = !alertPrefs.progress)) },
+                        )
+                    }
                     // What Android lets background mode do, and a Fix for each that is not as it should be.
                     Group(stringResource(R.string.bg_group_checks)) {
+                        // The background-mode notification: only with background mode on, and hidden when
+                        // Android hides it; the service still runs then, without its Stop and host buttons.
+                        val watch = watchCheck(alerts, checks)
+                        SheetItem(
+                            label = stringResource(R.string.bg_watch_check),
+                            icon = R.drawable.ic_notifications,
+                            supporting = when (watch) {
+                                WatchCheck.ModeOff -> stringResource(R.string.bg_watch_check_off)
+                                WatchCheck.Hidden -> stringResource(R.string.bg_watch_check_hidden)
+                                WatchCheck.Shown -> stringResource(R.string.bg_watch_check_shown)
+                            },
+                            detail = when (watch) {
+                                WatchCheck.ModeOff -> stringResource(R.string.bg_turn_on_short)
+                                WatchCheck.Hidden -> fix
+                                WatchCheck.Shown -> stringResource(R.string.notifications_allowed)
+                            },
+                            keepOpen = true,
+                            opens = watch == WatchCheck.Hidden,
+                            modifier = Modifier.testTag(WATCH_CHECK_TAG),
+                            onClick = {
+                                if (watch == WatchCheck.ModeOff) onAlerts() else context.startActivity(Alerts.watchSettings(context))
+                            },
+                        )
                         SheetItem(
                             label = stringResource(R.string.notifications_android),
                             icon = R.drawable.ic_notifications,
@@ -826,6 +861,12 @@ internal fun SettingsSheet(
                                 onClick = { context.startActivity(Alerts.systemSettings(context, kind)) },
                             )
                         }
+                        SheetItem(
+                            label = stringResource(R.string.alerts_channel_progress),
+                            detail = if (progressOff) stringResource(R.string.notifications_channel_off) else null,
+                            keepOpen = true,
+                            onClick = { context.startActivity(Alerts.channelSettings(context, Alerts.CHANNEL_PROGRESS)) },
+                        )
                     }
                     TileSlotsGroup()
                     // The switches above as the app comes, after a confirm. Background mode, each host's
@@ -1303,8 +1344,19 @@ private val ALERT_SWITCHES = listOf(
     AlertSwitch(R.string.notifications_bells, { it.bells }, { p, on -> p.copy(bells = on) }),
 )
 
-/** The page's switches as the app comes. The progress bar's is not among them: another page has it. */
-private fun AlertPrefs.reset(): AlertPrefs = AlertPrefs(progress = progress)
+internal const val WATCH_CHECK_TAG = "watch-check"
+
+/** Whether the background-mode notification shows: not while background mode is off; hidden when Android hides it. */
+internal enum class WatchCheck { ModeOff, Hidden, Shown }
+
+internal fun watchCheck(backgroundMode: Boolean, checks: BackgroundChecks): WatchCheck = when {
+    !backgroundMode -> WatchCheck.ModeOff
+    !checks.watch -> WatchCheck.Hidden
+    else -> WatchCheck.Shown
+}
+
+/** The page's switches as the app comes, the progress bars' among them. */
+private fun AlertPrefs.reset(): AlertPrefs = AlertPrefs()
 
 @Composable
 private fun CategoryNavRow(

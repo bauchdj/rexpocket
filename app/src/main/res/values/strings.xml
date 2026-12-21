@@ -742,7 +742,11 @@
     <string name="update_available">%1$s is available</string>
     <string name="update_downloading">Downloading %1$s · %2$d%%</string>
     <string name="update_ready">%1$s is downloaded</string>
-    <string name="update_failed">Could not check or download</string>
+    <string name="update_failed">Could not check or download. Tap to retry</string>
+    <string name="update_failed_offline">Offline. Tap to retry</string>
+    <string name="update_failed_rate_limited">GitHub is limiting requests. Tap to retry</string>
+    <string name="update_failed_checksum">The download did not match its checksum. Tap to retry</string>
+    <string name="update_failed_signer">The update is not signed with RexPocket\'s key, so it was discarded. Tap to retry</string>
     <string name="update_available_title">RexPocket %1$s is available</string>
     <string name="update_available_body">This build is published on GitHub. Downloading it installs nothing: the APK is checked, and Android asks again before anything is replaced.</string>
     <string name="update_download">Download</string>
@@ -1272,4 +1276,12 @@
     <string name="reopen_last_tab">Reopen the last tab on launch</string>
     <string name="reopen_last_tab_on">Every launch goes back to the terminal you left</string>
     <string name="reopen_last_tab_off">Launches open the home; the terminal comes back only when Android closed the app on it</string>
+    <string name="notifications_group_progress">Progress</string>
+    <string name="notifications_progress">Progress bars while away</string>
+    <string name="notifications_progress_body">A program\'s progress bar shows as a notification for its tab until it is done</string>
+    <string name="bg_turn_on_short">Turn on</string>
+    <string name="bg_watch_check">Background notification</string>
+    <string name="bg_watch_check_off">Background mode is off, so there is no notification and no buttons in the shade. A tile still connects while RexPocket is open.</string>
+    <string name="bg_watch_check_hidden">Background mode is running, but Android hides its notification and its buttons.</string>
+    <string name="bg_watch_check_shown">Shown while background mode runs, with Stop and a button per host or tailnet.</string>
 </resources>

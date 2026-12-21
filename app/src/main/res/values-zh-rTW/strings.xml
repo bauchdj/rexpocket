@@ -709,7 +709,11 @@
     <string name="update_available">有 %1$s</string>
     <string name="update_downloading">正在下載 %1$s · %2$d%%</string>
     <string name="update_ready">%1$s 已下載</string>
-    <string name="update_failed">檢查或下載失敗</string>
+    <string name="update_failed">檢查或下載失敗。輕觸以重試</string>
+    <string name="update_failed_offline">沒有網路。輕觸以重試</string>
+    <string name="update_failed_rate_limited">GitHub 暫時限制了請求。輕觸以重試</string>
+    <string name="update_failed_checksum">下載的檔案校驗不符。輕觸以重試</string>
+    <string name="update_failed_signer">更新檔不是以 RexPocket 的金鑰簽署的，已捨棄。輕觸以重試</string>
     <string name="update_available_title">RexPocket %1$s 可供更新</string>
     <string name="update_available_body">此版本已發布於 GitHub。下載不會立刻安裝：APK 會先經過校驗，安裝前 Android 也會再次確認。</string>
     <string name="update_download">下載</string>
@@ -1238,4 +1242,12 @@
     <string name="reopen_last_tab">啟動時重新開啟上次的分頁</string>
     <string name="reopen_last_tab_on">每次啟動都回到你離開的終端機</string>
     <string name="reopen_last_tab_off">啟動時開啟主頁；僅在系統於終端機上關閉應用程式後才回到終端機</string>
+    <string name="notifications_group_progress">進度</string>
+    <string name="notifications_progress">離開時顯示進度列</string>
+    <string name="notifications_progress_body">程式的進度列會以其分頁的通知顯示，直到完成</string>
+    <string name="bg_turn_on_short">開啟</string>
+    <string name="bg_watch_check">背景通知</string>
+    <string name="bg_watch_check_off">背景模式已關閉，通知欄中沒有通知和按鈕。RexPocket 開啟時圖塊仍可連線。</string>
+    <string name="bg_watch_check_hidden">背景模式正在執行，但 Android 隱藏了它的通知和按鈕。</string>
+    <string name="bg_watch_check_shown">背景模式執行時顯示，帶有停止按鈕以及每個主機或 tailnet 的按鈕。</string>
 </resources>
