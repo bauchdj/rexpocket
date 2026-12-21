@@ -12,6 +12,12 @@ name: upgrade-test
 #     tools/ci/netbird-e2e (tools/ci/upgrade/netbird-up.sh, with a dnsmasq the emulator uses to
 #     find netbird.e2e): the old build joins with a setup key; the new build brings the same peer
 #     (same id and IP) back online, with no new registration and no setup key asked for;
+#   - Settings and the key bar (the rexpocket.apk and rexpocket-netbird.apk jobs, with a Rex on the
+#     runner that UpgradeProbe reaches and an emulator with no keyboard on the desk,
+#     tools/ci/upgrade/phone-keyboard.sh): the old build stores Autocorrect On (off, then on: Off
+#     is the newer default), the C-c key at Hold, and Tab taken off the key bar in Arrange keys,
+#     leaving the key bar at its default; the new build still has all three, and its terminal on
+#     UpgradeProbe's Rex session shows the key bar with the screen keyboard down;
 #   - and the new build does not crash.
 # Screenshots of every stage are uploaded as upgrade-shots-<job>.
 #
@@ -210,6 +216,30 @@ jobs:
         if: matrix.source == 'build'
         run: tools/ci/upgrade/netbird-up.sh "$RUNNER_TEMP/netbird"
 
+      # The release jobs: a Rex for UpgradeProbe (10.0.2.2:7297 on the emulator is this loopback),
+      # with one session, whose terminal the new build opens to show its key bar.
+      - name: Install Rex (pinned, key and checksum checked)
+        if: matrix.source == 'release'
+        run: tools/rex/install-rex.sh
+
+      - name: Start Rex on loopback, with a session
+        if: matrix.source == 'release'
+        run: |
+          mkdir -p "$RUNNER_TEMP/rex-state"
+          # Loopback only: the plain-HTTP listener admits anyone who reaches it, with full access.
+          nohup rex server run \
+            --listen "unix://$RUNNER_TEMP/rex.sock" \
+            --extra-listen "http://127.0.0.1:7297" \
+            --allow-anonymous \
+            --state-dir "$RUNNER_TEMP/rex-state" \
+            --log-level debug > "$RUNNER_TEMP/rex.log" 2>&1 &
+          for i in $(seq 1 100); do
+            curl -fs -o /dev/null "http://127.0.0.1:7297/llms.txt" && break
+            sleep 0.2
+          done
+          rex -S "unix://$RUNNER_TEMP/rex.sock" --autostart=false new upgrade-shell --json | jq -c '{session_id}'
+          echo "REX_SESSION=upgrade-shell" >> "$GITHUB_ENV"
+
       - name: Allow KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -224,6 +254,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # The release jobs judge the key bar as a phone shows it: no keyboard on the desk.
+          pre-emulator-launch-script: ${{ matrix.source == 'release' && 'bash tools/ci/upgrade/phone-keyboard.sh' || 'true' }}
           # EMU_DNS (netbird-up.sh): -dns-server <the runner's dnsmasq>, empty for the other jobs.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ env.EMU_DNS }}
           script: SSHD_DIR="$RUNNER_TEMP/sshd" bash tools/ci/upgrade-test.sh "$RUNNER_TEMP/old/${{ matrix.apk }}" "$RUNNER_TEMP/new/${{ matrix.apk }}" "$RUNNER_TEMP/shots"
@@ -232,6 +264,7 @@ jobs:
         if: failure()
         run: |
           echo "::group::sshd"; cat "$RUNNER_TEMP/sshd/sshd.log" || true; echo "::endgroup::"
+          if [ -f "$RUNNER_TEMP/rex.log" ]; then echo "::group::rex"; tail -300 "$RUNNER_TEMP/rex.log"; echo "::endgroup::"; fi
           if [ -n "${NB_URL:-}" ]; then
             echo "::group::dnsmasq"; tail -200 "$RUNNER_TEMP/netbird/dnsmasq.log" || true; echo "::endgroup::"
             echo "::group::netbird peers"
