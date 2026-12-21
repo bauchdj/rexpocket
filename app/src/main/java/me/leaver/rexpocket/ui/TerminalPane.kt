@@ -104,8 +104,8 @@ internal fun TerminalPane(
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
     voiceTyping: Boolean = false,
-    /** Whether the keyboard may autocorrect terminal input. */
-    autocorrect: Boolean = true,
+    /** Whether the keyboard may autocorrect terminal input at a shell; a full-screen program always gets keys. */
+    autocorrect: Boolean = false,
     /** What a tap, a double tap and a long press on the pane do, and how long each one takes. */
     gestures: GestureSettings = GestureSettings(),
     /** True in full screen, where the key bar and its keyboard key are gone. */
@@ -274,7 +274,11 @@ internal fun TerminalPane(
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
             view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
-            view.onAlternateScreenChanged = { currentAlternate.value(it) }
+            // A full-screen program gets each key as it is typed, whatever autocorrect says.
+            view.onAlternateScreenChanged = { alternate ->
+                keyboard.setAlternateScreen(alternate)
+                currentAlternate.value(alternate)
+            }
             view.onEdgeBackground = { currentEdge.value(it) }
             view.onScrolledBack = { scrolledBack.value = it }
             view.onScrollActivity = { scrollTick.value++ }

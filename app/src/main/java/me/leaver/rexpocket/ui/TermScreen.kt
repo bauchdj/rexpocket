@@ -249,7 +249,7 @@ internal fun TermScreen(
     /** True when the key bar is kept even with a keyboard on the desk. */
     keyBarWithKeyboard: Boolean = false,
     voiceTyping: Boolean = false,
-    autocorrect: Boolean = true,
+    autocorrect: Boolean = false,
     gestures: GestureSettings = GestureSettings(),
     /** The key bar's keys, in the person's order. */
     keyArrangement: KeyArrangement = KeyArrangement(),

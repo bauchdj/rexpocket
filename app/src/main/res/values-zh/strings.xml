@@ -874,7 +874,7 @@
     <string name="voice_typing">语音输入</string>
     <string name="voice_typing_note">允许 Gboard 显示麦克风。键盘可能会学习终端输入的内容，包括密码等敏感信息。</string>
     <string name="autocorrect">自动纠错</string>
-    <string name="autocorrect_note">允许键盘对终端输入进行自动纠错。关闭后会在输入命令时请求键盘停用联想与自动纠错。</string>
+    <string name="autocorrect_note">允许键盘对在 shell 中输入的内容进行自动纠错。关闭后，每个按键在输入时立即发送到终端，不显示联想。nvim 等全屏程序始终会在输入时逐个收到每个按键。</string>
     <string name="key_more">更多按键</string>
     <string name="key_more_short">Fn</string>
     <string name="key_home">Home</string>

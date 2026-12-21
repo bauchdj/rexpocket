@@ -45,8 +45,9 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private var rebasing = false
     private var committedInBatch: String? = null
     private var editor: InputConnection? = null
-    private var autocorrectEnabled = true
+    private var autocorrectEnabled = false
     private var keyModifiersActive = false
+    private var alternateScreen = false
 
     init {
         inputType = desiredInputType()
@@ -105,8 +106,27 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         updateInputType()
     }
 
-    private fun desiredInputType(): Int =
-        if (keyModifiersActive || !autocorrectEnabled) KEY_INPUT else TEXT_INPUT
+    /**
+     * A full-screen program (nvim, htop, less) reads each key as it is typed: `i` in nvim's normal
+     * mode is a command, not the start of a word. So the keyboard is asked for keys there even with
+     * autocorrect on, and what it was composing is sent before it is asked again. "No suggestions"
+     * alone is not enough there: Gboard composes words under it all the same, so a full-screen
+     * program gets a visible-password field, which every keyboard types into a key at a time. That
+     * costs the keyboard's other layouts (Gboard offers only its Latin ones), so only a full-screen
+     * program gets it; a shell keeps them.
+     */
+    fun setAlternateScreen(alternate: Boolean) {
+        if (alternateScreen == alternate) return
+        alternateScreen = alternate
+        if (editableText.isNotEmpty()) finishInput()
+        updateInputType()
+    }
+
+    private fun desiredInputType(): Int = when {
+        alternateScreen -> PROGRAM_KEY_INPUT
+        keyModifiersActive || !autocorrectEnabled -> KEY_INPUT
+        else -> TEXT_INPUT
+    }
 
     private fun updateInputType() {
         val type = desiredInputType()
@@ -359,5 +379,6 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         const val MAX_SURROUNDING_TEXT = 2048
         const val TEXT_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         const val KEY_INPUT = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        const val PROGRAM_KEY_INPUT = KEY_INPUT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
     }
 }
