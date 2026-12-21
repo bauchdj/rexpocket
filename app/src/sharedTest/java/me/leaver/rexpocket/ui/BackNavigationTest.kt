@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import android.app.Dialog
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasClickAction
@@ -37,10 +38,21 @@ class BackNavigationTest {
 
     /**
      * Back as the system delivers it: a back key to the window in focus, a sheet's when one is open,
-     * which Android turns into that window's back callback as it does the gesture.
+     * which Android turns into that window's back callback as it does the gesture. Robolectric runs
+     * the test on the app's own thread, where Instrumentation will not send keys: there the key goes
+     * to the window itself, the sheet's dialog when one is showing (found through Robolectric's
+     * ShadowDialog, by name, as the device build has no Robolectric), else the activity's.
      */
     private fun systemBack() {
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        if (onRobolectric) {
+            val dialog = Class.forName("org.robolectric.shadows.ShadowDialog").getMethod("getLatestDialog").invoke(null) as Dialog?
+            val window = dialog?.takeIf { it.isShowing }?.window ?: compose.activity.window
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                window.decorView.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_BACK))
+            }
+        } else {
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        }
         compose.waitForIdle()
     }
 
