@@ -86,8 +86,9 @@ class TerminalImeTest {
                 attrs.inputType and InputType.TYPE_MASK_VARIATION,
             )
         }
-        assertEquals(0, attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        // Autocorrect is off until the person turns it on: the keyboard is asked for keys.
+        assertTrue(attrs.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertEquals(0, attrs.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
         assertTrue(attrs.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
     }
 
@@ -106,6 +107,7 @@ class TerminalImeTest {
     @Test
     fun autocorrectCanBeDisabledAndSurvivesKeyModifierToggle() = onMain {
         fun inputType() = EditorInfo().also { keyboard.onCreateInputConnection(it) }.inputType
+        keyboard.setAutocorrect(true)
         assertTrue(inputType() and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
         assertEquals(0, inputType() and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
 
@@ -342,7 +344,10 @@ class TerminalImeTest {
     @Test
     fun dockFinishesCompositionBeforeFlushingAndSwitchingToAKeyChord() = onMain {
         val flushed = mutableListOf<String>()
-        keyboard = TerminalImeView(context) { flushed += sent.toString() }.also { it.pane = pane }
+        keyboard = TerminalImeView(context) { flushed += sent.toString() }.also {
+            it.pane = pane
+            it.setAutocorrect(true)
+        }
         val ic = connect()
         ic.setComposingText("git", 1)
         keyboard.finishInput()

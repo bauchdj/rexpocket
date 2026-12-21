@@ -252,7 +252,7 @@ internal fun TermScreen(
     /** True when a keyboard on the desk hides the key bar, as it does unless the person keeps it. */
     keyBarDeskHides: Boolean = true,
     voiceTyping: Boolean = false,
-    autocorrect: Boolean = true,
+    autocorrect: Boolean = false,
     gestures: GestureSettings = GestureSettings(),
     /** The key bar's keys, in the person's order. */
     keyArrangement: KeyArrangement = KeyArrangement(),

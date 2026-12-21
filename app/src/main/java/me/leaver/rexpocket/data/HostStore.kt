@@ -499,7 +499,8 @@ class HostStore(private val prefs: SharedPreferences, private val secrets: Secre
         prefs.edit().putBoolean(KEY_VOICE_TYPING, on).apply()
     }
 
-    fun autocorrect(): Boolean = prefs.getBoolean(KEY_AUTOCORRECT, true)
+    /** Off until the person turns it on: a composing keyboard holds each word back until it is done. */
+    fun autocorrect(): Boolean = prefs.getBoolean(KEY_AUTOCORRECT, false)
 
     fun setAutocorrect(on: Boolean) {
         prefs.edit().putBoolean(KEY_AUTOCORRECT, on).apply()
