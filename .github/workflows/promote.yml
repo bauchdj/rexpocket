@@ -148,6 +148,37 @@ jobs:
         with:
           ref: ${{ needs.check.outputs.sha }}
 
+      # The checks come from this promote.yml's own commit (queue at dispatch), never from the
+      # commit being published.
+      - name: Checkout the checks
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: gate
+
+      # Re-running only this job reuses the check job's outputs from an earlier attempt, and a test
+      # on the commit, or its upgrade-test, may have been re-run and failed since. So publishing
+      # evaluates them again, now, and goes ahead only if they all still pass for the same commit
+      # and the same APK artifact.
+      - name: Check the tests on the commit and its upgrade-test again
+        env:
+          PROMOTE_DIR: ${{ runner.temp }}/recheck
+          CHECKED_SHA: ${{ needs.check.outputs.sha }}
+          CHECKED_ARTIFACT: ${{ needs.check.outputs.apk_artifact }}
+        run: |
+          set -euo pipefail
+          gate/tools/ci/promote.sh runs "$APK_RUN" || true
+          failed=$(gate/tools/ci/promote.sh failures)
+          sha=$(sed -n 's/^sha=//p' "$PROMOTE_DIR/facts" | tail -1)
+          artifact=$(sed -n 's/^apk_artifact=//p' "$PROMOTE_DIR/facts" | tail -1)
+          { echo "## Checked again before publishing"; echo; gate/tools/ci/promote.sh summary; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ ! -s "$PROMOTE_DIR/checks.tsv" ] || [ "$failed" != 0 ]; then
+            echo "::error::refused at publish: the checks did not all pass again (failed: $failed); the job summary names them"; exit 1
+          fi
+          if [ "$sha" != "$CHECKED_SHA" ] || [ "$artifact" != "$CHECKED_ARTIFACT" ]; then
+            echo "::error::refused at publish: now commit $sha, artifact $artifact; the check job verified $CHECKED_SHA, $CHECKED_ARTIFACT"; exit 1
+          fi
+
       - name: Download the bytes the check job verified
         env:
           APK_ARTIFACT: ${{ needs.check.outputs.apk_artifact }}
