@@ -1134,17 +1134,15 @@ internal fun SettingsSheet(
                             opens = true,
                             onClick = onArrangeKeys,
                         )
-                        SheetItem(
-                            label = stringResource(R.string.keybar_ctrl_c),
-                            icon = R.drawable.ic_keyboard,
-                            detail = stringResource(
-                                when (keyBarCtrlC) {
-                                    CtrlCKey.Tap, CtrlCKey.Hidden -> R.string.keybar_ctrl_c_tap
-                                    CtrlCKey.Hold -> R.string.keybar_ctrl_c_hold
-                                },
-                            ),
-                            keepOpen = true,
-                            onClick = { onKeyBarCtrlC(keyBarCtrlC.next()) },
+                        // Tapped, or held unless the program is busy, as a choice with what each does (the
+                        // old release's row). Whether the key shows at all is Arrange keys': a key stored
+                        // hidden shows here as the tap it sends.
+                        ChoiceRow(
+                            stringResource(R.string.keybar_ctrl_c),
+                            listOf(CtrlCKey.Tap, CtrlCKey.Hold),
+                            if (keyBarCtrlC == CtrlCKey.Hold) CtrlCKey.Hold else CtrlCKey.Tap,
+                            ::choice,
+                            onPick = onKeyBarCtrlC,
                         )
                         CategoryNavRow(
                             label = stringResource(R.string.controls_title),

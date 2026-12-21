@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.leaver.rexpocket.R
+import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.PaneEdge
 import me.leaver.rexpocket.core.Rotation
 import me.leaver.rexpocket.core.ScreenPrefs
@@ -154,6 +155,11 @@ internal fun choice(mode: TopBarHide): Choice = when (mode) {
     TopBarHide.Keyboard -> Choice(R.string.topbar_keyboard, R.drawable.ic_keyboard, R.string.topbar_keyboard_hint)
     TopBarHide.FullScreenPrograms -> Choice(R.string.topbar_programs, R.drawable.ic_fullscreen, R.string.topbar_programs_hint)
     TopBarHide.KeyboardInFullScreenPrograms -> Choice(R.string.topbar_keyboard_programs, R.drawable.ic_keyboard_resize, R.string.topbar_keyboard_programs_hint)
+}
+
+internal fun choice(key: CtrlCKey): Choice = when (key) {
+    CtrlCKey.Hold -> Choice(R.string.keybar_ctrl_c_hold, R.drawable.ic_touch, R.string.keybar_ctrl_c_hold_hint)
+    CtrlCKey.Tap, CtrlCKey.Hidden -> Choice(R.string.keybar_ctrl_c_tap, R.drawable.ic_touch_app, R.string.keybar_ctrl_c_tap_hint)
 }
 
 internal fun choice(edge: PaneEdge): Choice = when (edge) {

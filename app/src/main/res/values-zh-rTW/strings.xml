@@ -1283,4 +1283,6 @@
     <string name="controls_reset_body">手勢及其時長、語音輸入、自動修正、逐鍵傳送、按鍵列、外接鍵盤和 C-c 鍵</string>
     <string name="controls_reset_title">重設鍵盤和操作？</string>
     <string name="controls_reset_confirm_body">輕觸、輕觸兩下和長按恢復初始動作，使用手機本身的時長；語音輸入和自動修正關閉，全螢幕程式逐鍵接收，按鍵列一律顯示並在連接外接鍵盤時隱藏；C-c 輕觸即傳送。你的按鍵和膠囊保持不變：整理按鍵有自己的重設。</string>
+    <string name="keybar_ctrl_c_tap_hint">每點一下都傳送 C-c</string>
+    <string name="keybar_ctrl_c_hold_hint">程式閒置時需長按，誤觸不會清掉輸入</string>
 </resources>
