@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.terminal.viewportHiddenTopPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,12 +119,78 @@ class KeyboardTest {
         )
     }
 
+    /** Whether the bar is drawn in [mode], with a keyboard on the desk or not, the screen keyboard up or not. */
+    private fun drawn(mode: KeyBarMode, deskHides: Boolean = true, desk: Boolean = false, ime: Boolean = false, compose: Boolean = false) =
+        mode.shown(mode.docked(hardwareKeyboard = desk, deskHides = deskHides), imeUp = ime, composeOpen = compose)
+
     @Test
-    fun `the key bar goes with a keyboard on the desk, unless it was asked for`() {
-        assertFalse(keyBarShown(hardwareKeyboard = true, always = false))
-        assertTrue(keyBarShown(hardwareKeyboard = true, always = true))
-        assertTrue(keyBarShown(hardwareKeyboard = false, always = false))
-        assertTrue(keyBarShown(hardwareKeyboard = false, always = true))
+    fun `the key bar is always there by default, the screen keyboard up or down`() {
+        assertTrue(drawn(KeyBarMode.Always, ime = false))
+        assertTrue(drawn(KeyBarMode.Always, ime = true))
+        assertTrue(drawn(KeyBarMode.Always, compose = true))
+    }
+
+    @Test
+    fun `only with the screen keyboard, the key bar comes with the keyboard or compose`() {
+        assertFalse(drawn(KeyBarMode.Keyboard))
+        assertTrue(drawn(KeyBarMode.Keyboard, ime = true))
+        assertTrue(drawn(KeyBarMode.Keyboard, compose = true))
+    }
+
+    @Test
+    fun `never shown, the key bar stays away whatever is up`() {
+        for (desk in listOf(false, true)) for (deskHides in listOf(false, true)) {
+            assertFalse(KeyBarMode.Never.docked(hardwareKeyboard = desk, deskHides = deskHides))
+            assertFalse(drawn(KeyBarMode.Never, deskHides = deskHides, desk = desk, ime = true, compose = true))
+        }
+    }
+
+    @Test
+    fun `a desk keyboard hides the key bar unless the person keeps it`() {
+        for (mode in listOf(KeyBarMode.Always, KeyBarMode.Keyboard)) {
+            assertFalse(mode.docked(hardwareKeyboard = true, deskHides = true))
+            assertFalse(drawn(mode, deskHides = true, desk = true, ime = true, compose = true))
+            assertTrue(mode.docked(hardwareKeyboard = true, deskHides = false))
+            // Without a desk keyboard the switch changes nothing.
+            assertEquals(drawn(mode, deskHides = false, ime = true), drawn(mode, deskHides = true, ime = true))
+        }
+        assertTrue(drawn(KeyBarMode.Always, deskHides = false, desk = true))
+        assertFalse(drawn(KeyBarMode.Keyboard, deskHides = false, desk = true))
+        assertTrue(drawn(KeyBarMode.Keyboard, deskHides = false, desk = true, compose = true))
+    }
+
+    @Test
+    fun `the key bar settings come from the switch before them when none is stored`() {
+        // Never set, as on an install upgraded from either line: always there, and a desk keyboard
+        // hides it, as the old line's default did.
+        assertEquals(KeyBarMode.Always, KeyBarMode.fromStored(null))
+        assertTrue(KeyBarMode.deskHidesFromStored(deskHides = null, always = null))
+        // On kept the bar with a desk keyboard; off on the old line only let one hide it.
+        assertFalse(KeyBarMode.deskHidesFromStored(deskHides = null, always = true))
+        assertTrue(KeyBarMode.deskHidesFromStored(deskHides = null, always = false))
+        // What is stored wins over the switch; a mode this build does not know reads as always.
+        assertTrue(KeyBarMode.deskHidesFromStored(deskHides = true, always = true))
+        assertFalse(KeyBarMode.deskHidesFromStored(deskHides = false, always = false))
+        assertEquals(KeyBarMode.Always, KeyBarMode.fromStored("sometimes"))
+        for (mode in KeyBarMode.entries) assertEquals(mode, KeyBarMode.fromStored(mode.pref))
+    }
+
+    @Test
+    fun `only a key bar that comes and goes with the keyboard holds the grid while it is drawn`() {
+        for (mode in KeyBarMode.entries) {
+            assertEquals(mode == KeyBarMode.Keyboard, mode.temporary(shown = true))
+            assertFalse(mode.temporary(shown = false))
+            assertEquals(
+                mode == KeyBarMode.Keyboard,
+                shouldFreezeTerminalGrid(
+                    imeVisible = false,
+                    imeBottomPx = 0,
+                    composeOpen = false,
+                    keyBarAnimating = false,
+                    keyBarTemporary = mode.temporary(shown = true),
+                ),
+            )
+        }
     }
 
     @Test

@@ -185,3 +185,40 @@ enum class CtrlCKey(val pref: String) {
         fun fromPref(value: String?): CtrlCKey = entries.firstOrNull { it.pref == value } ?: Tap
     }
 }
+
+/**
+ * When the key bar under the terminal is drawn. [Always] is the default: the bar is always there,
+ * the screen keyboard up or down. [Keyboard] draws it only while the screen keyboard or the compose
+ * bar is up. [Never] leaves the pane the whole screen. Apart from the mode, a keyboard on the desk
+ * may hide the bar (`deskHides`), as it has every key on it already.
+ */
+enum class KeyBarMode(val pref: String) {
+    Always("always"), Keyboard("keyboard"), Never("never");
+
+    /** Whether the bar has its place under the pane: not [Never], and not while a keyboard is on the desk if [deskHides]. */
+    fun docked(hardwareKeyboard: Boolean, deskHides: Boolean): Boolean = this != Never && !(deskHides && hardwareKeyboard)
+
+    /** Whether the bar is drawn now, in its place ([docked]): [Keyboard] only while the screen keyboard or compose is up. */
+    fun shown(docked: Boolean, imeUp: Boolean, composeOpen: Boolean): Boolean =
+        docked && (this == Always || imeUp || composeOpen)
+
+    /** Whether the bar, [shown], is there only for the keyboard: it then holds the pane's grid while it is up, as the keyboard does. */
+    fun temporary(shown: Boolean): Boolean = shown && this == Keyboard
+
+    companion object {
+        fun fromPref(value: String?): KeyBarMode? = entries.firstOrNull { it.pref == value }
+
+        /**
+         * The mode as stored, or [Always]: the switch that came before it (`key_bar_always`) only
+         * ever chose what a desk keyboard does ([deskHidesFromStored]), so it says nothing here.
+         */
+        fun fromStored(mode: String?): KeyBarMode = fromPref(mode) ?: Always
+
+        /**
+         * Whether a desk keyboard hides the bar, as stored ([deskHides]), else from the switch before
+         * it ([always]): on kept the bar with a desk keyboard; off, or never set, let one hide it. On
+         * the old fork line off meant only that, and kept the bar on a phone.
+         */
+        fun deskHidesFromStored(deskHides: Boolean?, always: Boolean?): Boolean = deskHides ?: (always != true)
+    }
+}

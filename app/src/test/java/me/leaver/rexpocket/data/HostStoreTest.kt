@@ -2,6 +2,7 @@ package me.leaver.rexpocket.data
 
 import android.content.SharedPreferences
 import me.leaver.rexpocket.core.HostAddressParser
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.ui.asSavedHost
 import org.json.JSONArray
@@ -283,6 +284,35 @@ class HostStoreTest {
         assertEquals(TerminalColors.Light, working().terminalColors())
         prefs.edit().putString("terminal_colors", "sepia").apply()
         assertEquals(TerminalColors.MatchApp, working().terminalColors())
+    }
+
+    @Test
+    fun theKeyBarSettingsStartFromTheSwitchBeforeThemAndAreKeptUnderTheirOwnNames() {
+        // A new install, and one upgraded from a line that never set the switch: always there, and
+        // a desk keyboard hides it.
+        assertEquals(KeyBarMode.Always, working().keyBarMode())
+        assertTrue(working().keyBarDeskHides())
+        // The old line's off hid the bar only with a desk keyboard; on (0.3.10's "Always shown") kept it.
+        prefs.edit().putBoolean("key_bar_always", false).apply()
+        assertEquals(KeyBarMode.Always, working().keyBarMode())
+        assertTrue(working().keyBarDeskHides())
+        prefs.edit().putBoolean("key_bar_always", true).apply()
+        assertEquals(KeyBarMode.Always, working().keyBarMode())
+        assertFalse(working().keyBarDeskHides())
+
+        working().setKeyBarMode(KeyBarMode.Keyboard)
+        assertEquals("keyboard", prefs.getString("key_bar_mode", null))
+        assertEquals(KeyBarMode.Keyboard, working().keyBarMode())
+        // An older build reads the switch, off for a bar that is not always there; what a desk
+        // keyboard does, read from it until now, stays as it was.
+        assertEquals(false, prefs.getBoolean("key_bar_always", true))
+        assertFalse(working().keyBarDeskHides())
+        working().setKeyBarDeskHides(true)
+        working().setKeyBarMode(KeyBarMode.Always)
+        assertEquals(true, prefs.getBoolean("key_bar_always", false))
+        assertTrue(working().keyBarDeskHides())
+        working().setKeyBarMode(KeyBarMode.Never)
+        assertEquals(KeyBarMode.Never, working().keyBarMode())
     }
 }
 

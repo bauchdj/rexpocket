@@ -78,7 +78,7 @@ class KeyboardRowsTest {
         desk.saveFor(app, lastSession = desk.ids[0])
         model = launchedModel(compose, app)
         // The emulator reports a keyboard on the desk, which takes the key bar away; keep it, as on a phone.
-        compose.runOnUiThread { model.setKeyBar(true) }
+        compose.runOnUiThread { model.setKeyBarDeskHides(false) }
         compose.setContent { RexPocketApp(model) }
         compose.awaitThat { session()?.frame() != null }
         block = desk.paneOf(desk.ids[0], 0)

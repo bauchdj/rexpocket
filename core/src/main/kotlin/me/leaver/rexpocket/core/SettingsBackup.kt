@@ -265,9 +265,12 @@ object SettingsFormat {
     }
 
     /**
-     * `keyBar`: the bar with a desk keyboard, the C-c key, and the arrangement as the phone stores
-     * it. A key name this version does not know is a newer app's key and is kept as it was, as a
-     * stored one is; a group id or name that is not one is refused.
+     * `keyBar`: when the bar is drawn, whether a desk keyboard hides it, the C-c key, and the
+     * arrangement as the phone stores it. The mode is `mode` and the desk keyboard's `deskHides`; a
+     * file from before them has the `always` switch, read as the phone reads its stored one: the
+     * mode always, and a desk keyboard hiding the bar unless the switch kept it. A key name this
+     * version does not know is a newer app's key and is kept as it was, as a stored one is; a group
+     * id or name that is not one is refused.
      */
     private fun readKeyBar(k: JSONObject): KeyBarPrefs {
         val ctrlC = k.opt("ctrlC").let { v ->
@@ -275,6 +278,12 @@ object SettingsFormat {
             else (v as? String)?.let { s -> listOf(CtrlCKey.Tap, CtrlCKey.Hold).firstOrNull { it.pref == s } }
                 ?: refuse(SettingsProblem.Kind.BadValue, "keyBar.ctrlC", v.toString())
         }
+        val always = bool(k, "always", "keyBar")
+        val mode = k.opt("mode").let { v ->
+            if (v == null || v == JSONObject.NULL) always?.let { KeyBarMode.Always }
+            else (v as? String)?.let(KeyBarMode::fromPref) ?: refuse(SettingsProblem.Kind.BadValue, "keyBar.mode", v.toString())
+        }
+        val deskHides = bool(k, "deskHides", "keyBar") ?: always?.let { KeyBarMode.deskHidesFromStored(null, it) }
         fun names(field: String, o: JSONObject, path: String): String? {
             val v = o.opt(field) ?: return null
             if (v == JSONObject.NULL) return null
@@ -308,7 +317,7 @@ object SettingsFormat {
             groupKeys = { id -> groups?.firstOrNull { it.first == id }?.third },
             groupName = { id -> groups?.firstOrNull { it.first == id }?.second },
         )
-        return KeyBarPrefs(always = bool(k, "always", "keyBar"), ctrlC = ctrlC, arrangement = arrangement)
+        return KeyBarPrefs(mode = mode, deskHides = deskHides, ctrlC = ctrlC, arrangement = arrangement)
     }
 
     /** `gestures`: each choice by the name the phone stores it under, and the two times (0 is the phone's own). */
@@ -336,8 +345,10 @@ object SettingsFormat {
         )
     }
 
+    /** The mode, the desk keyboard's choice, and the `always` switch as near as it goes (on for [KeyBarMode.Always]) for an older build to read. */
     private fun writeKeyBar(k: KeyBarPrefs): JSONObject = JSONObject().apply {
-        k.always?.let { put("always", it) }
+        k.mode?.let { put("mode", it.pref).put("always", it == KeyBarMode.Always) }
+        k.deskHides?.let { put("deskHides", it) }
         k.ctrlC?.let { put("ctrlC", if (it == CtrlCKey.Hold) CtrlCKey.Hold.pref else CtrlCKey.Tap.pref) }
         k.arrangement?.let { a ->
             put("order", JSONArray(a.storedOrder().split(',').filter { it.isNotEmpty() }))
@@ -591,11 +602,12 @@ data class HomePrefs(
 )
 
 /**
- * Settings › Terminal controls' key bar: shown with a desk keyboard, the C-c key's tap or hold, and
- * the keys and groups. Each null leaves the phone's as it is.
+ * Settings › Keyboard's key bar: when it is drawn, whether a desk keyboard hides it, the C-c key's
+ * tap or hold, and the keys and groups. Each null leaves the phone's as it is.
  */
 data class KeyBarPrefs(
-    val always: Boolean? = null,
+    val mode: KeyBarMode? = null,
+    val deskHides: Boolean? = null,
     val ctrlC: CtrlCKey? = null,
     val arrangement: KeyArrangement? = null,
 )
@@ -749,7 +761,8 @@ data class CurrentSettings(
     /** Each host's launch templates, by host id. */
     val templates: Map<String, List<LaunchTemplate>> = emptyMap(),
     val terminalFont: String = "system",
-    val keyBarAlways: Boolean = false,
+    val keyBarMode: KeyBarMode = KeyBarMode.Always,
+    val keyBarDeskHides: Boolean = true,
     val ctrlC: CtrlCKey = CtrlCKey.Tap,
     val keyArrangement: KeyArrangement = KeyArrangement(),
     val gestures: GestureSettings = GestureSettings(),
@@ -775,7 +788,7 @@ enum class SettingKey {
 
     /** One host's launch templates: old and new are their names, in order. */
     Templates,
-    KeyBarAlways, CtrlC, KeyArrangement, Gestures, AppLock, LockAfter, BlockScreenshots,
+    KeyBarMode, KeyBarDeskHides, CtrlC, KeyArrangement, Gestures, AppLock, LockAfter, BlockScreenshots,
 }
 
 /** One preference an import changes: [old] → [new], for [host] when it is one host's. */
@@ -798,7 +811,8 @@ fun settingChanges(backup: SettingsBackup, current: CurrentSettings, plan: Impor
     change(SettingKey.TerminalFontScale, current.terminalFontScale, backup.terminalFontScale)
     change(SettingKey.TerminalFont, current.terminalFont, backup.terminalFont)
     backup.keyBar?.let { k ->
-        change(SettingKey.KeyBarAlways, current.keyBarAlways, k.always)
+        change(SettingKey.KeyBarMode, current.keyBarMode, k.mode)
+        change(SettingKey.KeyBarDeskHides, current.keyBarDeskHides, k.deskHides)
         change(SettingKey.CtrlC, current.ctrlC, k.ctrlC)
         change(SettingKey.KeyArrangement, current.keyArrangement, k.arrangement)
     }

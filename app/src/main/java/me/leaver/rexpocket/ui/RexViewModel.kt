@@ -15,6 +15,7 @@ import me.leaver.rexpocket.core.Endpoint
 import me.leaver.rexpocket.core.FileUpload
 import me.leaver.rexpocket.core.GestureSettings
 import me.leaver.rexpocket.core.KeyArrangement
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.alerts.AlertTarget
 import me.leaver.rexpocket.alerts.Alerts
@@ -459,8 +460,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         if (_clipboardReadPrompt.value?.scope == scope) _clipboardReadPrompt.value = null
     }
 
-    /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
-    val keyBar = MutableStateFlow(store.keyBarAlways())
+    /** When the key bar is drawn: always, unless the person chose otherwise. */
+    val keyBarMode = MutableStateFlow(store.keyBarMode())
+
+    /** Whether a keyboard on the desk hides the key bar. */
+    val keyBarDeskHides = MutableStateFlow(store.keyBarDeskHides())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
     val autocorrect = MutableStateFlow(store.autocorrect())
     val keyArrangement = MutableStateFlow(store.keyArrangement())
@@ -565,9 +569,14 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
      * Turns background alerts on or off. Called from the settings screen, which is on screen: Android
      * only lets an app start its foreground service while the person can see it.
      */
-    fun setKeyBar(always: Boolean) {
-        keyBar.value = always
-        store.setKeyBarAlways(always)
+    fun setKeyBarMode(mode: KeyBarMode) {
+        keyBarMode.value = mode
+        store.setKeyBarMode(mode)
+    }
+
+    fun setKeyBarDeskHides(on: Boolean) {
+        keyBarDeskHides.value = on
+        store.setKeyBarDeskHides(on)
     }
 
     fun setVoiceTyping(on: Boolean) {
@@ -899,7 +908,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         quickReplies = quickReplies.value.items,
         templates = launchTemplates.value,
         terminalFont = terminalFont.value.selected,
-        keyBarAlways = keyBar.value,
+        keyBarMode = keyBarMode.value,
+        keyBarDeskHides = keyBarDeskHides.value,
         ctrlC = keyBarCtrlC.value,
         keyArrangement = keyArrangement.value,
         gestures = gestures.value,
@@ -923,7 +933,8 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         w.background.forEach { (id, b) -> connections.setBackground(id, b) }
         w.quickReplies?.let { setQuickReplies(QuickReplies(it)) }
         w.templates.forEach { (id, list) -> setLaunchTemplates(id, list) }
-        w.keyBarAlways?.let(::setKeyBar)
+        w.keyBarMode?.let(::setKeyBarMode)
+        w.keyBarDeskHides?.let(::setKeyBarDeskHides)
         w.ctrlC?.let(::setKeyBarCtrlC)
         w.keyArrangement?.let(::setKeyArrangement)
         w.gestures?.let(::setGestures)

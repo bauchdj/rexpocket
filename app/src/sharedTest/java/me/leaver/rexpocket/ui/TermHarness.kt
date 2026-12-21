@@ -89,7 +89,8 @@ internal fun TermOnModel(
 ) {
     val hint by model.pinchHint.collectAsState()
     val font by model.fontScale.collectAsState()
-    val keyBar by model.keyBar.collectAsState()
+    val keyBarMode by model.keyBarMode.collectAsState()
+    val keyBarDeskHides by model.keyBarDeskHides.collectAsState()
     val arrangement by model.keyArrangement.collectAsState()
     val ctrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()
@@ -113,7 +114,8 @@ internal fun TermOnModel(
             onRetryUpload = {},
             resizeTerminalOnKeyboard = false,
             onResizeTerminalOnKeyboard = {},
-            keyBarWithKeyboard = keyBar,
+            keyBarMode = keyBarMode,
+            keyBarDeskHides = keyBarDeskHides,
             gestures = gestures,
             keyArrangement = arrangement,
             keyBarCtrlC = ctrlC,
@@ -123,8 +125,8 @@ internal fun TermOnModel(
     }
 }
 
-/** The model of an app with nothing stored. With [keyBar] the key bar stays with a desk keyboard, as the emulator reports one. */
-internal fun termModel(keyBar: Boolean = true): RexViewModel = RexViewModel(freshApp()).also { it.setKeyBar(keyBar) }
+/** The model of an app with nothing stored. Unless [deskHides], the key bar stays with the desk keyboard the emulator reports. */
+internal fun termModel(deskHides: Boolean = false): RexViewModel = RexViewModel(freshApp()).also { it.setKeyBarDeskHides(deskHides) }
 
 internal const val TEST_SESSION = "session:test"
 

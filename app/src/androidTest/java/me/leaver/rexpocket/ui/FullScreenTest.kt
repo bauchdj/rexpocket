@@ -70,7 +70,7 @@ class FullScreenTest {
                     // The full-screen key is not on the bar by default: put it past the keyboard key, in the small pill.
                     keyArrangement = KeyArrangement(rest = KeyArrangement.DEFAULT_REST + BarKey.FullScreen),
                     // The emulator reports a keyboard on the desk, which would take the key bar away.
-                    keyBarWithKeyboard = true,
+                    keyBarDeskHides = false,
                 )
             }
         }

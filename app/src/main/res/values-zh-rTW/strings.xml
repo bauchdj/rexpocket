@@ -473,8 +473,13 @@
     <string name="gesture_full_screen_hint">進入或離開全螢幕</string>
     <string name="gesture_double_tap_nothing_hint">不用輕觸兩下：每次輕觸立即生效</string>
     <string name="gesture_select_hint">選取手指下的單字；連結仍會提供</string>
-    <string name="keybar_auto">接鍵盤時隱藏</string>
     <string name="keybar_always">一律顯示</string>
+    <string name="keybar_always_hint">按鍵一律留在終端機下方，不論螢幕鍵盤收起與否</string>
+    <string name="keybar_with_keyboard">僅隨螢幕鍵盤顯示</string>
+    <string name="keybar_with_keyboard_hint">螢幕鍵盤或訊息輸入框開啟時顯示；收起後空間留給終端機</string>
+    <string name="keybar_never">永不顯示</string>
+    <string name="keybar_never_hint">終端機佔滿整個螢幕；終端機選單仍有命令面板和鍵盤</string>
+    <string name="keybar_desk_hides">接實體鍵盤時隱藏</string>
     <string name="error_operation_failed">操作失敗</string>
     <string name="state_folded">已摺疊</string>
     <string name="filter_on">開</string>

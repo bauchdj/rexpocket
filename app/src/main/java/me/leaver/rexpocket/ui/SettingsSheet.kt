@@ -62,6 +62,7 @@ import me.leaver.rexpocket.core.TailscaleMode
 import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.CtrlCKey
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.SavedHost
@@ -144,9 +145,12 @@ internal fun SettingsSheet(
     onGestures: (GestureSettings) -> Unit,
     keyBarCtrlC: CtrlCKey,
     onKeyBarCtrlC: (CtrlCKey) -> Unit,
-    /** True when the key bar is kept on screen with a keyboard attached, which is not the default. */
-    keyBar: Boolean,
-    onKeyBar: (Boolean) -> Unit,
+    /** When the key bar is drawn: always, the default; only with the screen keyboard; or never. */
+    keyBarMode: KeyBarMode,
+    onKeyBarMode: (KeyBarMode) -> Unit,
+    /** True when a keyboard on the desk hides the key bar, the default. */
+    keyBarDeskHides: Boolean,
+    onKeyBarDeskHides: (Boolean) -> Unit,
     onFontSettings: () -> Unit,
     onArrangeKeys: () -> Unit,
     clipboardReadPolicy: ClipboardReadPolicy,
@@ -454,12 +458,11 @@ internal fun SettingsSheet(
                 val keyBarLabel = stringResource(R.string.keybar_title)
                 if (keyBarLabel.lowercase().contains(query)) {
                     add {
-                        SheetItem(
-                            keyBarLabel,
+                        CategoryNavRow(
+                            label = keyBarLabel,
                             icon = R.drawable.ic_keyboard,
-                            detail = stringResource(if (keyBar) R.string.keybar_always else R.string.keybar_auto),
-                            keepOpen = true,
-                            onClick = { onKeyBar(!keyBar) },
+                            detail = stringResource(keyBarMode.label),
+                            onClick = { page = SettingsPage.Keyboard; search = "" },
                         )
                     }
                 }
@@ -1067,12 +1070,20 @@ internal fun SettingsSheet(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                     Group {
-                        SheetItem(
-                            label = stringResource(R.string.keybar_title),
+                        ChoiceRow(
+                            stringResource(R.string.keybar_title),
+                            KeyBarMode.entries,
+                            keyBarMode,
+                            ::choice,
                             icon = R.drawable.ic_keyboard,
-                            detail = stringResource(if (keyBar) R.string.keybar_always else R.string.keybar_auto),
+                            onPick = onKeyBarMode,
+                        )
+                        SheetItem(
+                            label = stringResource(R.string.keybar_desk_hides),
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (keyBarDeskHides) R.string.filter_on else R.string.filter_off),
                             keepOpen = true,
-                            onClick = { onKeyBar(!keyBar) },
+                            onClick = { onKeyBarDeskHides(!keyBarDeskHides) },
                         )
                         SheetItem(
                             label = stringResource(R.string.arrange_title),
@@ -1387,6 +1398,15 @@ private val ClipboardReadPolicy.label: Int
         ClipboardReadPolicy.Ask -> R.string.clipboard_read_ask
         ClipboardReadPolicy.Always -> R.string.clipboard_read_always
     }
+
+/** What the key bar row and its picker say for each mode. */
+internal fun choice(mode: KeyBarMode): Choice = when (mode) {
+    KeyBarMode.Always -> Choice(R.string.keybar_always, R.drawable.ic_keyboard, R.string.keybar_always_hint)
+    KeyBarMode.Keyboard -> Choice(R.string.keybar_with_keyboard, R.drawable.ic_keyboard_hide, R.string.keybar_with_keyboard_hint)
+    KeyBarMode.Never -> Choice(R.string.keybar_never, R.drawable.ic_block, R.string.keybar_never_hint)
+}
+
+internal val KeyBarMode.label: Int get() = choice(this).label
 
 internal fun lockAfterLabel(seconds: Int): Int = when (seconds) {
     0 -> R.string.security_wait_now

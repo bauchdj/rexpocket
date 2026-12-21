@@ -156,14 +156,14 @@ class TermMenuTest {
     fun withTheKeyBarGoneTheMenuCarriesItsPaletteAndPasteAndSendAFile() {
         // The key bar is off while the phone has a keyboard on the desk, as the emulator reports.
         assumeTrue("the phone has no desk keyboard", deskKeyboard())
-        val lines = open(liveState(), termModel(keyBar = false))
+        val lines = open(liveState(), termModel(deskHides = true))
         assertEquals(withoutKeyBar(onePane()), texts(lines))
     }
 
     @Test
     fun sendAFileLeavesTheMenuWhileAFileIsOnItsWayAndComesBackAfter() {
         assumeTrue("the phone has no desk keyboard", deskKeyboard())
-        val model = termModel(keyBar = false)
+        val model = termModel(deskHides = true)
         var upload by mutableStateOf<UploadStatus?>(null)
         compose.setContent { TermOnModel(model, liveState(), upload = upload) }
         compose.waitForIdle()

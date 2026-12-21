@@ -474,8 +474,13 @@
     <string name="gesture_full_screen_hint">进入或退出全屏</string>
     <string name="gesture_double_tap_nothing_hint">不用双击：每次单击立即生效</string>
     <string name="gesture_select_hint">选择手指下的单词；链接仍会提供</string>
-    <string name="keybar_auto">接键盘时隐藏</string>
     <string name="keybar_always">总是显示</string>
+    <string name="keybar_always_hint">按键始终留在终端下方，不论屏幕键盘收起与否</string>
+    <string name="keybar_with_keyboard">仅随屏幕键盘显示</string>
+    <string name="keybar_with_keyboard_hint">屏幕键盘或消息输入框打开时显示；收起后空间留给终端</string>
+    <string name="keybar_never">从不显示</string>
+    <string name="keybar_never_hint">终端占满整个屏幕；终端菜单里仍有命令面板和键盘</string>
+    <string name="keybar_desk_hides">接实体键盘时隐藏</string>
     <string name="error_operation_failed">操作失败</string>
     <string name="state_folded">已折叠</string>
     <string name="filter_on">开</string>
