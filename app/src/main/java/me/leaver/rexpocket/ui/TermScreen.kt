@@ -850,7 +850,7 @@ internal fun TermScreen(
             panes = panes,
             status = status,
             closed = closed,
-            dock = dock,
+            imeUp = imeUp,
             upload = upload,
             tabScale = tabScale,
             fontScale = fontScale,
@@ -871,6 +871,8 @@ internal fun TermScreen(
             onFullScreen = toggleFullScreen,
             onPaste = { pasteClipboard() },
             onAttach = { filePicker.launch("*/*") },
+            onKeyboard = { toggleKeyboard() },
+            onToggleCompose = { toggleCompose() },
         )
         Sheet.CommandPalette -> TermCommandPalette(
             state = state,
@@ -1097,7 +1099,7 @@ private fun TermActionSheet(
     panes: List<BlockInfo>,
     status: ProgramRecord?,
     closed: ClosedPane?,
-    dock: Boolean,
+    imeUp: Boolean,
     upload: UploadStatus?,
     tabScale: Float,
     fontScale: Float,
@@ -1118,20 +1120,50 @@ private fun TermActionSheet(
     onFullScreen: () -> Unit,
     onPaste: () -> Unit,
     onAttach: () -> Unit,
+    onKeyboard: () -> Unit,
+    onToggleCompose: () -> Unit,
 ) {
     ActionSheet(onDismiss = onDismiss) {
         // Pane and tab actions only; session-level rename/end live in SessionGridSheet's menu
-        // and the command palette. One row per action a phone cannot reach elsewhere; what the
-        // key bar already carries is not repeated while it is on screen.
+        // and the command palette.
+        // First the palette, Find and the shortcuts, then the key bar's keys that act on the phone
+        // rather than send a key, in the bar's order, whatever the bar shows: Settings can keep the
+        // bar away, a keyboard on the desk can hide it, Arrange keys can leave a key off it, and
+        // full screen hides it all.
+        Group {
+            // Everything below, and every tab and session, searchable.
+            SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { onSheet(Sheet.CommandPalette) }
+            if (focused != null) {
+                SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search, modifier = Modifier.guideTarget(GuideSpot.TermFind)) { onFind() }
+            }
+            SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { onSheet(Sheet.Shortcuts) }
+            // Paste, Send a file, Insert path, the keyboard and Compose act on the pane on screen; a
+            // closed pane takes no input.
+            val takesInput = focused != null && closed == null
+            if (takesInput) {
+                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { onPaste() }
+                // One file at a time, as the bar's key.
+                if (upload?.running != true) {
+                    SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { onAttach() }
+                }
+                SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder, modifier = Modifier.guideTarget(GuideSpot.TermInsertPath)) { onSheet(Sheet.InsertPath) }
+                SheetItem(
+                    stringResource(if (imeUp) R.string.menu_hide_keyboard else R.string.menu_show_keyboard),
+                    icon = if (imeUp) R.drawable.ic_keyboard_hide else R.drawable.ic_keyboard,
+                ) { onKeyboard() }
+            }
+            SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, modifier = Modifier.guideTarget(GuideSpot.TermFullScreen)) { onFullScreen() }
+            if (takesInput) {
+                SheetItem(stringResource(R.string.compose_toggle), icon = R.drawable.ic_compose) { onToggleCompose() }
+            }
+        }
         Group {
             SheetItem(stringResource(R.string.menu_split_right), icon = R.drawable.ic_split_right, modifier = Modifier.guideTarget(GuideSpot.TermSplit)) { onAct { split(vertical = false) } }
             SheetItem(stringResource(R.string.menu_split_below), icon = R.drawable.ic_split_below) { onAct { split(vertical = true) } }
             if (focused != null) {
-                SheetItem(stringResource(R.string.find_title), icon = R.drawable.ic_search, modifier = Modifier.guideTarget(GuideSpot.TermFind)) { onFind() }
                 SheetItem(stringResource(R.string.menu_rename_pane), icon = R.drawable.ic_edit) {
                     onRename(Rename(Level.Pane, focused.id, focused.label))
                 }
-                SheetItem(stringResource(R.string.insert_path), icon = R.drawable.ic_folder, modifier = Modifier.guideTarget(GuideSpot.TermInsertPath)) { onSheet(Sheet.InsertPath) }
             }
             if (focused != null && panes.size > 1) {
                 SheetItem(stringResource(R.string.menu_close_pane), Colors.danger, icon = R.drawable.ic_close) {
@@ -1165,21 +1197,6 @@ private fun TermActionSheet(
                 ) { onMuteTab(tab.id, !muted) }
                 SheetItem(stringResource(R.string.menu_close_tab), Colors.danger, icon = R.drawable.ic_close) {
                     onConfirm(Confirm(Level.Tab, tab.id, activeTabTitle))
-                }
-            }
-        }
-        Group {
-            SheetItem(stringResource(R.string.action_full_screen), icon = R.drawable.ic_fullscreen, modifier = Modifier.guideTarget(GuideSpot.TermFullScreen)) { onFullScreen() }
-            SheetItem(stringResource(R.string.shortcuts_title), icon = R.drawable.ic_keyboard) { onSheet(Sheet.Shortcuts) }
-        }
-        // The bar's keys are the only way to these while it is there; a hardware keyboard takes
-        // the bar away for good, and then this card is that way.
-        if (!dock) {
-            Group {
-                SheetItem(stringResource(R.string.command_palette), icon = R.drawable.ic_bolt) { onSheet(Sheet.CommandPalette) }
-                SheetItem(stringResource(R.string.key_paste), icon = R.drawable.ic_paste) { onPaste() }
-                if (upload?.running != true && closed == null) {
-                    SheetItem(stringResource(R.string.upload_attach), icon = R.drawable.ic_attach_file) { onAttach() }
                 }
             }
         }
