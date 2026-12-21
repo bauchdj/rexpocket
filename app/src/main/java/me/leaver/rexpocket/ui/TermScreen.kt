@@ -107,6 +107,8 @@ import me.leaver.rexpocket.core.DirListing
 import me.leaver.rexpocket.core.ClosedPane
 import me.leaver.rexpocket.core.KeyArrangement
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPress
 import me.leaver.rexpocket.core.LaunchTemplate
@@ -253,6 +255,8 @@ internal fun TermScreen(
     keyBarDeskHides: Boolean = true,
     voiceTyping: Boolean = false,
     autocorrect: Boolean = false,
+    /** The screen's choices: when the top bar steps aside, full-screen programs' keys and size, the pane's edges. */
+    screenPrefs: ScreenPrefs = ScreenPrefs(),
     gestures: GestureSettings = GestureSettings(),
     /** The key bar's keys, in the person's order. */
     keyArrangement: KeyArrangement = KeyArrangement(),
@@ -587,7 +591,7 @@ internal fun TermScreen(
     // it paints one (nvim's colour scheme), else the terminal's. The pane's margins take it, so they
     // are not a black frame around an editor with a background of its own.
     var paneEdge by remember(activeSessionId, shown) { mutableStateOf<Int?>(null) }
-    val resizeForKeyboard = terminalResizesForKeyboard(resizeTerminalOnKeyboard, alternateScreen)
+    val resizeForKeyboard = terminalResizesForKeyboard(resizeTerminalOnKeyboard, alternateScreen, screenPrefs.resize)
     val freezeGrid = shouldFreezeTerminalGrid(
         imeVisible = imeUp,
         imeBottomPx = imeBottomPx,
@@ -598,17 +602,19 @@ internal fun TermScreen(
     )
     // Read again as the pane is measured: the inset that layout uses arrives before this composition.
     val holdGridAtLayout = { layoutHoldsTerminalGrid(resizeForKeyboard, imeInsets.getBottom(density)) }
-    // The header and the pane row step aside in full screen, and while the docked software keyboard
-    // is up and the pane resizes with it: a pane left at its own height (or without a key bar) keeps
-    // its chrome. A compact held-grid viewport needs room for its cursor too; hiding chrome changes
-    // only its visible area, not the shell's frozen grid.
+    // The header and the pane row step aside in full screen, and otherwise as the person chose; by
+    // default while the docked software keyboard is up over a full-screen program or a pane set to
+    // resize with it. A compact held-grid viewport needs room for its cursor too; hiding chrome
+    // changes only its visible area, not the shell's frozen grid.
     val chromeHidden = shouldHideTerminalChrome(
-        resizeOnKeyboard = resizeForKeyboard,
+        resizeOnKeyboard = resizeTerminalOnKeyboard || alternateScreen,
         imeVisible = imeUp,
         imeBottomPx = imeBottomPx,
         dock = dock,
         windowHeightDp = LocalConfiguration.current.screenHeightDp,
         fullScreen = chrome.fullScreen,
+        mode = screenPrefs.topBarHide,
+        alternateScreen = alternateScreen,
     )
 
     // In full screen the phone's bars are hidden, so the pane reaches the edges; a swipe brings them
@@ -680,6 +686,8 @@ internal fun TermScreen(
                         hardwareKeyboard = hardwareKeys,
                         voiceTyping = voiceTyping,
                         autocorrect = autocorrect,
+                        fullScreenKeyByKey = screenPrefs.keyByKey,
+                        programEdges = screenPrefs.paneEdge == PaneEdge.Program,
                         gestures = gestures,
                         fullScreen = chrome.fullScreen,
                         onFullScreen = toggleFullScreen,

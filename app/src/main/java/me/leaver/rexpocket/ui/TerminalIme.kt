@@ -48,6 +48,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
     private var autocorrectEnabled = false
     private var keyModifiersActive = false
     private var alternateScreen = false
+    private var fullScreenKeyByKey = true
 
     init {
         inputType = desiredInputType()
@@ -122,8 +123,20 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
         updateInputType()
     }
 
+    /**
+     * Whether a full-screen program ([setAlternateScreen]) gets its key-at-a-time field; on unless
+     * the person turns it off (Settings › Keyboard › Key by key), when it gets the shell's field:
+     * the keyboard's other layouts again, and with autocorrect on, words composed before they go.
+     */
+    fun setFullScreenKeyByKey(on: Boolean) {
+        if (fullScreenKeyByKey == on) return
+        fullScreenKeyByKey = on
+        if (alternateScreen && editableText.isNotEmpty()) finishInput()
+        updateInputType()
+    }
+
     private fun desiredInputType(): Int = when {
-        alternateScreen -> PROGRAM_KEY_INPUT
+        alternateScreen && fullScreenKeyByKey -> PROGRAM_KEY_INPUT
         keyModifiersActive || !autocorrectEnabled -> KEY_INPUT
         else -> TEXT_INPUT
     }

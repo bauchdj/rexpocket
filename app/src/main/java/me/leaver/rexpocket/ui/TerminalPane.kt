@@ -104,8 +104,12 @@ internal fun TerminalPane(
     hardwareKeyboard: Boolean = false,
     /** Opt-in: clears IME_FLAG_NO_PERSONALIZED_LEARNING so Gboard offers dictation. */
     voiceTyping: Boolean = false,
-    /** Whether the keyboard may autocorrect terminal input at a shell; a full-screen program always gets keys. */
+    /** Whether the keyboard may autocorrect terminal input at a shell. */
     autocorrect: Boolean = false,
+    /** Whether a full-screen program gets each key as typed even with [autocorrect] on (the default). */
+    fullScreenKeyByKey: Boolean = true,
+    /** Whether the strip the grid leaves at the pane's edges takes the program's colour (the default), else the terminal's. */
+    programEdges: Boolean = true,
     /** What a tap, a double tap and a long press on the pane do, and how long each one takes. */
     gestures: GestureSettings = GestureSettings(),
     /** True in full screen, where the key bar and its keyboard key are gone. */
@@ -237,6 +241,7 @@ internal fun TerminalPane(
         }.apply {
             setVoiceTyping(voiceTyping)
             setAutocorrect(autocorrect)
+            setFullScreenKeyByKey(fullScreenKeyByKey)
         }
     }
     // Whether the pane sits back in its history, which is when the way to the newest output is
@@ -274,7 +279,8 @@ internal fun TerminalPane(
                 currentContentBounds.value(bottomRow, cellHeightPx)
             }
             view.onGrid = { columns, rows -> currentGrid.value(columns, rows) }
-            // A full-screen program gets each key as it is typed, whatever autocorrect says.
+            // A full-screen program gets each key as it is typed, whatever autocorrect says, unless
+            // the person turned that off.
             view.onAlternateScreenChanged = { alternate ->
                 keyboard.setAlternateScreen(alternate)
                 currentAlternate.value(alternate)
@@ -339,6 +345,7 @@ internal fun TerminalPane(
             update = {
                 it.setVoiceTyping(voiceTyping)
                 it.setAutocorrect(autocorrect)
+                it.setFullScreenKeyByKey(fullScreenKeyByKey)
             },
         )
         AndroidView(
@@ -352,6 +359,7 @@ internal fun TerminalPane(
                 view.typeface = terminalTypeface
                 view.fontSizeSp = TextScale.BASE_SP * fontScale
                 view.hardwareKeys = hardwareKeyboard
+                view.programEdges = programEdges
                 view.setGridFrozen(freezeGrid)
                 view.session = session
             },

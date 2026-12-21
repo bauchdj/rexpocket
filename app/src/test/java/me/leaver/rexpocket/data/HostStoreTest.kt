@@ -3,7 +3,10 @@ package me.leaver.rexpocket.data
 import android.content.SharedPreferences
 import me.leaver.rexpocket.core.HostAddressParser
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.PaneEdge
+import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.core.TerminalColors
+import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.ui.asSavedHost
 import org.json.JSONArray
 import org.json.JSONObject
@@ -313,6 +316,28 @@ class HostStoreTest {
         assertTrue(working().keyBarDeskHides())
         working().setKeyBarMode(KeyBarMode.Never)
         assertEquals(KeyBarMode.Never, working().keyBarMode())
+    }
+
+    /** Settings › Screen: phone-first defaults until chosen, and each choice kept under its own name. */
+    @Test
+    fun theScreenChoicesStartAtTheirDefaultsAndKeepWhatWasChosen() {
+        assertEquals(ScreenPrefs(), working().screenPrefs())
+        assertEquals(TopBarHide.KeyboardInFullScreenPrograms, working().screenPrefs().topBarHide)
+        val chosen = ScreenPrefs(topBarHide = TopBarHide.Never, keyByKey = false, resize = false, paneEdge = PaneEdge.Terminal)
+        working().setScreenPrefs(chosen)
+        assertEquals(chosen, working().screenPrefs())
+        assertEquals("never", prefs.getString("top_bar_hide", null))
+        assertEquals("terminal", prefs.getString("pane_edge", null))
+        // A choice left alone is not stored, so it keeps following its default.
+        prefs.edit().clear().apply()
+        working().setScreenPrefs(ScreenPrefs(resize = false))
+        assertFalse(prefs.contains("top_bar_hide"))
+        assertFalse(prefs.contains("full_screen_key_by_key"))
+        assertFalse(prefs.contains("pane_edge"))
+        assertEquals(false, prefs.getBoolean("full_screen_resize", true))
+        // An unknown value read back is the default, not a crash.
+        prefs.edit().putString("top_bar_hide", "sideways").putString("pane_edge", "plaid").apply()
+        assertEquals(ScreenPrefs(resize = false), working().screenPrefs())
     }
 
     /** An install that never chose, an upgraded one among them, gets keys; a choice is kept. */

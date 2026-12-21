@@ -209,6 +209,17 @@ internal class TerminalView(context: Context) : View(context) {
     var onEdgeBackground: ((colour: Int) -> Unit)? = null
 
     /**
+     * Whether the strip past the grid takes the program's own background ([onEdgeBackground]), as it
+     * does unless the person chose the terminal's (Settings › Terminal › Screen › Pane edges).
+     */
+    var programEdges: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /**
      * True while the pane is scrolled back into its history, so the screen can offer the way back
      * to the newest output - the one thing scrolled back means it cannot see.
      */
@@ -561,7 +572,7 @@ internal class TerminalView(context: Context) : View(context) {
         if (frame == null) return
         reportAlternateScreen(frame)
         reportContentBounds(frame)
-        val programEdge = frame.rowBackground(frame.rows - 1)
+        val programEdge = if (programEdges) frame.rowBackground(frame.rows - 1) else null
         reportEdgeBackground(programEdge ?: frame.background)
         // Reported only when it changes: this runs on every frame, and the screen's state is not
         // worth writing sixty times a second.
@@ -682,7 +693,7 @@ internal class TerminalView(context: Context) : View(context) {
             if (!open) return
             fill.color = color
             // The part of a column past the grid's last takes that cell's colour, as the row below does.
-            val right = if (end == frame.columns && !selected(end - 1, row)) maxOf(x(end), width.toFloat()) else x(end)
+            val right = if (programEdges && end == frame.columns && !selected(end - 1, row)) maxOf(x(end), width.toFloat()) else x(end)
             canvas.drawRect(x(start).roundToInt().toFloat(), top, right.roundToInt().toFloat(), top + cellHeight, fill)
             open = false
         }

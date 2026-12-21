@@ -63,6 +63,7 @@ import me.leaver.rexpocket.core.TerminalColors
 import me.leaver.rexpocket.core.UpdateChannel
 import me.leaver.rexpocket.core.CtrlCKey
 import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.ScreenPrefs
 import me.leaver.rexpocket.data.ClipboardReadPolicy
 import me.leaver.rexpocket.data.DesignMode
 import me.leaver.rexpocket.data.SavedHost
@@ -91,6 +92,7 @@ internal enum class SettingsPage {
     Themes,
     Terminal,
     Keyboard,
+    Screen,
     Security,
     Controls,
     About,
@@ -141,6 +143,9 @@ internal fun SettingsSheet(
     onVoiceTyping: (Boolean) -> Unit,
     autocorrect: Boolean,
     onAutocorrect: (Boolean) -> Unit,
+    /** The terminal screen's choices (Settings › Screen, and the key-by-key row on Keyboard). */
+    screenPrefs: ScreenPrefs,
+    onScreenPrefs: (ScreenPrefs) -> Unit,
     gestures: GestureSettings,
     onGestures: (GestureSettings) -> Unit,
     keyBarCtrlC: CtrlCKey,
@@ -260,6 +265,7 @@ internal fun SettingsSheet(
         SettingsPage.Themes -> stringResource(R.string.settings_themes)
         SettingsPage.Terminal -> stringResource(R.string.settings_group_terminal)
         SettingsPage.Keyboard -> stringResource(R.string.settings_keyboard)
+        SettingsPage.Screen -> stringResource(R.string.settings_screen)
         SettingsPage.Security -> stringResource(R.string.security_title)
         SettingsPage.Controls -> stringResource(R.string.controls_title)
         SettingsPage.About -> stringResource(R.string.settings_group_about)
@@ -455,6 +461,33 @@ internal fun SettingsSheet(
                         )
                     }
                 }
+                val screenLabels = listOf(
+                    stringResource(R.string.settings_screen),
+                    stringResource(R.string.topbar_title),
+                    stringResource(R.string.fullscreen_resize),
+                    stringResource(R.string.pane_edge_title),
+                )
+                if (screenLabels.any { it.lowercase().contains(query) }) {
+                    add {
+                        CategoryNavRow(
+                            label = screenLabels.first(),
+                            icon = R.drawable.ic_fullscreen,
+                            detail = stringResource(choice(screenPrefs.topBarHide).label),
+                            onClick = { page = SettingsPage.Screen; search = "" },
+                        )
+                    }
+                }
+                val keyByKeyLabel = stringResource(R.string.fullscreen_keys)
+                if (keyByKeyLabel.lowercase().contains(query)) {
+                    add {
+                        CategoryNavRow(
+                            label = keyByKeyLabel,
+                            icon = R.drawable.ic_keyboard,
+                            detail = stringResource(if (screenPrefs.keyByKey) R.string.filter_on else R.string.filter_off),
+                            onClick = { page = SettingsPage.Keyboard; search = "" },
+                        )
+                    }
+                }
                 val keyBarLabel = stringResource(R.string.keybar_title)
                 if (keyBarLabel.lowercase().contains(query)) {
                     add {
@@ -569,6 +602,12 @@ internal fun SettingsSheet(
                             label = stringResource(R.string.settings_keyboard),
                             icon = R.drawable.ic_keyboard,
                             onClick = { page = SettingsPage.Keyboard },
+                        )
+                        CategoryNavRow(
+                            label = stringResource(R.string.settings_screen),
+                            icon = R.drawable.ic_fullscreen,
+                            detail = stringResource(choice(screenPrefs.topBarHide).label),
+                            onClick = { page = SettingsPage.Screen },
                         )
                     }
                     Group {
@@ -1069,6 +1108,7 @@ internal fun SettingsSheet(
                         fontSize = TextStyles.label,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                    KeyByKeyRow(screenPrefs, onScreenPrefs)
                     Group {
                         ChoiceRow(
                             stringResource(R.string.keybar_title),
@@ -1170,6 +1210,7 @@ internal fun SettingsSheet(
                     )
                 }
                 SettingsPage.Controls -> TerminalControls(gestures, onGestures)
+                SettingsPage.Screen -> ScreenSettings(screenPrefs, onScreenPrefs)
 
                 SettingsPage.About -> {
                     if (BuildConfig.SELF_UPDATE) {
