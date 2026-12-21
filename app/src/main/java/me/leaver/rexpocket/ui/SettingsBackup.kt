@@ -855,7 +855,8 @@ internal fun SettingsBackupSheet(step: BackupStep, backupper: SettingsBackupper)
                 }
             }
         }
-        is BackupStep.Preview -> ActionSheet(onDismiss = backupper::close, title = stringResource(R.string.backup_preview_title)) {
+        // Back from the plan goes to Export and import, to pick another file; nothing was applied.
+        is BackupStep.Preview -> ActionSheet(onDismiss = backupper::close, title = stringResource(R.string.backup_preview_title), onBack = backupper::open) {
             val result = step.plan.confirm(step.confirmed)
             val counts = step.plan.hosts.groupingBy { it.status }.eachCount()
             val secrets = (step.secrets as? BackupSecrets.Opened)?.hosts.orEmpty()

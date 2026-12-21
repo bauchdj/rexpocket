@@ -548,9 +548,14 @@ internal fun TermScreen(
     val chrome = TermChrome(fullScreen)
     SystemBars(shown = chrome.systemBars)
 
-    // Close compose input first on Back; otherwise leave the terminal.
+    // Back undoes what is open over the pane first, compose input, then Find; otherwise it leaves
+    // the terminal for the home.
     BackHandler(onBack = {
-        if (composeOpen) composeOpen = false else onBack()
+        when {
+            composeOpen -> composeOpen = false
+            findOpen -> closeFind()
+            else -> onBack()
+        }
     })
     // In full screen Back first brings the bars back: the later handler is the one asked first.
     BackHandler(enabled = chrome.fullScreen) { chrome.back()?.let { fullScreen = it.fullScreen } }

@@ -156,6 +156,8 @@ internal fun TemplateSheetsHost(
         TemplateSheets.Page.Manage -> ActionSheet(
             onDismiss = { dismissed(TemplateSheets.Page.Manage) },
             title = stringResource(R.string.template_manage_title, host.label),
+            // Edit templates opens from New tab's list: Back goes there.
+            onBack = { sheets.page = TemplateSheets.Page.Run },
         ) {
             Group {
                 list.forEach { t ->

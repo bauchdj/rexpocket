@@ -71,10 +71,12 @@ internal fun guideWords(): Map<String, String> {
 @Composable
 internal fun GuideSheet(guide: Guide, view: HelpView, hosts: List<SavedHost>, terminalReady: Boolean) {
     val entry = view.entryId?.let(::guideEntry)
-    ActionSheet(onDismiss = { guide.help = null }) {
+    // Back from an entry's page goes to the list, as the header's arrow does; from the list it closes Help.
+    val back = if (entry != null) ({ guide.help = HelpView() }) else null
+    ActionSheet(onDismiss = { guide.help = null }, onBack = back) {
         HelpHeader(
             title = entry?.let { stringResource(it.title) } ?: stringResource(R.string.guide_title),
-            onBack = if (entry != null) ({ guide.help = HelpView() }) else null,
+            onBack = back,
         )
         if (entry == null) HelpList(guide) else EntryPage(guide, entry, view.note, hosts, terminalReady)
     }

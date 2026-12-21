@@ -445,7 +445,8 @@ internal fun HostImportSheet(step: HostImportStep, connected: List<SavedHost>, i
                 }
             }
         }
-        is HostImportStep.Preview -> ActionSheet(onDismiss = importer::close, title = stringResource(R.string.import_preview_title)) {
+        // Back from the plan goes to where the list came from, to pick another; nothing was applied.
+        is HostImportStep.Preview -> ActionSheet(onDismiss = importer::close, title = stringResource(R.string.import_preview_title), onBack = importer::open) {
             val result = step.plan.confirm(step.confirmed)
             val counts = step.plan.hosts.groupingBy { it.status }.eachCount()
             Column(Modifier.padding(horizontal = 16.dp).testTag(HOST_IMPORT_TAG), verticalArrangement = Arrangement.spacedBy(4.dp)) {
