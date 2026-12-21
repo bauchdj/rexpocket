@@ -146,6 +146,9 @@ internal fun SettingsSheet(
     /** The terminal screen's choices (Settings › Screen, and the key-by-key row on Keyboard). */
     screenPrefs: ScreenPrefs,
     onScreenPrefs: (ScreenPrefs) -> Unit,
+    /** Settings › General › Reopen the last tab on launch. */
+    reopenLastTab: Boolean,
+    onReopenLastTab: (Boolean) -> Unit,
     gestures: GestureSettings,
     onGestures: (GestureSettings) -> Unit,
     keyBarCtrlC: CtrlCKey,
@@ -671,6 +674,16 @@ internal fun SettingsSheet(
                                 onClick = { page = SettingsPage.Background },
                             )
                         }
+                    }
+                    Group {
+                        SheetItem(
+                            label = stringResource(R.string.reopen_last_tab),
+                            icon = R.drawable.ic_restart,
+                            detail = stringResource(if (reopenLastTab) R.string.filter_on else R.string.filter_off),
+                            supporting = stringResource(if (reopenLastTab) R.string.reopen_last_tab_on else R.string.reopen_last_tab_off),
+                            keepOpen = true,
+                            onClick = { onReopenLastTab(!reopenLastTab) },
+                        )
                     }
                     Group(stringResource(R.string.settings_group_backup)) {
                         SheetItem(

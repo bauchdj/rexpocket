@@ -1307,4 +1307,7 @@
     <string name="controls_reset_confirm_body">轻点、双击和长按恢复初始动作，使用手机自身的时长；语音输入和自动纠错关闭，全屏程序逐键接收，按键栏始终显示并在连接外接键盘时隐藏；C-c 轻点即发送。你的按键和胶囊保持不变：整理按键有自己的重置。</string>
     <string name="keybar_ctrl_c_tap_hint">每点一下都发送 C-c</string>
     <string name="keybar_ctrl_c_hold_hint">程序空闲时需长按，误触不会清掉输入</string>
+    <string name="reopen_last_tab">启动时打开上次的标签页</string>
+    <string name="reopen_last_tab_on">每次启动都回到你离开的终端</string>
+    <string name="reopen_last_tab_off">启动时打开主页；仅在系统于终端上关闭应用后才回到终端</string>
 </resources>

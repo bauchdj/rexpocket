@@ -131,7 +131,7 @@ class ForkBackupImportTest {
         assertEquals(SecurityPrefs(lock = true, lockAfterSeconds = 300, blockScreenshots = true), b.security)
         assertEquals(AlertPrefs(waiting = true, failed = false, done = true, messages = false, bells = true, vibrate = false, progress = true), b.notifications)
         assertEquals(true, b.backgroundMode)
-        assertEquals(HomePrefs("Activity", activityBySession = true, includeIdle = true, hostOrder = listOf("studio", "agents", "Desk mac")), b.home)
+        assertEquals(HomePrefs("Activity", activityBySession = true, includeIdle = true, hostOrder = listOf("studio", "agents", "Desk mac"), reopenLastTab = true), b.home)
         assertEquals(HostBackground(stay = true, always = true, muted = setOf("@3")), b.hostBackground["agents"])
         assertEquals(HostBackground(stay = false), b.hostBackground["Desk mac"])
 

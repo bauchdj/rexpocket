@@ -154,6 +154,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val autocorrect by model.autocorrect.collectAsState()
     val screenPrefs by model.screenPrefs.collectAsState()
     AppRotation(screenPrefs.rotation)
+    val reopenLastTab by model.reopenLastTab.collectAsState()
     val keyArrangement by model.keyArrangement.collectAsState()
     val keyBarCtrlC by model.keyBarCtrlC.collectAsState()
     val gestures by model.gestures.collectAsState()
@@ -710,6 +711,8 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 onAutocorrect = model::setAutocorrect,
                 screenPrefs = screenPrefs,
                 onScreenPrefs = model::setScreenPrefs,
+                reopenLastTab = reopenLastTab,
+                onReopenLastTab = model::setReopenLastTab,
                 onKeyBarCtrlC = model::setKeyBarCtrlC,
                 keyBarMode = keyBarMode,
                 onKeyBarMode = model::setKeyBarMode,

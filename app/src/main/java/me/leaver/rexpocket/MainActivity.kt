@@ -62,8 +62,9 @@ class MainActivity : ComponentActivity() {
         // own); a recreated activity has already acted on its intent.
         if (savedInstanceState == null) accept(intent)
         // The hosts start connecting now, not after the first frame or the app lock's prompt: the
-        // app itself is left out of the composition while locked. Once per view model.
-        model.restore()
+        // app itself is left out of the composition while locked. Once per view model. A saved
+        // instance means Android closed the app, not the person: its terminal comes back either way.
+        model.restore(recreated = savedInstanceState != null)
         // Block screenshots is FLAG_SECURE on the window: screenshots, screen recordings and the
         // picture in recent apps show nothing of the app. With the app lock on, recent apps get no
         // picture either (Android 13 and later). Followed as the settings change.

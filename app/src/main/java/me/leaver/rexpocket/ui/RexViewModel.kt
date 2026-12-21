@@ -466,6 +466,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Whether a keyboard on the desk hides the key bar. */
     val keyBarDeskHides = MutableStateFlow(store.keyBarDeskHides())
+    val reopenLastTab = MutableStateFlow(store.reopenLastTab())
     val voiceTyping = MutableStateFlow(store.voiceTyping())
     val autocorrect = MutableStateFlow(store.autocorrect())
 
@@ -581,6 +582,11 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeyBarDeskHides(on: Boolean) {
         keyBarDeskHides.value = on
         store.setKeyBarDeskHides(on)
+    }
+
+    fun setReopenLastTab(on: Boolean) {
+        reopenLastTab.value = on
+        store.setReopenLastTab(on)
     }
 
     fun setVoiceTyping(on: Boolean) {
@@ -914,6 +920,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         filter = homeFilter.value,
         activity = activityPrefs.value,
         background = background.value,
+        reopenLastTab = reopenLastTab.value,
         quickReplies = quickReplies.value.items,
         templates = launchTemplates.value,
         terminalFont = terminalFont.value.selected,
@@ -935,6 +942,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         w.fontScale?.let(::setFont)
         w.alertPrefs?.let(::setAlertPrefs)
         w.filter?.let(::setHomeFilter)
+        w.reopenLastTab?.let(::setReopenLastTab)
         if (w.activityBySession != null || w.activityIncludeIdle != null) {
             val now = activityPrefs.value
             setActivityPrefs(ActivityPrefs(w.activityBySession ?: now.bySession, w.activityIncludeIdle ?: now.includeIdle))
@@ -1347,8 +1355,12 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Connects the hosts that were connected, the one open last first, and reopens the terminal that was open. */
-    fun restore() {
+    /**
+     * Connects the hosts that were connected, the one open last first, and reopens the terminal that
+     * was open: on every launch with [reopenLastTab], else only when [recreated] (Android closed the
+     * app, not the person).
+     */
+    fun restore(recreated: Boolean = false) {
         if (restored) return
         restored = true
         connections.control.begin()
@@ -1361,7 +1373,7 @@ class RexViewModel(app: Application) : AndroidViewModel(app) {
         // An alert, a host link, a share or a user tap may already have selected a terminal, asked
         // for a dialog, or be waiting on its sheet, before this startup effect.
         if (_selectedHostId.value != null || openedFromLink || openedFromShare || !store.terminalWasOpen() ||
-            last == null || wanted.none { it.id == last.id }) return
+            !(reopenLastTab.value || recreated) || last == null || wanted.none { it.id == last.id }) return
         resumeTerminal(last)
     }
 

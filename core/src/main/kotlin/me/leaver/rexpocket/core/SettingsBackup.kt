@@ -197,8 +197,7 @@ object SettingsFormat {
                 if (v == null || v == JSONObject.NULL) null
                 else (v as? String)?.takeIf { it in HOME_FILTERS } ?: refuse(SettingsProblem.Kind.BadValue, "home.filter", v.toString())
             }
-            // Another build's Home keeps tabs reopening and folded hosts: checked, not restored.
-            if (bool(h, "reopenLastTab", "home") == true) homeFolds = true
+            // Another build's Home keeps folded hosts: checked, not restored.
             val folded = hostNames("folded", h)?.toSet()
             val unfolded = hostNames("unfolded", h)?.toSet()
             if (!folded.isNullOrEmpty() || !unfolded.isNullOrEmpty()) homeFolds = true
@@ -207,6 +206,7 @@ object SettingsFormat {
                 activityBySession = bool(h, "activityBySession", "home"),
                 includeIdle = bool(h, "includeIdle", "home"),
                 hostOrder = hostNames("hostOrder", h),
+                reopenLastTab = bool(h, "reopenLastTab", "home"),
             )
         }
         val quickReplies = root.opt("quickReplies").let { v ->
@@ -517,6 +517,7 @@ object SettingsFormat {
             h.filter?.let { home.put("filter", it) }
             h.activityBySession?.let { home.put("activityBySession", it) }
             h.includeIdle?.let { home.put("includeIdle", it) }
+            h.reopenLastTab?.let { home.put("reopenLastTab", it) }
             h.hostOrder?.let { order -> home.put("hostOrder", JSONArray(order.filter { it in written })) }
             root.put("home", home)
         }
@@ -614,6 +615,8 @@ data class HomePrefs(
     /** The Activity view's Include idle. */
     val includeIdle: Boolean? = null,
     val hostOrder: List<String>? = null,
+    /** Settings › General's Reopen the last tab on launch. */
+    val reopenLastTab: Boolean? = null,
 )
 
 /**
@@ -763,6 +766,7 @@ data class CurrentSettings(
     val homeFilter: String = "All",
     val activityBySession: Boolean = false,
     val includeIdle: Boolean = false,
+    val reopenLastTab: Boolean = true,
     /** The phone's hosts, in its order. */
     val hosts: List<KnownHost> = emptyList(),
     val hostBackground: Map<String, HostBackground> = emptyMap(),
@@ -787,7 +791,7 @@ data class CurrentSettings(
 enum class SettingKey {
     Theme, TerminalColors, TextSize, TerminalFontScale, TerminalFont,
     AlertWaiting, AlertFailed, AlertDone, AlertMessages, AlertBells, AlertVibrate, AlertProgress,
-    BackgroundMode, HomeFilter, ActivityBySession, IncludeIdle, HostOrder, HostBackground, QuickReplies,
+    BackgroundMode, HomeFilter, ActivityBySession, IncludeIdle, ReopenLastTab, HostOrder, HostBackground, QuickReplies,
 
     /** One tailnet account's choices: [SettingChange.host] names the account, old and new are [TailnetPolicy] (old null for a new account). */
     TailnetChoices,
@@ -853,6 +857,7 @@ fun settingChanges(backup: SettingsBackup, current: CurrentSettings, plan: Impor
         change(SettingKey.HomeFilter, current.homeFilter, h.filter)
         change(SettingKey.ActivityBySession, current.activityBySession, h.activityBySession)
         change(SettingKey.IncludeIdle, current.includeIdle, h.includeIdle)
+        change(SettingKey.ReopenLastTab, current.reopenLastTab, h.reopenLastTab)
     }
     backup.tailnets?.forEach { t ->
         val now = current.tailnets.firstOrNull { it.sameAccount(t) }

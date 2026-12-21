@@ -1340,4 +1340,7 @@
     <string name="controls_reset_confirm_body">Tap, double tap and long press go back to what they do at first, with the phone\'s own times; Voice typing and Autocorrect are off, full-screen programs get keys, the key bar is always there and hides with a desk keyboard; C-c sends on a tap. Your keys and pills stay: Arrange keys has its own Reset.</string>
     <string name="keybar_ctrl_c_tap_hint">Every tap sends C-c</string>
     <string name="keybar_ctrl_c_hold_hint">While nothing runs it must be held, so a stray tap cannot wipe a prompt</string>
+    <string name="reopen_last_tab">Reopen the last tab on launch</string>
+    <string name="reopen_last_tab_on">Every launch goes back to the terminal you left</string>
+    <string name="reopen_last_tab_off">Launches open the home; the terminal comes back only when Android closed the app on it</string>
 </resources>
