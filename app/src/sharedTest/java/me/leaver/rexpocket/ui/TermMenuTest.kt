@@ -27,12 +27,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The terminal's ⋮ menu as the person reads it, top to bottom: the pane's rows (split, Find,
- * rename, Insert path, and Close pane once the tab has another), what it shows (copy, share), the
- * tab's (new, rename, text size, mute, close) and Full screen. What the key bar carries is not
- * repeated while the bar is on screen; without it the palette, Paste and Send a file follow. Which
- * rows show follows the screen - a pane on screen, how many panes the tab has, the key bar, an
- * upload - and not who holds the pane: Release and Take over are the palette's and the chip's.
+ * The terminal's ⋮ menu as the person reads it, top to bottom: the command palette, Find and the
+ * shortcuts, then the key bar's keys that act on the phone (Paste, Send a file, Insert path, the
+ * keyboard, Full screen, Compose input) whatever the bar shows, then the pane's rows (split,
+ * rename, and Close pane once the tab has another), what it shows (copy, share) and the tab's
+ * (new, rename, text size, mute, close). Which rows show follows the screen - a pane on screen, how
+ * many panes the tab has, an upload - and not the key bar or who holds the pane: Release and Take
+ * over are the palette's and the chip's.
  */
 @RunWith(AndroidJUnit4::class)
 class TermMenuTest {
@@ -70,21 +71,30 @@ class TermMenuTest {
 
     /**
      * The lines as they read, the size row as its caption alone. Reset, which sits on the size row's
-     * line, is left out: [resetLine] has it.
+     * line, is left out: [resetLine] has it. The keyboard row says Show or Hide as the screen
+     * keyboard is, which is the device's to say, so it reads as Show.
      */
     private fun texts(lines: List<SheetLine>) = lines
         .filter { it.text != string(R.string.text_size_reset) }
         .map { if (it.text.startsWith(sizeCaption)) sizeCaption else it.text }
+        .map { if (it == string(R.string.menu_hide_keyboard)) string(R.string.menu_show_keyboard) else it }
 
     private fun resetLine(lines: List<SheetLine>) = lines.single { it.text == string(R.string.text_size_reset) }
 
-    /** The rows of a pane alone in its tab, with the key bar on screen. */
+    /** The rows of a pane alone in its tab, the key bar on screen or not. */
     private fun onePane() = listOf(
+        string(R.string.command_palette),
+        string(R.string.find_title),
+        string(R.string.shortcuts_title),
+        string(R.string.key_paste),
+        string(R.string.upload_attach),
+        string(R.string.insert_path),
+        string(R.string.menu_show_keyboard),
+        string(R.string.action_full_screen),
+        string(R.string.compose_toggle),
         string(R.string.menu_split_right),
         string(R.string.menu_split_below),
-        string(R.string.find_title),
         string(R.string.menu_rename_pane),
-        string(R.string.insert_path),
         string(R.string.menu_copy_output),
         string(R.string.menu_share_output),
         string(R.string.menu_new_tab),
@@ -94,12 +104,7 @@ class TermMenuTest {
         sizeCaption,
         string(R.string.menu_mute_tab),
         string(R.string.menu_close_tab),
-        string(R.string.action_full_screen),
     )
-
-    /** What the key bar's own keys leave to the menu once the bar is gone: the palette, Paste and Send a file. */
-    private fun withoutKeyBar(rows: List<String>) =
-        rows + listOf(string(R.string.command_palette), string(R.string.key_paste), string(R.string.upload_attach))
 
     @Test
     fun aPaneAloneInItsTabHasNoClosePaneSinceItWouldCloseTheTab() {
@@ -113,7 +118,7 @@ class TermMenuTest {
     fun aSplitTabAddsClosePaneToThePaneRowsHeldByThePhoneOrNot() {
         val tab = tabOf(testPane("left"), testPane("right"))
         val expected = onePane().toMutableList()
-        expected.add(expected.indexOf(string(R.string.insert_path)) + 1, string(R.string.menu_close_pane))
+        expected.add(expected.indexOf(string(R.string.menu_rename_pane)) + 1, string(R.string.menu_close_pane))
         var state by mutableStateOf(liveState(tab))
         val model = termModel()
         compose.setContent { TermOnModel(model, state) }
@@ -128,6 +133,19 @@ class TermMenuTest {
     }
 
     @Test
+    fun theMenuOffersThePaletteFirstWhileTheKeyBarIsOnScreen() {
+        // The bar carries its own palette key, and the menu still opens with it: a bar arranged
+        // without that key, or gone a moment later, must not take the palette with it.
+        compose.setContent { TermOnModel(termModel(), liveState(), onAct = { acts += it }) }
+        compose.waitForIdle()
+        assertTrue("the key bar is on screen", compose.onAllNodes(hasTestTag(KEY_PILL_TAG)).fetchSemanticsNodes().isNotEmpty())
+        openMenu()
+        val lines = texts(compose.sheetLines())
+        assertEquals(string(R.string.command_palette), lines.first())
+        assertEquals(onePane(), lines)
+    }
+
+    @Test
     fun aRowReachesTheSession() {
         open(liveState())
         compose.onNode(hasText(string(R.string.menu_new_tab)) and hasAnyAncestor(hasTestTag(ACTION_SHEET_TAG))).performClick()
@@ -136,34 +154,33 @@ class TermMenuTest {
     }
 
     @Test
-    fun aClosedPaneLeavesOnlyWhatNeedsNoPaneAndTheRowsOfTheKeyBarGoneWithIt() {
+    fun aClosedPaneLeavesOnlyWhatNeedsNoPane() {
         val state = liveState().copy(closed = ClosedPane(TEST_SESSION, "block:gone", tabClosed = false))
         assertEquals(
             listOf(
+                string(R.string.command_palette),
+                string(R.string.shortcuts_title),
+                // Paste, Send a file and the keyboard go with the pane: there is nothing to type into.
+                string(R.string.action_full_screen),
                 string(R.string.menu_split_right),
                 string(R.string.menu_split_below),
-                string(R.string.action_full_screen),
-                // The key bar goes with the pane, so its palette and Paste come to the menu. Send a
-                // file does not: there is nothing to send it to.
-                string(R.string.command_palette),
-                string(R.string.key_paste),
             ),
             texts(open(state)),
         )
     }
 
     @Test
-    fun withTheKeyBarGoneTheMenuCarriesItsPaletteAndPasteAndSendAFile() {
+    fun withTheKeyBarGoneTheMenuIsTheSame() {
         // The key bar is off while the phone has a keyboard on the desk, as the emulator reports.
         assumeTrue("the phone has no desk keyboard", deskKeyboard())
         val lines = open(liveState(), termModel(deskHides = true))
-        assertEquals(withoutKeyBar(onePane()), texts(lines))
+        assertTrue("the key bar is gone", compose.onAllNodes(hasTestTag(KEY_PILL_TAG)).fetchSemanticsNodes().isEmpty())
+        assertEquals(onePane(), texts(lines))
     }
 
     @Test
     fun sendAFileLeavesTheMenuWhileAFileIsOnItsWayAndComesBackAfter() {
-        assumeTrue("the phone has no desk keyboard", deskKeyboard())
-        val model = termModel(deskHides = true)
+        val model = termModel()
         var upload by mutableStateOf<UploadStatus?>(null)
         compose.setContent { TermOnModel(model, liveState(), upload = upload) }
         compose.waitForIdle()
