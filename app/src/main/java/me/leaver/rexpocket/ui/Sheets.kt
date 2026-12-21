@@ -1,5 +1,6 @@
 package me.leaver.rexpocket.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -137,10 +139,20 @@ internal const val ACTION_SHEET_TAG = "action-sheet"
 /**
  * A bottom sheet in the app's colours: rows grouped on cards over the dark background, the same
  * look as the host and session lists.
+ *
+ * Back goes up one step: to the sheet's previous page while [onBack] is given (a sheet with pages
+ * passes it while one is open), else the sheet closes. The sheet is a window of its own, so Back
+ * reaches only handlers composed inside it: one under the screen that opened the sheet never hears
+ * it, and the sheet's own dismiss on Back would close every page at once.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: @Composable SheetScope.() -> Unit) {
+internal fun ActionSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    onBack: (() -> Unit)? = null,
+    content: @Composable SheetScope.() -> Unit,
+) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val rows = SheetScope { action ->
@@ -159,7 +171,10 @@ internal fun ActionSheet(onDismiss: () -> Unit, title: String? = null, content: 
         dragHandle = {
             Box(Modifier.padding(top = 10.dp, bottom = 4.dp).size(width = 36.dp, height = 5.dp).clip(CircleShape).background(Colors.line))
         },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     ) { AppTextScale {
+        // Composed first, so a handler of the content's (a page's own, Help's spotlight) is asked first.
+        BackHandler { onBack?.invoke() ?: rows.close {} }
         // A modal sheet owns a window with its own status and navigation bar icons.
         SystemBarAppearance(Colors.isDark)
         // A sheet is a window of its own: Help's spotlight for a control in it is drawn here.

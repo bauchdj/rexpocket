@@ -176,6 +176,16 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
         settingsOnQuickReplies = false
         settingsOpen = true
     }
+    // The page Settings is on, and the one to come back to: a row that opens a screen of its own
+    // (Add host, Diagnostics, the tailnet's pages, import, backup) puts Settings away for it, and
+    // once that screen is gone, by Back or by its own close, Settings is back on the page it left.
+    var settingsPage by remember { mutableStateOf(SettingsPage.Root) }
+    var backToSettings by remember { mutableStateOf<SettingsPage?>(null) }
+    val leaveSettingsFor = { open: () -> Unit ->
+        backToSettings = settingsPage
+        settingsOpen = false
+        open()
+    }
     var creatingHost by remember { mutableStateOf(false) }
     var tailnetDetails by remember { mutableStateOf(false) }
     var confirmTailnetOff by remember { mutableStateOf(false) }
@@ -211,6 +221,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     LaunchedEffect(hostLink) {
         val link = hostLink ?: return@LaunchedEffect
         settingsOpen = false
+        backToSettings = null
         model.hostImport.close()
         model.settingsBackup.close()
         editingHost = null
@@ -222,6 +233,21 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val backupStep by model.settingsBackup.step.collectAsState()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
+    val awayFromSettings = creatingHost || editingHost != null || tailscaleOpen || tailnetDetails || diagnosticsOpen ||
+        hostImportStep != null || backupStep != null
+    LaunchedEffect(awayFromSettings, settingsOpen) {
+        val page = backToSettings ?: return@LaunchedEffect
+        // Import and backup are read where they are now: the collected steps above come a frame late.
+        val flowOpen = model.hostImport.step.value != null || model.settingsBackup.step.value != null
+        if (settingsOpen) {
+            backToSettings = null
+        } else if (!awayFromSettings && !flowOpen) {
+            backToSettings = null
+            settingsStart = page
+            settingsOnQuickReplies = false
+            settingsOpen = true
+        }
+    }
     var reportPreview by remember { mutableStateOf<String?>(null) }
     var batteryUnrestricted by remember { mutableStateOf(Alerts.batteryUnrestricted(context)) }
     var androidStop by remember { mutableStateOf(Alerts.androidStop(context)) }
@@ -289,6 +315,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
             settingsOnQuickReplies = false
         }
         settingsOpen = page != null
+        backToSettings = null
     }
     val accountOps = TailnetAccountOps(
         switch = model::switchTailnetAccount,
@@ -631,33 +658,16 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 initialPage = settingsStart,
                 hosts = hosts,
                 hostStates = hostStates,
-                onAddHost = {
-                    settingsOpen = false
-                    creatingHost = true
-                },
-                onImportHosts = {
-                    settingsOpen = false
-                    model.hostImport.open()
-                },
-                onBackup = {
-                    settingsOpen = false
-                    model.settingsBackup.open()
-                },
-                onEditHost = { host ->
-                    settingsOpen = false
-                    editingHost = host
-                },
+                onAddHost = { leaveSettingsFor { creatingHost = true } },
+                onImportHosts = { leaveSettingsFor { model.hostImport.open() } },
+                onBackup = { leaveSettingsFor { model.settingsBackup.open() } },
+                onEditHost = { host -> leaveSettingsFor { editingHost = host } },
                 tailscale = tailscale,
                 tailnetStage = tailnetStage,
                 onDismiss = { settingsOpen = false },
-                onTailscale = {
-                    settingsOpen = false
-                    tailscaleOpen = true
-                },
-                onTailnetDetails = {
-                    settingsOpen = false
-                    tailnetDetails = true
-                },
+                onPage = { settingsPage = it },
+                onTailscale = { leaveSettingsFor { tailscaleOpen = true } },
+                onTailnetDetails = { leaveSettingsFor { tailnetDetails = true } },
                 alerts = alerts,
                 onAlerts = toggleAlerts,
                 alertOnFinished = alertOnFinished,
@@ -699,10 +709,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
                 clipboardReadPolicy = clipboardReadPolicy,
                 onClipboardReadPolicy = model::setClipboardReadPolicy,
                 recording = recording,
-                onDiagnostics = {
-                    settingsOpen = false
-                    diagnosticsOpen = true
-                },
+                onDiagnostics = { leaveSettingsFor { diagnosticsOpen = true } },
                 update = update,
                 onUpdate = { updateTapped(update) },
                 channel = updateChannel,

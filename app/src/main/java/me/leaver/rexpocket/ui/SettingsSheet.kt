@@ -2,7 +2,6 @@ package me.leaver.rexpocket.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,9 +171,12 @@ internal fun SettingsSheet(
     onNotificationsShown: () -> Unit,
     /** The page to open on: the first, unless Help is taking the person to a control on another. */
     initialPage: SettingsPage = SettingsPage.Root,
+    /** The page shown, each time it changes: where Settings comes back to after a screen it opened. */
+    onPage: (SettingsPage) -> Unit = {},
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(if (startOnQuickReplies) SettingsPage.QuickReplies else initialPage) }
+    SideEffect { onPage(page) }
     var search by remember { mutableStateOf("") }
     // Help took the person to a page of Settings while it was open.
     GuideOpens(ALL_GUIDE_PLACES) { asked ->
@@ -223,16 +226,18 @@ internal fun SettingsSheet(
     }
 
     // Back goes up a level: an open editor to its list, the list to Terminal, Terminal controls to
-    // Keyboard (it opens from there), a page to the root.
+    // Keyboard (it opens from there), a page to the root, a search to the plain root; from there
+    // it closes Settings. The sheet hears Back itself (ActionSheet), so this is its onBack.
     fun goBack() {
         when {
             page == SettingsPage.QuickReplies && replyEditing != null -> replyEditing = null
             page == SettingsPage.QuickReplies -> page = SettingsPage.Terminal
             page == SettingsPage.Controls -> page = SettingsPage.Keyboard
-            else -> page = SettingsPage.Root
+            page != SettingsPage.Root -> page = SettingsPage.Root
+            else -> search = ""
         }
     }
-    BackHandler(enabled = page != SettingsPage.Root, onBack = ::goBack)
+    val back = if (page != SettingsPage.Root || search.isNotEmpty()) ::goBack else null
 
     val builtIn = tailscale.mode == TailscaleMode.BuiltIn
     val tailscaleDetail = when {
@@ -262,7 +267,7 @@ internal fun SettingsSheet(
         SettingsPage.QuickReplies -> stringResource(R.string.quick_replies_title)
     }
 
-    ActionSheet(onDismiss = onDismiss) {
+    ActionSheet(onDismiss = onDismiss, onBack = back) {
         // Header row with back arrow (subpages), centered title, and circular close button
         Box(
             Modifier
