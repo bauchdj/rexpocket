@@ -702,9 +702,9 @@
     <string name="notifications_group_channels">Sound and vibration</string>
     <string name="notifications_channel_off">Off in Android</string>
     <string name="notifications_reset">Reset to defaults</string>
-    <string name="notifications_reset_body">The kinds of alert and Vibrate</string>
+    <string name="notifications_reset_body">The kinds of alert, Vibrate and Progress bars</string>
     <string name="notifications_reset_title">Reset notifications?</string>
-    <string name="notifications_reset_confirm_body">Blocked, failed, done and messages alert again, bells do not, and a bell on screen vibrates. Background mode and each host\'s choices stay as they are.</string>
+    <string name="notifications_reset_confirm_body">Blocked, failed, done and messages alert again, bells do not, a bell on screen vibrates, and progress bars are off. Background mode and each host\'s choices stay as they are.</string>
     <string name="notifications_reset_confirm">Reset</string>
     <string name="bg_fix">Fix</string>
     <string name="bg_group_checks">Let it run in the background</string>

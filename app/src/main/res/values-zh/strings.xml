@@ -671,9 +671,9 @@
     <string name="notifications_group_channels">声音和振动</string>
     <string name="notifications_channel_off">已在 Android 中关闭</string>
     <string name="notifications_reset">恢复默认设置</string>
-    <string name="notifications_reset_body">提醒类型和振动</string>
+    <string name="notifications_reset_body">提醒类型、振动和进度条</string>
     <string name="notifications_reset_title">重置通知？</string>
-    <string name="notifications_reset_confirm_body">受阻、失败、完成和消息会再次提醒，响铃不提醒，屏幕上的响铃会振动。后台模式以及每台主机的设置保持不变。</string>
+    <string name="notifications_reset_confirm_body">受阻、失败、完成和消息会再次提醒，响铃不提醒，屏幕上的响铃会振动，进度条关闭。后台模式以及每台主机的设置保持不变。</string>
     <string name="notifications_reset_confirm">重置</string>
     <string name="bg_fix">修复</string>
     <string name="bg_group_checks">允许在后台运行</string>
