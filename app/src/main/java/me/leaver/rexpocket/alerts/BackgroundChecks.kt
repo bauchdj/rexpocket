@@ -19,6 +19,11 @@ data class BackgroundChecks(
     val restricted: Boolean,
     /** Data Saver keeps the app off mobile data in the background. */
     val dataSaver: Boolean,
+    /**
+     * The background-mode notification can show: notifications allowed and its channel not switched
+     * off. When it cannot, background mode still runs, with its notification and buttons hidden.
+     */
+    val watch: Boolean = notifications,
 ) {
     companion object {
         fun read(context: Context): BackgroundChecks {
@@ -28,6 +33,7 @@ data class BackgroundChecks(
                 notifications = Alerts.allowed(context),
                 restricted = activity?.isBackgroundRestricted == true,
                 dataSaver = connectivity?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED,
+                watch = !Alerts.watchHidden(context),
             )
         }
 
