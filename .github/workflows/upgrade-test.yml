@@ -88,7 +88,8 @@ jobs:
           # The one signed artifact the jobs below install; promote.yml publishes only this one.
           APK_ARTIFACT=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$APK_RUN/artifacts?name=rexpocket-apks" \
             --jq '[.artifacts[] | select(.expired | not) | .id] | if length == 1 then .[0] else empty end')
-          [ -n "$APK_ARTIFACT" ] || { echo "::error::run $APK_RUN has no single rexpocket-apks artifact (kept 3 days)"; exit 1; }
+          # A re-run of android-apk leaves one per attempt under the same name: refused, not guessed.
+          [ -n "$APK_ARTIFACT" ] || { echo "::error::run $APK_RUN has no single rexpocket-apks artifact: none left (kept 3 days), or one per attempt of a re-run (dispatch android-apk again)"; exit 1; }
           { echo "old_tag=$OLD_TAG"; echo "new_sha=$NEW_SHA"; echo "apk_artifact=$APK_ARTIFACT"; } >> "$GITHUB_OUTPUT"
           mkdir -p record
           jq -n --arg apk_run "$APK_RUN" --arg apk_artifact "$APK_ARTIFACT" --arg old_tag "$OLD_TAG" --arg new_sha "$NEW_SHA" \
