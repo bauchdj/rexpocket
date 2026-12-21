@@ -1305,4 +1305,6 @@
     <string name="controls_reset_body">手势及其时长、语音输入、自动纠错、逐键发送、按键栏、外接键盘和 C-c 键</string>
     <string name="controls_reset_title">重置键盘和操作？</string>
     <string name="controls_reset_confirm_body">轻点、双击和长按恢复初始动作，使用手机自身的时长；语音输入和自动纠错关闭，全屏程序逐键接收，按键栏始终显示并在连接外接键盘时隐藏；C-c 轻点即发送。你的按键和胶囊保持不变：整理按键有自己的重置。</string>
+    <string name="keybar_ctrl_c_tap_hint">每点一下都发送 C-c</string>
+    <string name="keybar_ctrl_c_hold_hint">程序空闲时需长按，误触不会清掉输入</string>
 </resources>

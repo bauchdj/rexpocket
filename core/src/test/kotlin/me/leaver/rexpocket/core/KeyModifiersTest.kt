@@ -221,13 +221,10 @@ class KeyModifiersTest {
     }
 
     @Test
-    fun ctrlCKeyStepsThroughItsChoicesAndDefaultsToATap() {
+    fun ctrlCKeyReadsItsChoicesAndDefaultsToATap() {
         assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref(null))
         assertEquals(CtrlCKey.Tap, CtrlCKey.fromPref("nonsense"))
         for (choice in CtrlCKey.entries) assertEquals(choice, CtrlCKey.fromPref(choice.pref))
-        assertEquals(CtrlCKey.Hold, CtrlCKey.Tap.next())
-        assertEquals(CtrlCKey.Tap, CtrlCKey.Hold.next())
-        assertEquals("an older version's hidden reads as a tap", CtrlCKey.Tap, CtrlCKey.Hidden.next())
     }
 
     @Test

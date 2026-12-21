@@ -171,9 +171,6 @@ const val META_CTRL_ON = 0x1000
 enum class CtrlCKey(val pref: String) {
     Tap("tap"), Hold("hold"), Hidden("hidden");
 
-    /** The next choice the settings row steps to: a tap, then a hold. */
-    fun next(): CtrlCKey = if (this == Tap) Hold else Tap
-
     /** True when a plain tap sends C-c; otherwise the tap only says to hold it (or the key is hidden). */
     fun tapSends(busy: Boolean): Boolean = when (this) {
         Tap -> true

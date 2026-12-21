@@ -191,9 +191,9 @@ class TerminalControlsTest {
         assertEquals(false, HostStore(app).keyBarDeskHides())
         assertEquals("the mode stays", KeyBarMode.Never, HostStore(app).keyBarMode())
 
-        // The C-c key row cycles: a tap sends it, and a hold sends it unless the program is busy.
+        // The C-c key row is a choice: a tap sends it, or a hold sends it unless the program is busy.
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_tap))
-        tapRow(R.string.keybar_ctrl_c)
+        pick(R.string.keybar_ctrl_c, R.string.keybar_ctrl_c_hold)
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_hold))
         assertEquals(CtrlCKey.Hold, model.keyBarCtrlC.value)
         assertEquals(CtrlCKey.Hold, HostStore(app).keyBarCtrlC())
@@ -205,7 +205,7 @@ class TerminalControlsTest {
         assertRowSays(R.string.keybar_title, string(R.string.keybar_never))
         assertRowSays(R.string.keybar_desk_hides, string(R.string.filter_off))
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_hold))
-        tapRow(R.string.keybar_ctrl_c)
+        pick(R.string.keybar_ctrl_c, R.string.keybar_ctrl_c_tap)
         assertRowSays(R.string.keybar_ctrl_c, string(R.string.keybar_ctrl_c_tap))
         assertEquals(CtrlCKey.Tap, HostStore(app).keyBarCtrlC())
     }
