@@ -240,6 +240,20 @@ nb_dump() { # the peers as the log may show them: no keys in there, only names, 
 }
 
 # ================================================================================================
+if [ -n "$REX_SESSION" ]; then
+	# The key bar's default is checked as on a phone: a keyboard on the desk takes the bar away by
+	# design (Hide with a desk keyboard). phone-keyboard.sh made the AVD one; the configuration
+	# reads keyboard/keysHidden/hardKeysHidden, "-keyb/v/h" for none, "qwerty/v/v" for one.
+	echo "== the emulator is a phone: no keyboard on the desk"
+	desk=$(ash dumpsys activity | grep -m1 -oE '(qwerty|12key|-keyb|\?keyb)/[vh?]/[vh?]')
+	echo "configuration keyboard: $desk"
+	case $desk in
+	qwerty/?/v | 12key/?/v)
+		ash dumpsys input | grep -B1 ALPHAKEY
+		fail "the emulator reports a keyboard on the desk ($desk): the key bar's phone default cannot be seen"
+		;;
+	esac
+fi
 adb uninstall $PKG >/dev/null 2>&1
 echo "== install old"
 adb install "$OLD" || fail "the old APK did not install"
