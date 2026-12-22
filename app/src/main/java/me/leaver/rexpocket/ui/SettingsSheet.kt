@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -187,9 +188,10 @@ internal fun SettingsSheet(
     onPage: (SettingsPage) -> Unit = {},
 ) {
     val context = LocalContext.current
-    var page by remember { mutableStateOf(if (startOnQuickReplies) SettingsPage.QuickReplies else initialPage) }
+    // The page and the search survive a recreation with Settings itself (RexApp keeps it open).
+    var page by rememberSaveable { mutableStateOf(if (startOnQuickReplies) SettingsPage.QuickReplies else initialPage) }
     SideEffect { onPage(page) }
-    var search by remember { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf("") }
     // Help took the person to a page of Settings while it was open.
     GuideOpens(ALL_GUIDE_PLACES) { asked ->
         asked.place.settingsPage()?.let {
