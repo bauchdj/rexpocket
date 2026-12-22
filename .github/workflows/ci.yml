@@ -63,6 +63,9 @@ jobs:
       - name: Check upgrade UI dialog handling
         run: bash tools/ci/upgrade/ui-test.sh
 
+      - name: Check that a crash check counts only RexPocket's crashes
+        run: bash tools/ci/app-crashes-test.sh
+
       - name: Run unit tests, lint and build debug APK
         run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
 
