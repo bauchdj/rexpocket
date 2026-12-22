@@ -291,6 +291,7 @@ class RexClient(
                         reconnectToken = client?.optNullableString("reconnect_token"),
                         resumed = client?.optBoolean("resumed") ?: false,
                         apiRevision = obj.optInt("api_revision"),
+                        apiServerRevision = obj.optInt("api_server_revision"),
                         maxMessageBytes = obj.optJSONObject("limits")?.optInt("max_message_bytes")?.takeIf { it > 0 } ?: MIN_MESSAGE_BYTES,
                     )
                     welcome = w

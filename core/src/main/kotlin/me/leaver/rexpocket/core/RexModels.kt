@@ -53,7 +53,10 @@ data class Welcome(
     val clientId: String,
     val reconnectToken: String?,
     val resumed: Boolean,
+    /** The revision Rex holds this connection to: the one the client asked for, at most the server's. */
     val apiRevision: Int,
+    /** The server's own revision (`api_server_revision`; 0 from a Rex that does not say). */
+    val apiServerRevision: Int,
     val maxMessageBytes: Int,
 )
 

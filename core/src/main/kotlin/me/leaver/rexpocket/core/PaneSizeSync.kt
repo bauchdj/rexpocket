@@ -124,3 +124,23 @@ internal class PaneSizeSync(initial: TermSize = TermSize(80, 24, 8, 16)) {
  * (429), which the same call sent again gets again. A 5xx, or no answer, may pass.
  */
 internal val RexCallException.refusedForGood: Boolean get() = status in 400..499 && status != 408 && status != 429
+
+internal const val TERMINAL_RESIZE = "com.superlogical.terminal.resize"
+
+/**
+ * The newest Rex whose panes are all terminals: 1.0.1, the stable release. Up to it the phone sizes
+ * every pane with [TERMINAL_RESIZE], as it always has.
+ */
+internal const val TERMINAL_PANES_API_REVISION = 31
+
+/**
+ * The method that sizes a pane: the `resize` of the program that made its block. Rex 1.1.0 (API
+ * revision 64) takes a block's methods only under its creator's name (`creator_name` in the view)
+ * and refuses [TERMINAL_RESIZE] for a Viewer (`com.superlogical.viewer`) or a File browser
+ * (`com.superlogical.fs`) with 409 `conflict`; `com.superlogical.viewer.resize` and
+ * `com.superlogical.fs.resize` take the terminal's arguments. A Rex up to
+ * [TERMINAL_PANES_API_REVISION] ([serverRevision] is its welcome's `api_server_revision`), and a
+ * block that names no creator, keep [TERMINAL_RESIZE].
+ */
+internal fun resizeMethod(serverRevision: Int, creator: String?): String =
+    if (serverRevision <= TERMINAL_PANES_API_REVISION || creator.isNullOrBlank()) TERMINAL_RESIZE else "$creator.resize"

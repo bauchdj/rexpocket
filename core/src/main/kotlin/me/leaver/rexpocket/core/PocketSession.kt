@@ -2489,8 +2489,11 @@ class PocketSession(
                 trace("pane $blockId: Rex refused the size ${size.cols}x${size.rows} (${e.status} ${e.code}: ${e.message}); sent again on a new size")
             },
             sendResize = { size ->
+                // Sized by the program that made the block: a Viewer or a File browser on Rex 1.1.0
+                // refuses the terminal's resize. Read on each call: a reconnect can reach a newer Rex.
+                val creator = _state.value.view?.allBlocks()?.firstOrNull { it.id == blockId }?.creator
                 rpc(
-                    "com.superlogical.terminal.resize",
+                    resizeMethod(liveClient().welcome?.apiServerRevision ?: 0, creator),
                     JSONObject().put("session_id", sid).put("block_id", blockId).put(
                         "args",
                         JSONObject()
