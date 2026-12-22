@@ -1,12 +1,11 @@
 # What the phone receives from Rex 0.1.0-preview.22 (api revision 19; the phone speaks 7) in
 # RexShapeTest's script. Recorded with REX_RECORD_SHAPES=1 against that Rex.
+# The orders Rex does not promise are taken out (RexShapeTest.unpromised).
 ## phone hello
 welcome {api_revision:num,api_server_revision:num,client:{id:<client>,reconnect_token:str},limits:{max_message_bytes:num},protocol:"rex.control.v1",type:str}
 ## phone bootstrap, nothing on the server
 response session.bootstrap {attach_all:{sessions:[]},client_id:<client>,selected_session:null}
 ## desk puts a host, the phone lists the hosts, the desk removes it
-event hosts_changed {hash:str}
-event hosts_changed {hash:str}
 response hosts.list {hash:str,hosts:[{added_from:str,endpoints:[str],id:str,label:str,updated_at:<time>}]}
 ## desk creates a session with one tab
 event session_created {session:{label:str,session_id:<session>}}
@@ -28,15 +27,15 @@ event session_view_changed {revision:num}
 event window_created {label:str,window_id:<window>}
 response session.new_window {block_ids:[<block>],revision:num,window_id:<window>}
 ## phone closes that tab, still not attached
-event block_closed {block_id:<block>}
 event session_view_changed {revision:num}
 event window_closed {window_id:<window>}
 response session.close_window {revision:num}
-## phone ends a session it has not attached
 event block_closed {block_id:<block>}
+## phone ends a session it has not attached
 event session_destroyed {session_id:<session>}
 event session_view_changed {revision:num}
 response session.destroy {}
+event block_closed {block_id:<block>}
 ## desk makes a second session with two tabs
 event session_created {session:{label:str,session_id:<session>}}
 ## phone moves a session it has not attached, first and then last
@@ -102,8 +101,8 @@ event block_event program_status_removed {ids:[""|"build/test"],reason:"clear"}
 ## desk closes the tab whose stream the phone has open
 event window_closed {window_id:<window>}
 event session_view_changed {revision:num}
-event block_closed {block_id:<block>}
 stream closed 4000 "block closed"
+event block_closed {block_id:<block>}
 ## phone calls on the pane and tab that are gone
 response block.close error not_found 404 "block not found: <block>"
 response com.superlogical.terminal.write error not_found 404 "block not found: <block>"
@@ -148,8 +147,8 @@ event block_event program_status_changed {id:"",reason:"report",record:{msg:str,
 response com.superlogical.terminal.write {bytes_written:num}
 event block_event program_status_removed {ids:[""],reason:"child_exited"}
 event block_event child_exited {error:"exit status 3",exit_code:num}
-event block_closed {block_id:<block>}
 event session_view_changed {revision:num}
+event block_closed {block_id:<block>}
 ## desk makes another tab
 event block_created {block_id:<block>}
 event block_owner_changed {block_id:<block>,owner:<client>,reason:"create"}
@@ -158,14 +157,14 @@ event session_view_changed {revision:num}
 ## the program in a tab of one pane exits with 0
 response com.superlogical.terminal.write {bytes_written:num}
 event block_event child_exited {exit_code:num}
-event block_closed {block_id:<block>}
 event window_closed {window_id:<window>}
 event session_view_changed {revision:num}
-## desk closes the last pane of the last tab
 event block_closed {block_id:<block>}
+## desk closes the last pane of the last tab
 event window_closed {window_id:<window>}
 event active_window_changed {}
 event session_view_changed {revision:num}
+event block_closed {block_id:<block>}
 ## phone views the session with no tabs
 response session.view {label:str,revision:num,session_id:<session>}
 ## phone bootstraps again, with a session there
@@ -186,9 +185,12 @@ stream closed 1001 "data provider canceled"
 desk: event block_owner_changed {block_id:<block>,previous:<client>,reason:"disconnect"}
 desk: event session_view_changed {revision:num}
 ## desk destroys the sessions
-desk: event block_closed {block_id:<block>}
 desk: event session_destroyed {session_id:<session>}
 desk: event session_destroyed {session_id:<session>}
 desk: event session_view_changed {revision:num}
 desk: response session.destroy {}
 desk: response session.destroy {}
+desk: event block_closed {block_id:<block>}
+## hosts_changed, whenever it comes
+event hosts_changed {hash:str}
+event hosts_changed {hash:str}

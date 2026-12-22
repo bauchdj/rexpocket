@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * are in `rex-shapes/preview.22.txt`. [theFakeSendsWhatRexSends] holds ScriptedRex to them on every
  * run. [realRexStillSendsTheRecordedShapes] runs the same script against a real Rex where one
  * listens (REX_TEST_HOST, as the other real-Rex tests), so a new Rex that changes a shape fails
- * there first; `REX_RECORD_SHAPES=1` writes the file anew from it.
+ * there first; `REX_RECORD_SHAPES=1` writes the file anew from it. The orders Rex does not promise,
+ * of `hosts_changed` and `block_closed`, are taken out of both first ([unpromised]).
  */
 class RexShapeTest {
     @Test
@@ -125,6 +126,7 @@ class RexShapeTest {
         val programs = fake ?: ShellPrograms()
         val quiet = if (fake == null) 700L else 150L
         val out = ArrayList<String>()
+        val hosts = ArrayList<String>()
         val phone = Probe(endpoint)
         val desk = Probe(endpoint)
         var sid: String? = null
@@ -137,8 +139,8 @@ class RexShapeTest {
                 out += "## $name"
                 // Where Rex's order is a race (a response against the event the same call caused, on
                 // a real server), the lines are compared as a set.
-                out += phone.take().let { if (unordered) it.sorted() else it }
-                if (deskToo) out += desk.take().map { "desk: $it" }.let { if (unordered) it.sorted() else it }
+                out += unpromised(phone.take().let { if (unordered) it.sorted() else it }, hosts)
+                if (deskToo) out += unpromised(desk.take().map { "desk: $it" }.let { if (unordered) it.sorted() else it }, null)
             }
             step("phone hello") { phone.hello() }
             step("phone bootstrap, nothing on the server") { phone.call("session.bootstrap", JSONObject().put("event_scope", "all")) }
@@ -385,6 +387,8 @@ class RexShapeTest {
                 desk.call("session.destroy", JSONObject().put("session_id", s))
                 sid = null
             }
+            out += HOSTS_SECTION
+            out += hosts.sorted()
         } finally {
             sid?.let { runCatching { desk.call("session.destroy", JSONObject().put("session_id", it)) } }
             phone.close()
@@ -548,7 +552,29 @@ class RexShapeTest {
         const val FIXTURE = "rex-shapes/preview.22.txt"
 
         const val HEADER = "# What the phone receives from Rex 0.1.0-preview.22 (api revision 19; the phone speaks 7) in\n" +
-            "# RexShapeTest's script. Recorded with REX_RECORD_SHAPES=1 against that Rex.\n"
+            "# RexShapeTest's script. Recorded with REX_RECORD_SHAPES=1 against that Rex.\n" +
+            "# The orders Rex does not promise are taken out (RexShapeTest.unpromised).\n"
+
+        /** The last section: every `hosts_changed` the phone received, wherever it came. */
+        const val HOSTS_SECTION = "## hosts_changed, whenever it comes"
+
+        /**
+         * A step's lines from one client with the orders Rex does not promise taken out; Rex
+         * 1.1.0 (preview run 51110887694) differs from preview.22 in both, and Rex's docs promise
+         * neither. `hosts_changed` comes to every client for each change to the hosts, at no set
+         * time: 1.1.0 on CI sent the phone one of its two at once and the other, and the desk's,
+         * only during the phone's resume. The phone's go to [hosts], compared at the end; the
+         * desk's are left out, as the desk's events outside a `deskToo` step are (null [hosts]).
+         * `block_closed` comes before or after the window and view events of the same close (the
+         * docs: a block's close sends it, and closes the window if the block was its last), so it
+         * goes last in its step.
+         */
+        fun unpromised(lines: List<String>, hosts: MutableList<String>?): List<String> {
+            val (changed, kept) = lines.partition { it.removePrefix("desk: ").startsWith("event hosts_changed ") }
+            hosts?.addAll(changed)
+            val (closed, rest) = kept.partition { it.removePrefix("desk: ").startsWith("event block_closed ") }
+            return rest + closed
+        }
 
         val SHELL: JSONObject get() = JSONObject().put("block", JSONObject().put("flavor", "com.superlogical.terminal.shell"))
 
