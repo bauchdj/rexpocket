@@ -69,8 +69,15 @@ import java.util.concurrent.atomic.AtomicLong
  * Any client - the phone under test or a [Desk] - changes it through the protocol, so a scenario
  * written against this runs unchanged against a real Rex. [refuse] makes one method fail, for the
  * errors that must still be shown.
+ *
+ * [serverRevision] is the API revision its welcome names as the server's (`api_server_revision`), 19
+ * by default as Rex 0.1.0-preview.22's; a client is answered at the revision it asks for, up to that.
+ * [flavor] makes a pane one another program draws, such as Rex 1.1.0's Viewer.
  */
-class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : AutoCloseable {
+class ScriptedRex(
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val serverRevision: Int = API_REVISION,
+) : AutoCloseable {
     private class Tab(val id: String, var label: String, val blocks: MutableList<String>, var focused: String?)
 
     private class Session(val id: String, var label: String, val tabs: MutableList<Tab>, var revision: Long = 1) {
@@ -125,6 +132,9 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     private val tickets = ConcurrentHashMap<String, Triple<String, String, String>>()
     private val streams = CopyOnWriteArrayList<Stream>()
     private val refusals = ConcurrentHashMap<String, String>()
+
+    /** Each pane another program draws, with its flavor; every other pane is a shell. */
+    private val flavors = ConcurrentHashMap<String, String>()
     private val holds = ConcurrentHashMap<String, CountDownLatch>()
     private val slows = ConcurrentHashMap<String, Long>()
     private val statuses = HashMap<String, LinkedHashMap<String, JSONObject>>()
@@ -242,8 +252,8 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
      */
     val inputs = CopyOnWriteArrayList<String>()
 
-    /** A pane's pty size as the phone set it with `com.superlogical.terminal.resize`. */
-    data class PaneSize(val block: String, val columns: Int, val rows: Int)
+    /** A pane's pty size as the phone set it, with the `<creator>.resize` it was set with. */
+    data class PaneSize(val block: String, val columns: Int, val rows: Int, val method: String = TERMINAL_RESIZE)
 
     /** Every size the phone set, in order: what the program in the pane is told its window is. */
     val sizes = CopyOnWriteArrayList<PaneSize>()
@@ -283,6 +293,19 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
         }
         server.start()
         endpoint = Endpoint("127.0.0.1", server.port, plaintext = true)
+    }
+
+    /**
+     * Makes [block] a pane of [flavor], which another program draws, as Rex 1.1.0's Viewer
+     * (`com.superlogical.viewer.file`) or File browser (`com.superlogical.fs.browser`): views name
+     * that program as its creator, and only the program's own `resize` sizes it; the terminal's is
+     * refused with 409, as Rex 1.1.0 refuses it. Its session's view changes, and says so.
+     */
+    fun flavor(block: String, flavor: String) {
+        synchronized(this) {
+            flavors[block] = flavor
+            sessions.values.firstOrNull { it.tabOf(block) != null }?.let(::changed)
+        }
     }
 
     /** Makes [method] fail with [message] until [allow]; Rex refusing a pane that is still there. */
@@ -513,11 +536,12 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                                         "blocks",
                                         JSONArray().apply {
                                             tab.blocks.forEach { b ->
+                                                val flavor = flavors[b] ?: TERMINAL_FLAVOR
                                                 val block = JSONObject()
                                                     .put("block_id", b)
-                                                    .put("label", TERMINAL_FLAVOR.substringAfterLast('.'))
-                                                    .put("creator_name", TERMINAL_FLAVOR.substringBeforeLast('.'))
-                                                    .put("flavor", TERMINAL_FLAVOR)
+                                                    .put("label", flavor.substringAfterLast('.'))
+                                                    .put("creator_name", flavor.substringBeforeLast('.'))
+                                                    .put("flavor", flavor)
                                                 owners[b]?.let { block.put("owner", it) }
                                                 put(block)
                                             }
@@ -712,7 +736,7 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 s?.let { client.attached += it.id }
                 JSONObject()
                     .put("client_id", client.id)
-                    .put("server_status", JSONObject().put("session_count", sessions.size).put("api_revision", API_REVISION))
+                    .put("server_status", JSONObject().put("session_count", sessions.size).put("api_revision", serverRevision))
                     .put("attach_all", JSONObject().put("sessions", list()))
                     .put(
                         "selected_session",
@@ -935,13 +959,19 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                 val end = minOf(bytes.size, offset + max)
                 JSONObject().put("id", id).put("data", String(bytes, offset, end - offset)).put("total", bytes.size).put("eof", end == bytes.size)
             }
-            "com.superlogical.terminal.resize", "block.event" -> {
+            in RESIZES -> {
                 val (_, block) = pane(client, payload)
-                if (method == "com.superlogical.terminal.resize") {
-                    payload.optJSONObject("args")?.let { sizes += PaneSize(block, it.optInt("columns"), it.optInt("rows")) }
-                }
+                // Rex 1.1.0 takes a block's methods only under the name of the program that made it.
+                val creator = (flavors[block] ?: TERMINAL_FLAVOR).substringBeforeLast('.')
+                val asked = method.substringBeforeLast('.')
+                if (asked != creator) throw Refused("conflict", 409, "$method is for $asked blocks, but block $block is a $creator block")
+                payload.optJSONObject("args")?.let { sizes += PaneSize(block, it.optInt("columns"), it.optInt("rows"), method) }
+                JSONObject()
+            }
+            "block.event" -> {
+                val (_, block) = pane(client, payload)
                 val event = payload.optJSONObject("event")
-                if (method == "block.event" && event?.optString("type") == "paste") {
+                if (event?.optString("type") == "paste") {
                     val text = event.optJSONObject("payload")?.optString("text").orEmpty()
                     pastes += block to text
                     inputs += "paste $block $text"
@@ -1177,8 +1207,8 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
                             .put("protocol", "rex.control.v1")
                             .put("limits", JSONObject().put("max_message_bytes", MAX_MESSAGE_BYTES))
                             .put("client", welcomeClient)
-                            .put("api_revision", message.optInt("api_revision").coerceAtMost(API_REVISION))
-                            .put("api_server_revision", API_REVISION)
+                            .put("api_revision", message.optInt("api_revision").coerceAtMost(serverRevision))
+                            .put("api_server_revision", serverRevision)
                             .toString(),
                     )
                     // Listening from here on: the welcome is always its first message.
@@ -1361,13 +1391,19 @@ class ScriptedRex(private val clock: () -> Long = System::currentTimeMillis) : A
     }
 
     companion object {
-        /** The API revision of Rex 0.1.0-preview.22; a client is answered at the one it asks for, up to this. */
+        /** The API revision of Rex 0.1.0-preview.22, the default [serverRevision]. */
         const val API_REVISION = 19
 
         /** The largest message it takes, as Rex 0.1.0-preview.22's welcome says. */
         const val MAX_MESSAGE_BYTES = 1_048_576
 
         private const val TERMINAL_FLAVOR = "com.superlogical.terminal.shell"
+
+        /** How a terminal's pane is sized. */
+        const val TERMINAL_RESIZE = "com.superlogical.terminal.resize"
+
+        /** The `resize` of each program whose panes Rex draws into terminal cells (Rex 1.1.0's `ui: terminal`). */
+        private val RESIZES = setOf(TERMINAL_RESIZE, "com.superlogical.viewer.resize", "com.superlogical.fs.resize")
 
         /** The root record's id, as Rex writes it in events and `program_status_removed`. */
         private const val ROOT = ""

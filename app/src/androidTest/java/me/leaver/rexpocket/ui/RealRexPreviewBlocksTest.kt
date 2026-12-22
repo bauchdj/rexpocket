@@ -1,7 +1,13 @@
 package me.leaver.rexpocket.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -20,11 +26,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
 
 /**
  * The blocks Rex 1.1.0 added, on the phone: a Viewer (`com.superlogical.viewer.file`) and a File
@@ -122,6 +132,32 @@ class RealRexPreviewBlocksTest {
     /** A File browser split beside the shell, on a directory: the phone shows what is in it. */
     @Test
     fun aFileBrowserShowsItsDirectoryOnThePhone() = recording("browser") {
+        openBrowser()
+        awaitFullPane(BROWSER_HINT)
+        shot("browser")
+    }
+
+    /**
+     * The browser's folder icon is a Nerd Font private-use character (U+F07B), which the phone's
+     * system monospace lacks: it was a missing-glyph box. Its cell, as the pane draws it, must have
+     * the ink of the bundled Nerd Font symbols, not the box's.
+     */
+    @Test
+    fun aFileBrowsersFolderIconIsDrawnNotMissing() = recording("icons") {
+        openBrowser()
+        val (cell, size) = paneCell(FOLDER_ICON)
+        val drawn = ink(cell)
+        val symbols = ink(alone(Typeface.createFromAsset(compose.activity.assets, SYMBOLS_ASSET), size))
+        val missing = ink(alone(Typeface.MONOSPACE, size))
+        shot("icons")
+        assertTrue("the symbols font draws U+F07B as the missing glyph is drawn, so this tells nothing", overlap(symbols, missing) < 0.8)
+        val asSymbols = overlap(drawn, symbols)
+        val asMissing = overlap(drawn, missing)
+        assertTrue("the folder icon's cell: like the symbols font $asSymbols, like the missing glyph $asMissing", asSymbols > 0.5 && asSymbols > asMissing)
+    }
+
+    /** Splits a File browser beside the shell, on the cases' directory, and shows it on the phone with its entries. */
+    private fun openBrowser() {
         val files = writeFiles()
         val split = runBlocking {
             opener.call(
@@ -147,8 +183,6 @@ class RealRexPreviewBlocksTest {
         letGo(block!!)
         showOnThePhone(block!!, BROWSER_FLAVOR)
         awaitScreen("the phone's pane lists the directory") { screen -> BROWSER_ENTRIES.all { it in screen } }
-        awaitFullPane(BROWSER_HINT)
-        shot("browser")
     }
 
     // ---- The files, the app and the pane ------------------------------------------------------
@@ -222,6 +256,90 @@ class RealRexPreviewBlocksTest {
     private fun screenText(): String = frame()?.let { f -> (0 until f.rows).joinToString("\n") { f.rowText(it).trimEnd() } }.orEmpty()
 
     /**
+     * A cell of the terminal font as `TerminalView.measureFont` measures it: its paint, one
+     * column's width, its height and baseline, and how many [columns] the character takes.
+     */
+    private class CellSize(val paint: Paint, val width: Float, val height: Float, val baseline: Float, val columns: Int) {
+        val span: Float get() = width * columns
+    }
+
+    private fun cellSize(view: TerminalView, columns: Int): CellSize {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            isSubpixelText = true
+            typeface = view.typeface
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, view.fontSizeSp, view.resources.displayMetrics)
+        }
+        val metrics = paint.fontMetrics
+        return CellSize(paint, paint.measureText("M"), ceil(metrics.descent - metrics.ascent), -metrics.ascent, columns)
+    }
+
+    /** The first cell of the pane whose text starts with [point], as the pane draws it, with the cell's size. */
+    private fun paneCell(point: Int): Pair<Bitmap, CellSize> {
+        var found: Pair<Bitmap, CellSize>? = null
+        compose.runOnUiThread {
+            val view = find(compose.activity.window.decorView) ?: return@runOnUiThread
+            val frame = view.screenFrame() ?: return@runOnUiThread
+            val i = (0 until frame.rows * frame.columns).firstOrNull { !frame.isBlank(it) && frame.cellText(it).codePointAt(0) == point }
+                ?: return@runOnUiThread
+            val size = cellSize(view, max(1, frame.width(i)))
+            val whole = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(whole))
+            val left = (i % frame.columns * size.width).toInt()
+            val top = (i / frame.columns * size.height - view.hiddenTopPx(frame)).toInt()
+            found = Bitmap.createBitmap(
+                whole, left, top,
+                ceil(size.span).toInt().coerceAtMost(whole.width - left),
+                ceil(size.height).toInt().coerceAtMost(whole.height - top),
+            ) to size
+        }
+        return found ?: throw AssertionError("no cell of the phone's pane holds U+${point.toString(16).uppercase()}:\n${screenText()}")
+    }
+
+    /** The folder icon drawn with [typeface] alone, white on black, as the pane draws a cell of [size]. */
+    private fun alone(typeface: Typeface, size: CellSize): Bitmap {
+        val bitmap = Bitmap.createBitmap(ceil(size.span).toInt(), ceil(size.height).toInt(), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap).apply { drawColor(Color.BLACK) }
+        val paint = Paint(size.paint).apply {
+            this.typeface = typeface
+            color = Color.WHITE
+        }
+        val text = String(Character.toChars(FOLDER_ICON))
+        // TerminalView squeezes a glyph wider than its cell the same way.
+        val advance = paint.measureText(text)
+        if (advance > size.span * 1.02f) canvas.scale(size.span / advance, 1f, 0f, size.baseline)
+        canvas.drawText(text, 0f, size.baseline, paint)
+        return bitmap
+    }
+
+    /** Which pixels of [bitmap] are ink: those away from its most common colour, the background. */
+    private class Ink(val width: Int, val height: Int, val set: BooleanArray)
+
+    private fun ink(bitmap: Bitmap): Ink {
+        val pixels = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+        val background = pixels.toList().groupingBy { it }.eachCount().maxBy { it.value }.key
+        fun away(p: Int) = max(
+            max(abs(Color.red(p) - Color.red(background)), abs(Color.green(p) - Color.green(background))),
+            abs(Color.blue(p) - Color.blue(background)),
+        ) > INK_DISTANCE
+        return Ink(bitmap.width, bitmap.height, BooleanArray(pixels.size) { away(pixels[it]) })
+    }
+
+    /** The share of the ink of [a] and [b] that both have, over the cell they share; 0 with no ink. */
+    private fun overlap(a: Ink, b: Ink): Double {
+        var both = 0
+        var either = 0
+        for (y in 0 until minOf(a.height, b.height)) {
+            for (x in 0 until minOf(a.width, b.width)) {
+                val inA = a.set[y * a.width + x]
+                val inB = b.set[y * b.width + x]
+                if (inA && inB) both++
+                if (inA || inB) either++
+            }
+        }
+        return if (either == 0) 0.0 else both.toDouble() / either
+    }
+
+    /**
      * The block draws at the phone's size: its key hints, which it keeps on its last row, are on
      * the pane's last row. A block still at the size it started with leaves them higher up.
      */
@@ -287,5 +405,14 @@ class RealRexPreviewBlocksTest {
         /** Words of each block's key hints that a phone's width still shows. */
         const val VIEWER_HINT = "reload"
         const val BROWSER_HINT = "filter"
+
+        /** Nerd Fonts' folder icon, which the File browser draws before a directory's name. */
+        const val FOLDER_ICON = 0xF07B
+
+        /** The font the app draws icons from that the terminal font lacks (`NerdSymbols.ASSET`). */
+        const val SYMBOLS_ASSET = "fonts/SymbolsNerdFontMono-Regular.ttf"
+
+        /** How far, in any channel, a pixel is from the background to count as ink. */
+        const val INK_DISTANCE = 64
     }
 }
