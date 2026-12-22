@@ -231,6 +231,12 @@ internal class TerminalView(context: Context) : View(context) {
     private val bold = Paint(regular)
     private val italic = Paint(regular)
     private val boldItalic = Paint(regular)
+
+    /** [NerdSymbols]' font, for an icon the terminal font lacks; its typeface is read on first use. */
+    private val symbols = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
+
+    /** Whether the terminal font draws each private-use code point met so far; forgotten with the font. */
+    private val fontHas = HashMap<Int, Boolean>()
     private val fill = Paint()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val imageSource = Rect()
@@ -479,8 +485,9 @@ internal class TerminalView(context: Context) : View(context) {
             bold.typeface = Typeface.create(typeface, Typeface.BOLD)
             italic.typeface = Typeface.create(typeface, Typeface.ITALIC)
             boldItalic.typeface = Typeface.create(typeface, Typeface.BOLD_ITALIC)
+            fontHas.clear()
         }
-        for (paint in listOf(regular, bold, italic, boldItalic)) paint.textSize = px
+        for (paint in listOf(regular, bold, italic, boldItalic, symbols)) paint.textSize = px
         cellWidth = regular.measureText("M").coerceAtLeast(1f)
         val metrics = regular.fontMetrics
         cellHeight = ceil(metrics.descent - metrics.ascent).coerceAtLeast(1f)
@@ -804,13 +811,26 @@ internal class TerminalView(context: Context) : View(context) {
         flush()
     }
 
+    /**
+     * The paint for a cell's text: its style's, or [symbols] for a private-use icon the terminal
+     * font (with Android's fallbacks) does not draw, which would otherwise be a missing-glyph box.
+     */
+    private fun glyphPaint(flags: Int, text: String): Paint {
+        val point = text.codePointAt(0)
+        if (!NerdSymbols.isPrivateUse(point) || fontHas.getOrPut(point) { regular.hasGlyph(String(Character.toChars(point))) }) {
+            return paintFor(flags)
+        }
+        if (symbols.typeface == null) symbols.typeface = NerdSymbols.typeface(context.assets)
+        return symbols
+    }
+
     /** One cell's text, squeezed into the cell if the font made it wider than the cell allows. */
     private fun drawGlyph(canvas: Canvas, frame: TerminalFrame, i: Int, column: Int, row: Int, color: Int) {
         val flags = frame.flags[i]
-        val paint = paintFor(flags)
+        val text = frame.cellText(i)
+        val paint = glyphPaint(flags, text)
         paint.color = color
         paint.alpha = if (flags and TerminalFrame.FLAG_FAINT != 0) FAINT_ALPHA else 255
-        val text = frame.cellText(i)
         val left = x(column)
         val y = row * cellHeight + baseline
         val allowed = max(1, frame.width(i)) * cellWidth
