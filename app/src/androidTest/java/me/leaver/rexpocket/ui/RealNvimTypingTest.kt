@@ -248,21 +248,24 @@ class RealNvimTypingTest {
      */
     private fun settleTheInstall() {
         val started = SystemClock.elapsedRealtime()
-        val said = shell(if (Build.VERSION.SDK_INT >= 34) "am wait-for-broadcast-barrier" else "am wait-for-broadcast-idle").trim()
-        Log.i(TAG, "broadcasts delivered after ${SystemClock.elapsedRealtime() - started} ms: $said")
+        // It prints what it still waits on ("Test barrier failed due to …") as it goes, and returns once
+        // nothing sent before it is left to deliver.
+        shell(if (Build.VERSION.SDK_INT >= 34) "am wait-for-broadcast-barrier" else "am wait-for-broadcast-idle")
+        Log.i(TAG, "broadcasts sent before the case delivered after ${SystemClock.elapsedRealtime() - started} ms")
     }
 
     /**
      * The app on the activity as MainActivity puts it there, and again on any activity Android makes
-     * anew, as MainActivity's onCreate does: a change it makes the activity again for would otherwise
-     * leave an empty window, with the model and its connection still running behind it (the case
-     * then waited 30 s for a pane that was no longer drawn).
+     * anew, edge to edge first, as MainActivity's onCreate does: a change it makes the activity again
+     * for would otherwise leave an empty window, with the model and its connection still running
+     * behind it (the case then waited 30 s for a pane that was no longer drawn).
      */
     private fun show(app: Application, m: RexViewModel) {
         val again = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 if (activity !is ComponentActivity) return
                 Log.i(TAG, "$case: Android made the activity again; the app is put on it again")
+                activity.edgeToEdgeAsTheApp()
                 activity.showApp(m)
             }
 
