@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,6 +57,12 @@ class BackNavigationTest {
         compose.waitForIdle()
     }
 
+    /** Taps a sheet row, scrolled into view first: a long sheet keeps its lower rows below the edge. */
+    private fun tap(label: Int) {
+        compose.row(string(label)).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     private fun shows(label: Int) = compose.onAllNodes(hasText(string(label)) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
 
     private fun assertRow(label: Int, situation: String) {
@@ -99,8 +106,8 @@ class BackNavigationTest {
             val model = desk.launch(compose, app)
             compose.setContent { RexPocketApp(model) }
             compose.openSettings()
-            compose.tapRow(string(R.string.settings_keyboard))
-            compose.tapRow(string(R.string.controls_title))
+            tap(R.string.settings_keyboard)
+            tap(R.string.controls_title)
             assertRow(R.string.gesture_tap, "Terminal controls is open")
 
             systemBack()
@@ -121,7 +128,7 @@ class BackNavigationTest {
             val model = desk.launch(compose, app)
             compose.setContent { RexPocketApp(model) }
             compose.openSettings()
-            compose.tapRow(string(R.string.settings_developer))
+            tap(R.string.settings_developer)
             compose.awaitThat(5_000) { compose.onAllNodes(hasText(string(R.string.diagnostics))).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("Diagnostics is a screen of its own", shows(R.string.settings_developer))
 
@@ -143,8 +150,8 @@ class BackNavigationTest {
             compose.awaitThat { model.terminalUi.value.route == Route.Term && model.terminalUi.value.pocket.view != null }
 
             openMenu()
-            compose.tapRow(string(R.string.settings))
-            compose.tapRow(string(R.string.settings_keyboard))
+            tap(R.string.settings)
+            tap(R.string.settings_keyboard)
             assertRow(R.string.controls_title, "Keyboard is open")
             systemBack()
             assertRow(R.string.settings_keyboard, "Back from Keyboard goes to the first page")
@@ -153,7 +160,7 @@ class BackNavigationTest {
             assertEquals("Settings opened in the terminal goes back to the terminal", Route.Term, model.terminalUi.value.route)
 
             openMenu()
-            compose.tapRow(string(R.string.find_title))
+            tap(R.string.find_title)
             compose.awaitThat(5_000) { findOpen() }
             // The find field may have raised the keyboard: Back puts that away first, as the system does.
             if (imeUp()) {
