@@ -106,7 +106,22 @@ jobs:
             | python3 -c 'import json,sys; s=json.load(sys.stdin); print("rex up: api revision", s.get("api_revision"))'
 
       - name: Core tests against Rex (scenarios, integration, shapes)
-        run: ./gradlew :core:test --stacktrace
+        run: |
+          # Probe (not for queue): the two flaky core cases, looped with four busy loops beside them.
+          for n in 1 2 3 4; do (while :; do :; done) & done
+          fails=0
+          for i in $(seq 1 40); do
+            if ./gradlew -q :core:test --rerun \
+              --tests 'me.leaver.rexpocket.core.CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown' \
+              --tests 'me.leaver.rexpocket.core.PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain' > probe-$i.log 2>&1; then
+              echo "PROBE $i passed"
+            else
+              fails=$((fails + 1)); echo "PROBE $i FAILED"; grep -E "FAILED|Exception|expected" probe-$i.log | head -20
+            fi
+          done
+          kill $(jobs -p) || true
+          echo "PROBE failures: $fails of 40"
+          [ "$fails" -eq 0 ]
 
       - name: What failed in the core tests
         if: failure()
@@ -188,6 +203,7 @@ jobs:
   # On the preview channel the same run also opens the preview's new blocks, a Viewer and a File
   # browser, in the app (RealRexPreviewBlocksTest), and keeps its screens.
   typing:
+    if: false
     name: typing (real Rex, nvim, API 34)
     runs-on: ubuntu-latest
     timeout-minutes: 90
