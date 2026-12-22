@@ -146,6 +146,24 @@ class KeyArrangementTest {
         assertEquals(listOf(Escape), lost.keys)
     }
 
+    /** In a group's panel, Fn's or a group of the person's, the keyboard key comes and goes as any key does; the pill keeps its own. */
+    @Test
+    fun theKeyboardKeyComesOffAGroupButNotOffThePills() {
+        assertTrue(Keyboard.staysOnPill)
+        assertTrue(Keyboard.inGroups)
+        val custom = default.addGroup("Git")
+        val id = custom.groups.last().id
+        for (group in listOf(BarKey.FN_GROUP, id)) {
+            val with = custom.addToGroup(group, Keyboard)
+            assertTrue(group, Keyboard in with.group(group)!!.keys)
+            assertEquals(with, with.roundTrip())
+            val without = with.removeFromGroup(group, Keyboard)
+            assertFalse(group, Keyboard in without.group(group)!!.keys)
+            assertEquals(group, Pill.Rest, without.pillOf(Keyboard))
+            assertEquals(group, without, without.remove(Keyboard))
+        }
+    }
+
     @Test
     fun anEmptyLeftPillWithThePaletteInTheMiddleReadsBack() {
         val a = default.add(CommandPalette, Pill.Keys).moveTo(CommandPalette, 3).remove(ComposeInput)
