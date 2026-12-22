@@ -41,7 +41,8 @@ OLD_PINNED=0
 version() { ash dumpsys package $PKG | grep -E "versionCode|versionName|firstInstallTime|lastUpdateTime" | sed 's/^ */  /'; }
 first_install() { ash dumpsys package $PKG | grep -m1 firstInstallTime | tr -d ' \r'; }
 
-# What the app's own screens may put in the way: the guided tour, Android's permission prompts.
+# What the app's own screens may put in the way: the guided tour, Android's permission prompts, and
+# the offer of a newer release that an old build older than the newest one makes once a run.
 clear_popups() {
 	local i
 	for i in 1 2 3; do
@@ -50,6 +51,8 @@ clear_popups() {
 			tap 'Skip tour'
 		elif grep -q 'package="com\.\(google\.\)\?android\.permissioncontroller"' "$UI" && [ -n "$(find_label Allow)" ]; then
 			tap Allow
+		elif grep -qE ' text="RexPocket [^"]+ is available"' "$UI" && [ -n "$(find_label Later)" ]; then
+			tap Later
 		else
 			return 0
 		fi
@@ -101,11 +104,17 @@ seed_keyboard() {
 	tap_row Autocorrect
 	sleep 1
 	[ "$(row_detail Autocorrect)" = On ] || fail "Autocorrect did not turn on in the old build (it says $(row_detail Autocorrect))"
-	# The row steps Tap > Hold > Tap.
+	# Up to pocket.217 the row steps Tap > Hold > Tap on a tap; from pocket.222 it opens a chooser of
+	# both (each with its line, and Cancel), which closes on a pick. Either old release may be tested.
 	for i in 1 2; do
 		[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] && break
 		tap_row 'C-c key' || fail "no C-c key row in the old build's Settings › Keyboard"
 		sleep 1
+		if has ' text="Cancel"'; then
+			echo "old: the C-c key row opened a chooser"
+			tap 'Hold unless busy' || fail "no Hold unless busy in the old build's C-c key chooser"
+			sleep 1
+		fi
 	done
 	[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] || fail "the C-c key did not go to Hold in the old build (it says $(row_detail 'C-c key'))"
 	shot old-keyboard-settings
