@@ -125,6 +125,9 @@ class TerminalStream(
                 throw e
             } catch (e: Exception) {
                 trace("stream open failed after ${elapsed(openedAt)}ms: ${e.javaClass.simpleName}: ${e.message}")
+                // The pane closed while its stream was opening: Rex ended it with 4000 or refused it
+                // as closed. No attempt can reach it, and each one would ask for a ticket again.
+                if (e is DroppedStream && e.fatal) throw e
                 if (++attempt > MAX_ATTEMPTS) throw e
                 pause(backoff(attempt))
                 continue
