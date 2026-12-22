@@ -109,6 +109,20 @@ class Desk(private val endpoint: Endpoint) : AutoCloseable {
         client.call("session.set_label", JSONObject().put("session_id", sid).put("label", label))
     }
 
+    /**
+     * The text Rex holds for [block]'s screen and scrollback, as `rex capture` prints it: what the
+     * block drew, whoever shows it. Rex 1.1.0 takes a block's methods only under its creator's name
+     * (`com.superlogical.viewer.format` for a Viewer), and has `format` from that version on.
+     */
+    suspend fun screen(sid: String, block: String): String {
+        attach(sid)
+        val creator = view(sid).allBlocks().firstOrNull { it.id == block }?.creator ?: "com.superlogical.terminal"
+        return client.call(
+            "$creator.format",
+            JSONObject().put("session_id", sid).put("block_id", block).put("args", JSONObject()),
+        ).optString("content")
+    }
+
     /** Rex's sessions, in its order. */
     suspend fun sessions(): List<ListedSession> = parseSessions(client.call("session.list").optJSONArray("sessions"))
 

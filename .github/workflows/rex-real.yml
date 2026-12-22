@@ -6,22 +6,39 @@ name: rex-real
 # (RealRexAppTest). The `typing` job runs the app on an emulator against the same Rex, with real
 # nvim on the runner (RealNvimTypingTest).
 #
-# Rex is proprietary. Each job installs the server pinned in tools/rex/pin.env from Superlogical's
-# own apt repository - archive key fingerprint and package checksum checked, see
-# tools/rex/install-rex.sh - and runs it in the foreground on loopback only, as the CI user, with
-# its state in the runner's temporary directory. Nothing of Rex is cached or uploaded: only the
-# test reports are.
+# Rex is proprietary. Each job installs the server with tools/rex/install-rex.sh and runs it in the
+# foreground on loopback only, as the CI user, with its state in the runner's temporary directory.
+# Nothing of Rex is cached or uploaded: only the test reports are.
+#
+# Which Rex is the `rex_channel` input, which only a calling workflow sets:
+#   - stable, the default and every push and dispatch of this workflow: the server pinned in
+#     tools/rex/pin.env, from Superlogical's own apt repository, archive key fingerprint and package
+#     checksum checked. This is the run promote.yml requires.
+#   - preview: the newest build of Rex's preview channel, from Superlogical's release manifest, its
+#     SHA256 checked against the manifest. Only rex-preview.yml asks for it; its runs are that
+#     workflow's, so promote.yml never counts them. They also run the tests of what the preview
+#     adds (PreviewRexHandshakeTest in real-rex, RealRexPreviewBlocksTest in typing).
 on:
   workflow_dispatch:
   push:
     branches: [ccr-30ee0e05-w78lcg, queue]
+  workflow_call:
+    inputs:
+      rex_channel:
+        description: "stable (the Rex pinned in tools/rex/pin.env) or preview (Rex's preview channel)"
+        type: string
+        default: stable
 
 permissions:
   contents: read
 
+# Called by rex-preview.yml, github.workflow is the caller's: a preview run never cancels this one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  REX_CHANNEL: ${{ inputs.rex_channel || 'stable' }}
 
 jobs:
   real-rex:
@@ -67,8 +84,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Install Rex (pinned, key and checksum checked)
-        run: tools/rex/install-rex.sh
+      - name: Install Rex (${{ env.REX_CHANNEL }}, checksum checked)
+        run: tools/rex/install-rex.sh "$REX_CHANNEL"
 
       - name: Start Rex on loopback
         run: |
@@ -116,9 +133,12 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import glob, sys, xml.etree.ElementTree as ET
+          import glob, os, sys, xml.etree.ElementTree as ET
           # Classes that skip without a Rex: here they must have run, every case.
           want = {"RealRexLifecycleTest", "PocketSessionTest", "ReconnectTest", "ForegroundTest", "ForegroundStreamTest", "HelloFirstTest", "ResumeTest", "InputPipelineTest", "RexShapeTest", "RealRexClientOpenScenarioTest", "RealRexAppTest", "TerminalStreamTest"}
+          # The preview's own, which skips on any other Rex.
+          if os.environ["REX_CHANNEL"] == "preview":
+              want.add("PreviewRexHandshakeTest")
           # Cases marked @Ignore would be reported as skipped, whatever a Rex says; none is now.
           ignored = set()
           seen, bad = {}, []
@@ -165,6 +185,8 @@ jobs:
   # types into real nvim on this runner, through the whole app and a real Rex (RealNvimTypingTest);
   # the emulator reaches the runner's loopback as 10.0.2.2. The APKs are the x86_64 debug build
   # device-test makes, for the reason given there. The files nvim wrote are checked here afterwards.
+  # On the preview channel the same run also opens the preview's new blocks, a Viewer and a File
+  # browser, in the app (RealRexPreviewBlocksTest), and keeps its screens.
   typing:
     name: typing (real Rex, nvim, API 34)
     runs-on: ubuntu-latest
@@ -236,8 +258,8 @@ jobs:
       - name: Build the app and test APKs
         run: ./gradlew --no-daemon $GRADLE_ARGS :app:assembleDebug :app:assembleDebugAndroidTest
 
-      - name: Install Rex (pinned, key and checksum checked)
-        run: tools/rex/install-rex.sh
+      - name: Install Rex (${{ env.REX_CHANNEL }}, checksum checked)
+        run: tools/rex/install-rex.sh "$REX_CHANNEL"
 
       - name: Install nvim
         run: |
@@ -247,7 +269,7 @@ jobs:
 
       - name: Start Rex on loopback
         run: |
-          mkdir -p "$RUNNER_TEMP/rex-state" "$RUNNER_TEMP/typing"
+          mkdir -p "$RUNNER_TEMP/rex-state" "$RUNNER_TEMP/typing" "$RUNNER_TEMP/preview"
           # Loopback only: the plain-HTTP listener admits anyone who reaches it, with full access.
           # The emulator's 10.0.2.2 is this loopback.
           nohup rex server run \
@@ -275,12 +297,19 @@ jobs:
           adb logcat -c || true
           mkdir -p out
           status=0
+          classes=me.leaver.rexpocket.ui.RealNvimTypingTest
+          preview=""
+          if [ "$REX_CHANNEL" = preview ]; then
+            classes="$classes,me.leaver.rexpocket.ui.RealRexPreviewBlocksTest"
+            preview="-Pandroid.testInstrumentationRunnerArguments.rexChannel=preview -Pandroid.testInstrumentationRunnerArguments.previewDir=$RUNNER_TEMP/preview"
+          fi
           ./gradlew --no-daemon -q $GRADLE_ARGS :app:connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=me.leaver.rexpocket.ui.RealNvimTypingTest \
+            -Pandroid.testInstrumentationRunnerArguments.class="$classes" \
             -Pandroid.testInstrumentationRunnerArguments.rexHost=10.0.2.2 \
             -Pandroid.testInstrumentationRunnerArguments.rexPort="$REX_TEST_PORT" \
-            -Pandroid.testInstrumentationRunnerArguments.typingDir="$RUNNER_TEMP/typing" || status=1
+            -Pandroid.testInstrumentationRunnerArguments.typingDir="$RUNNER_TEMP/typing" $preview || status=1
           adb pull /data/local/tmp/typing-shots out/ || true
+          [ "$REX_CHANNEL" != preview ] || adb pull /data/local/tmp/preview-shots out/ || true
           adb logcat -d > out/logcat.txt || true
           exit $status
           SH
@@ -319,6 +348,33 @@ jobs:
                       bad.append(name)
                       if failure is not None:
                           print("\n".join((failure.text or failure.get("message") or "").splitlines()[:60]))
+          missing = sorted(want - seen)
+          if missing or bad:
+              print("did not run:", missing, "not passed:", bad)
+              sys.exit(1)
+          PY
+
+      - name: Every preview block case ran and passed
+        if: always() && env.REX_CHANNEL == 'preview'
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          want = {"theHomeListsTheSessionsOfThisRex", "aViewerOpenedOnATextFileShowsTheFileOnThePhone",
+                  "aFileBrowserShowsItsDirectoryOnThePhone"}
+          seen, bad = set(), []
+          for f in glob.glob("app/build/outputs/androidTest-results/connected/**/*.xml", recursive=True):
+              for case in ET.parse(f).getroot().iter("testcase"):
+                  if not case.get("classname", "").endswith("RealRexPreviewBlocksTest"):
+                      continue
+                  name = case.get("name")
+                  failure = case.find("failure") if case.find("failure") is not None else case.find("error")
+                  verdict = "failed" if failure is not None else "skipped" if case.find("skipped") is not None else "passed"
+                  seen.add(name)
+                  print(f"{name}: {verdict}")
+                  if verdict != "passed":
+                      bad.append(name)
+                      if failure is not None:
+                          print("\n".join((failure.text or failure.get("message") or "").splitlines()[:80]))
           missing = sorted(want - seen)
           if missing or bad:
               print("did not run:", missing, "not passed:", bad)

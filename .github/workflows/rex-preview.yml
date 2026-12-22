@@ -1,0 +1,36 @@
+name: rex-preview
+
+# rex-real's tests against Rex's preview channel: rex-real.yml with `rex_channel: preview`, which
+# installs the newest preview build from Superlogical's release manifest (SHA256 checked against
+# it) and also runs what only a preview has tests for: the phone connecting at its own API revision
+# to a newer Rex (PreviewRexHandshakeTest), and the Viewer and File browser blocks in the app on the
+# emulator (RealRexPreviewBlocksTest, whose screens are in the typing job's reports).
+#
+# It tells what the next Rex will break, early; it gates nothing. It is not a required check, and
+# promote.yml never counts it: promote.yml requires rex-real.yml's own runs, and the runs of a called
+# workflow are its caller's. A red run here is a finding about the preview, not about the queue.
+#
+# On a push to queue that changes how Rex is installed or run, by hand, and weekly:
+#   gh workflow run 464129776 -R bauchdj/rexpocket --ref queue
+# GitHub runs a schedule only from the default branch's copy of a workflow, and finds a workflow to
+# dispatch by file name only there. Until this file is on the default branch the weekly run does not
+# happen, and a dispatch names the workflow by the ID its first run registered (464129776).
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  push:
+    branches: [queue]
+    paths:
+      - tools/rex/**
+      - .github/workflows/rex-real.yml
+      - .github/workflows/rex-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    uses: ./.github/workflows/rex-real.yml
+    with:
+      rex_channel: preview
