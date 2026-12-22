@@ -128,6 +128,8 @@ class RealNvimTypingTest {
     @Test
     fun aFreshInstallTypesIntoNvimKeyByKey() = recording("defaults") {
         launch(autocorrect = null)
+        // Probe (not for queue): Android makes the activity again, as it did in runs 51137260992 and 51151799161.
+        compose.activityRule.scenario.recreate()
         softKeyboardScenario(file = "defaults.txt", text = "hello world")
     }
 
