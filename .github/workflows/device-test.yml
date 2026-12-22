@@ -168,12 +168,15 @@ jobs:
           adb logcat -d > out/launch/logcat.txt || true
           cp app/build/outputs/mapping/optimized/mapping.txt out/launch/ 2>/dev/null || true
           # Only RexPocket's own crashes count: those of a process it ran as. Another app's crash on
-          # the same emulator is not one (run 51162420429: googlequicksearchbox's SIGILL).
+          # the same emulator is not one (run 51162420429: googlequicksearchbox's SIGILL). Its crashes
+          # are printed whether or not it is still up.
           running=$(adb shell pidof $PKG | tr -d '\r') || running=""
-          if [ -n "$running" ] && bash tools/ci/app-crashes.sh out/launch/logcat.txt $PKG $running; then
+          crashed=0
+          bash tools/ci/app-crashes.sh out/launch/logcat.txt $PKG $running || crashed=1
+          if [ -n "$running" ] && [ "$crashed" -eq 0 ]; then
             echo "RESULT optimized launch: passed"
           else
-            echo "RESULT optimized launch: FAILED (RexPocket running: ${running:-no})"
+            echo "RESULT optimized launch: FAILED (RexPocket running: ${running:-no}; crashed: $crashed)"
             status=1
           fi
           adb uninstall $PKG || true
