@@ -229,6 +229,11 @@ ever gets `ccr-30ee0e05-w78lcg` builds.
 | 94 | `rex-blocks`: RexShapeTest takes out the two orders Rex does not promise before it compares (`unpromised`, the preview.22 fixture rewritten the same way): the phone's `hosts_changed` are compared as a last section, whenever they came (Rex 1.1.0 on CI sent the phone one of its two at once and the other, and the desk's, only during the phone's resume: preview runs 51098899003 to 51110887694, four of four), and `block_closed` goes last in its step (1.1.0 sends it after the window and view events of the same close, preview.22 before). Rex's docs promise neither: `hosts.put`/`hosts.remove` say every connected client receives a `hosts_changed`, `block.close` that it sends `block_closed` and closes the window if the block was the last, and the one order they promise is that `session_destroyed` is the last event about a session | carry for now | not yet | in queue |
 | 95 | this document: three rex-real flakes in the known flakes below, with their failing runs and the green run of the same code (`RealNvimTypingTest.aFreshInstallTypesIntoNvimKeyByKey`, `CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown`, `PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain`) | carry | no | in queue |
 | 96 | fix in `rex-preview-ci`'s `RealRexPreviewBlocksTest`: the Viewer case looks for `numbers` on the pane's last row, a key hint the phone's width keeps; `reload`, which it looked for, is one the Viewer leaves out at that width, so the case failed with the Viewer filling the pane (preview run 51158135017's shot: `tab hex · i details · w wrap · # numbers · q close`) | carry for now | not yet | in queue |
+| 97 | fix in `perf`'s stream: a pane that closes while its stream is still opening ends the stream at once. Rex ending the stream with 4000 before its WELCOME, or refusing the HELLO as closed, says no attempt can reach the pane, and `TerminalStream`'s open loop retried it up to five times, asking for a ticket each time (`StreamClosedPaneTest`, both answers: one ticket, one HELLO) | carry for now | not yet | in queue |
+| 98 | fix in `rex-ownership`'s `FakeRexForClose`: a ticket for a gone pane is refused with `not_found`, as Rex refuses it (`rex-shapes/preview.22.txt`); the fake issued one, so a stream retried after the close opened on a pane that no longer existed and its watch never ended (the `CloseOwnedPaneTest` flake below) | as its topic | no | in queue |
+| 99 | fix in `rex-ownership`'s `PocketSessionTest`: `aReleasedPaneStaysReleasedWhenItIsShownAgain` ends each watch only once the phone has its claim's answer (`owning`) as well as Rex naming it the owner (the flake below) | as its topic | no | in queue |
+| 100 | fix in `ime-keys`' `RealNvimTypingTest`: each case starts once every broadcast sent so far is delivered (`am wait-for-broadcast-barrier`), and the app is put on any activity Android makes anew, as MainActivity's `onCreate` puts it (the flake below) | carry for now | not yet | in queue |
+| 101 | fix in `ci-workflows`: device-test's optimized launch counts only RexPocket's crashes, those of a process it ran as (`tools/ci/app-crashes.sh`, its fixtures in CI's `tools/ci/app-crashes-test.sh`); it failed on any process's `Fatal signal` (the flake below) | carry | no | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -319,15 +324,34 @@ proofs; their mutations and proof workflow are not part of the queue.
   no `session.own_block` or `data.connect` was sent (rex-real run 51137260992 on `603973a7`, whose
   code differs from `bf6fba6d`'s, green in rex-real run 51127792786, only in upgrade-test and
   docs). Re-dispatched explicitly as rex-real run 51148427341: green. Again on the queue push of
-  the same commit, rex-real run 51151799161, as "nvim did not start" in 30 s. Not fixed; cause not
-  known.
+  the same commit, rex-real run 51151799161, as "nvim did not start" in 30 s. Not the app's
+  typing: the test's own activity. The first case starts on a fresh emulator that is still
+  delivering the install's broadcasts, and as the system handled RexPocket's `PACKAGE_ADDED`
+  (PermissionController and SdkSandboxManager log it) it destroyed the activity and made it anew,
+  5 s into the case in 51137260992 and 10 s in 51151799161; the case had put the app on the old
+  one with the test rule's `setContent`, so the new one stayed empty while the model and its
+  connection ran on. Green runs show the same remake, before the app was put on (rex-preview run
+  51162449323, 1.5 s in). Fixed in row 100: the case waits for the broadcasts already sent, and
+  the app is put on a remade activity as MainActivity's `onCreate` puts it.
 - `CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown` (its
   own fake Rex, in rex-real's core tests): a `TimeoutCancellationException` (rex-real run
   51110934613). Re-run as rex-real run 51114873034: green. Again in rex-preview run 51151799298's
-  core tests on `603973a7`. Not fixed; cause not known.
+  core tests on `603973a7`. The close reached the pane's stream after its socket opened and before
+  its WELCOME: `TerminalStream` took the 4000 for a failed open and tried again, and the fake,
+  unlike Rex, issued a ticket for the gone pane, so the new stream never ended and the watch's
+  join timed out. A product bug as well: against Rex the stream retried five times over about
+  4.5 s. Fixed in rows 97 and 98.
 - `PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain` (rex-real's core tests): a
   `TimeoutCancellationException` (rex-real run 51151799161 on `603973a7`, green in rex-real run
-  51148427341 on the same commit). Not fixed; cause not known.
+  51148427341 on the same commit). Rex's log in that run: the phone's `session.own_block` was
+  answered, then its claim was `lost` (a connection dropped without a close), then the split pane
+  was made, and owned, by a new client. The case cancelled its first watch as soon as Rex named the
+  phone the owner, with the answer still on its way; a watch cancelled under an unanswered
+  mutation retires the control connection, as `mutationCall` must, so the phone came back as a new
+  client and the case's saved client id never owned the second pane. Fixed in row 99.
+- device-test's `optimized launch` (API 34 minified): failed on a `Fatal signal` that was another
+  app's, `com.google.android.googlequicksearchbox`'s SIGILL, with RexPocket up and every minified
+  class passing (device-test run 51162420429; its second attempt green). Fixed in row 101.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),
