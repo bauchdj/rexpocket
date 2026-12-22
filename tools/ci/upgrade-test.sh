@@ -240,6 +240,28 @@ nb_dump() { # the peers as the log may show them: no keys in there, only names, 
 }
 
 # ================================================================================================
+if [ -n "$REX_SESSION" ]; then
+	# The key bar's default is checked as on a phone: a keyboard on the desk takes the bar away by
+	# design (Hide with a desk keyboard). The configuration reads keyboard/keysHidden/hardKeysHidden,
+	# e.g. "-keyb/v/h" for none and "qwerty/v/v" for one on the desk.
+	echo "== the emulator is a phone: no keyboard on the desk"
+	ash am get-config | head -1
+	desk=$(ash dumpsys activity | grep -m1 -oE '(qwerty|12key|-keyb|\?keyb)/[vh?]/[vh?]')
+	echo "configuration keyboard: $desk"
+	ash dumpsys input | grep -E '^    [0-9-]+: |Classes:|^  Device [0-9-]+:|KeyboardType:'
+	echo "kernel: $(ash cat /proc/cmdline | grep -oE 'i8042[^ ]*')"
+	echo "DIAG serio: $(ash ls /sys/bus/serio/devices/ 2>&1 | tr '\n' ' ')"
+	adb root; sleep 5; adb wait-for-device
+	echo "DIAG whoami: $(ash id -u)"
+	ash 'for d in /sys/bus/serio/drivers/atkbd/serio*; do echo ${d##*/} > /sys/bus/serio/drivers/atkbd/unbind; done' 2>&1
+	sleep 3
+	echo "DIAG after unbind: $(ash dumpsys activity | grep -m1 -oE '(qwerty|12key|-keyb|\?keyb)/[vh?]/[vh?]')"
+	ash dumpsys input | grep -E '^    [0-9-]+: AT'
+	fail "DIAG stop"
+	case $desk in
+	qwerty/?/v | 12key/?/v) fail "the emulator reports a keyboard on the desk ($desk): the key bar's phone default cannot be seen" ;;
+	esac
+fi
 adb uninstall $PKG >/dev/null 2>&1
 echo "== install old"
 adb install "$OLD" || fail "the old APK did not install"
