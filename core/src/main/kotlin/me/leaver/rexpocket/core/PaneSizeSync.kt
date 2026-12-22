@@ -52,10 +52,15 @@ internal class PaneSizeSync(initial: TermSize = TermSize(80, 24, 8, 16)) {
         news.update { it + 1 }
     }
 
-    /** Applies the phone's size to the pane whenever it changes, while this phone owns it. */
+    /**
+     * Applies the phone's size to the pane whenever it changes, while this phone owns it. A size Rex
+     * refused for good ([refusedForGood]) is told to [refused] once and not sent again until the size
+     * changes or [invalidate] says the pane's holder did.
+     */
     suspend fun run(
         attached: StateFlow<Boolean>,
         canResize: () -> Boolean,
+        refused: (TermSize, RexCallException) -> Unit = { _, _ -> },
         sendResize: suspend (TermSize) -> Unit,
     ) {
         while (true) {
@@ -73,12 +78,21 @@ internal class PaneSizeSync(initial: TermSize = TermSize(80, 24, 8, 16)) {
                     lastResize = size
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    // Nothing else starts this loop again, so it must not end here. A call cut short by
-                    // a dropped connection waits for the next one, which forgets lastResize and so
-                    // sends the size again; one Rex turned down is tried again in a moment.
-                    if (attached.value) delay(RESIZE_RETRY_MS) else attached.first { it }
-                    continue
+                } catch (e: Exception) {
+                    if (e is RexCallException && e.refusedForGood) {
+                        // The same size sent again gets the same answer, once a second for as long as
+                        // the pane is shown (Rex 1.1.0's 409 for a Viewer sized as a terminal). It
+                        // counts as answered, so the wait below is for a new size.
+                        lastResize = size
+                        refused(size, e)
+                    } else {
+                        // Nothing else starts this loop again, so it must not end here. A call cut
+                        // short by a dropped connection waits for the next one, which forgets
+                        // lastResize and so sends the size again; one Rex could not answer now (a
+                        // timeout, a 5xx) is tried again in a moment.
+                        if (attached.value) delay(RESIZE_RETRY_MS) else attached.first { it }
+                        continue
+                    }
                 }
             }
             // update() and invalidate() forget lastResize and wake this; nothing else changes it,
@@ -94,7 +108,7 @@ internal class PaneSizeSync(initial: TermSize = TermSize(80, 24, 8, 16)) {
     }
 
     private companion object {
-        /** Wait before a resize Rex turned down is sent again. */
+        /** Wait before a resize Rex could not answer (not one it refused for good) is sent again. */
         const val RESIZE_RETRY_MS = 1_000L
 
         /** The longest a pane that may not be sized waits without news before it looks again. */
@@ -104,3 +118,9 @@ internal class PaneSizeSync(initial: TermSize = TermSize(80, 24, 8, 16)) {
         const val SIZE_WAIT_MS = 5_000L
     }
 }
+
+/**
+ * Rex turned the call down for good: a client error other than a timeout (408) or a rate limit
+ * (429), which the same call sent again gets again. A 5xx, or no answer, may pass.
+ */
+internal val RexCallException.refusedForGood: Boolean get() = status in 400..499 && status != 408 && status != 429

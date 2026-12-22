@@ -80,4 +80,70 @@ class PaneSizeSyncTest {
             job.cancel()
         }
     }
+
+    /**
+     * Rex 1.1.0 answers `com.superlogical.terminal.resize` on a Viewer with 409 every time. The loop
+     * used to send the size again every second for as long as the pane was shown; a refused size now
+     * waits for a new one.
+     */
+    @Test
+    fun aSizeRexRefusedIsNotSentAgainUntilTheSizeChanges() = runBlocking {
+        val sync = PaneSizeSync()
+        val job = launch(Dispatchers.Default) {
+            sync.run(MutableStateFlow(true), { true }) { size ->
+                sent += size
+                throw RexCallException("conflict", 409, "com.superlogical.terminal.resize is for com.superlogical.terminal blocks")
+            }
+        }
+        try {
+            untilSent(1)
+            delay(2_500)
+            assertEquals("sizes sent after Rex refused the first: $sent", 1, sent.size)
+            sync.update(100, 30, 8, 16)
+            untilSent(2)
+            assertEquals(100, sent.last().cols)
+            delay(1_500)
+            assertEquals("sizes sent after Rex refused the new one: $sent", 2, sent.size)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun aRefusalIsToldOnce() = runBlocking {
+        val sync = PaneSizeSync()
+        val told = CopyOnWriteArrayList<Pair<TermSize, Int>>()
+        val job = launch(Dispatchers.Default) {
+            sync.run(MutableStateFlow(true), { true }, refused = { size, e -> told += size to e.status }) { size ->
+                sent += size
+                throw RexCallException("conflict", 409, "refused")
+            }
+        }
+        try {
+            untilSent(1)
+            delay(1_500)
+            assertEquals(listOf(sent.first() to 409), told.toList())
+        } finally {
+            job.cancel()
+        }
+    }
+
+    /** A size Rex could not answer now (a 5xx; a dropped call waits for the connection) is still tried again. */
+    @Test
+    fun aSizeRexCouldNotAnswerIsTriedAgain() = runBlocking {
+        val sync = PaneSizeSync()
+        val job = launch(Dispatchers.Default) {
+            sync.run(MutableStateFlow(true), { true }) { size ->
+                sent += size
+                if (sent.size == 1) throw RexCallException("internal", 500, "the terminal is busy")
+            }
+        }
+        try {
+            untilSent(1)
+            withTimeout(3_000) { while (sent.size < 2) delay(10) }
+            assertEquals(sent[0], sent[1])
+        } finally {
+            job.cancel()
+        }
+    }
 }

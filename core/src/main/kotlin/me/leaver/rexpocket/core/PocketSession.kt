@@ -2485,6 +2485,9 @@ class PocketSession(
                 blockId !in releasedBlocks && _state.value.owning &&
                     _state.value.activeSessionId == sid && _state.value.view?.focusedBlock()?.id == blockId
             },
+            refused = { size, e ->
+                trace("pane $blockId: Rex refused the size ${size.cols}x${size.rows} (${e.status} ${e.code}: ${e.message}); sent again on a new size")
+            },
             sendResize = { size ->
                 rpc(
                     "com.superlogical.terminal.resize",
