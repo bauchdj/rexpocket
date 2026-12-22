@@ -3,6 +3,7 @@ package me.leaver.rexpocket.ui
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
+import me.leaver.rexpocket.core.KeyBarMode
 import me.leaver.rexpocket.core.TopBarHide
 
 // The two keyboards a terminal has to live with: the screen's, which comes and goes over the pane,
@@ -88,6 +89,66 @@ internal fun shouldHideTerminalChrome(
         resizing = resizeOnKeyboard,
         alternateScreen = dock && alternateScreen,
         shortWindow = docked && windowHeightDp < 480,
+    )
+}
+
+/**
+ * What the terminal screen draws around its pane to reach the menu and the screen keyboard. The
+ * person's choices ([keyBarMode], [keyBarDeskHides], [keyBarInFullScreen], [topBarHide], the pane's
+ * [resizeOnKeyboard]) meet the moment ([fullScreen], a desk keyboard, the screen keyboard, a
+ * full-screen program, a short window, compose, a closed pane) here, in one place, so that the
+ * screen never draws a combination with no way to the menu or to the keyboard.
+ */
+internal data class TermControls(
+    /** The key bar has its place under the pane, drawn now or not. */
+    val dock: Boolean,
+    /** The key bar is drawn. The keyboard key is always on one of its pills. */
+    val keyBar: Boolean,
+    /** The session header, with the menu's button, and the pane row under the pane. */
+    val topBar: Boolean,
+    /** The menu's own button over the pane's corner, standing in for the header's. */
+    val menuButton: Boolean,
+    /** The keyboard button over the key bar's place: the floating row's, or the pane row's. */
+    val keyboardButton: Boolean,
+    /** The corner button that leaves full screen, which brings the header back. */
+    val exitFullScreen: Boolean,
+)
+
+/** The terminal screen's [TermControls] for the person's choices and the moment. */
+internal fun termControls(
+    fullScreen: Boolean,
+    keyBarMode: KeyBarMode,
+    hardwareKeyboard: Boolean,
+    keyBarDeskHides: Boolean,
+    keyBarInFullScreen: Boolean,
+    topBarHide: TopBarHide,
+    imeUp: Boolean,
+    imeBottomPx: Int,
+    resizeOnKeyboard: Boolean,
+    alternateScreen: Boolean,
+    windowHeightDp: Int,
+    composeOpen: Boolean,
+    paneClosed: Boolean,
+): TermControls {
+    val dock = TermChrome(fullScreen).keyBar(keyBarMode.docked(hardwareKeyboard, keyBarDeskHides), keyBarInFullScreen) && !paneClosed
+    val keyBar = keyBarMode.shown(dock, imeUp, composeOpen)
+    val hidden = shouldHideTerminalChrome(
+        resizeOnKeyboard = resizeOnKeyboard || alternateScreen,
+        imeVisible = imeUp,
+        imeBottomPx = imeBottomPx,
+        dock = dock,
+        windowHeightDp = windowHeightDp,
+        fullScreen = fullScreen,
+        mode = topBarHide,
+        alternateScreen = alternateScreen,
+    )
+    return TermControls(
+        dock = dock,
+        keyBar = keyBar,
+        topBar = !hidden,
+        menuButton = false,
+        keyboardButton = dock && !keyBar && !hidden,
+        exitFullScreen = fullScreen,
     )
 }
 

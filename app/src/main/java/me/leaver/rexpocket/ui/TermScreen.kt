@@ -578,7 +578,6 @@ internal fun TermScreen(
     // covers the pane no matter where the pane sits. Only the part of the keyboard above the
     // navigation bar covers the pane, and moving by more would hide rows off the top for nothing.
     val hardwareKeys = rememberHardwareKeyboard()
-    val dock = chrome.keyBar(keyBarMode.docked(hardwareKeys, keyBarDeskHides), screenPrefs.keyBarInFullScreen) && closed == null
     var bottomPx by remember { mutableIntStateOf(0) }
     val activeSessionId = view?.sessionId ?: targetSessionId
     val shown = focused?.id ?: targetBlockId
@@ -600,9 +599,6 @@ internal fun TermScreen(
         }
     }
     val density = LocalDensity.current
-    val showKeyBar = keyBarMode.shown(dock, imeUp, composeOpen)
-    val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
-    keyBarTransition.targetState = showKeyBar
     val imeInsets = WindowInsets.ime
     val imeBottomPx = imeInsets.getBottom(density)
     // A program on the alternate screen (nvim, htop, less) fills every row of its grid and has no
@@ -614,6 +610,29 @@ internal fun TermScreen(
     // it paints one (nvim's colour scheme), else the terminal's. The pane's margins take it, so they
     // are not a black frame around an editor with a background of its own.
     var paneEdge by remember(activeSessionId, shown) { mutableStateOf<Int?>(null) }
+    // The header and the pane row step aside in full screen, and otherwise as the person chose; by
+    // default while the docked software keyboard is up over a full-screen program or a pane set to
+    // resize with it. A compact held-grid viewport needs room for its cursor too; hiding chrome
+    // changes only its visible area, not the shell's frozen grid. What stays to reach the menu and
+    // the keyboard is decided in one place, with the key bar's.
+    val controls = termControls(
+        fullScreen = chrome.fullScreen,
+        keyBarMode = keyBarMode,
+        hardwareKeyboard = hardwareKeys,
+        keyBarDeskHides = keyBarDeskHides,
+        keyBarInFullScreen = screenPrefs.keyBarInFullScreen,
+        topBarHide = screenPrefs.topBarHide,
+        imeUp = imeUp,
+        imeBottomPx = imeBottomPx,
+        resizeOnKeyboard = resizeTerminalOnKeyboard,
+        alternateScreen = alternateScreen,
+        windowHeightDp = LocalConfiguration.current.screenHeightDp,
+        composeOpen = composeOpen,
+        paneClosed = closed != null,
+    )
+    val showKeyBar = controls.keyBar
+    val keyBarTransition = remember { MutableTransitionState(showKeyBar) }
+    keyBarTransition.targetState = showKeyBar
     val resizeForKeyboard = terminalResizesForKeyboard(resizeTerminalOnKeyboard, alternateScreen, screenPrefs.resize)
     val freezeGrid = shouldFreezeTerminalGrid(
         imeVisible = imeUp,
@@ -625,20 +644,6 @@ internal fun TermScreen(
     )
     // Read again as the pane is measured: the inset that layout uses arrives before this composition.
     val holdGridAtLayout = { layoutHoldsTerminalGrid(resizeForKeyboard, imeInsets.getBottom(density)) }
-    // The header and the pane row step aside in full screen, and otherwise as the person chose; by
-    // default while the docked software keyboard is up over a full-screen program or a pane set to
-    // resize with it. A compact held-grid viewport needs room for its cursor too; hiding chrome
-    // changes only its visible area, not the shell's frozen grid.
-    val chromeHidden = shouldHideTerminalChrome(
-        resizeOnKeyboard = resizeTerminalOnKeyboard || alternateScreen,
-        imeVisible = imeUp,
-        imeBottomPx = imeBottomPx,
-        dock = dock,
-        windowHeightDp = LocalConfiguration.current.screenHeightDp,
-        fullScreen = chrome.fullScreen,
-        mode = screenPrefs.topBarHide,
-        alternateScreen = alternateScreen,
-    )
 
     // In full screen the phone's bars are hidden, so the pane reaches the edges; a swipe brings them
     // over it for a moment without taking room. A camera cutout keeps the text out from under it at
@@ -660,7 +665,7 @@ internal fun TermScreen(
         ) {
             // In full screen, or with the keyboard resizing the pane, the header steps aside: the
             // terminal keeps the height a phone has none to spare of. It comes back when they go.
-            if (!chromeHidden) {
+            if (controls.topBar) {
                 SessionTopBar(
                     state = state,
                     view = view,
@@ -772,7 +777,7 @@ internal fun TermScreen(
                 }
                 // The way back out of full screen, always on screen while it is on: small, in the
                 // corner a video player uses, and over the pane rather than taking a row from it.
-                if (chrome.fullScreen) {
+                if (controls.exitFullScreen) {
                     RoundButton(
                         R.drawable.ic_fullscreen_exit,
                         stringResource(R.string.action_exit_full_screen),
@@ -804,9 +809,7 @@ internal fun TermScreen(
                     onAttach = { filePicker.launch("*/*") },
                     onSendCompose = { sendComposed(composeDraft) },
                     multiPane = panes.size > 1,
-                    chromeHidden = chromeHidden,
-                    showKeyBar = showKeyBar,
-                    dock = dock,
+                    controls = controls,
                     paneClosed = closed != null,
                     onAct = onAct,
                     onPaneActions = { block -> sheet = Sheet.PaneActions(block.id) },
@@ -1064,9 +1067,7 @@ private fun DockControls(
     onAttach: () -> Unit,
     onSendCompose: () -> Unit,
     multiPane: Boolean,
-    chromeHidden: Boolean,
-    showKeyBar: Boolean,
-    dock: Boolean,
+    controls: TermControls,
     paneClosed: Boolean,
     onAct: (suspend PocketSession.() -> Unit) -> Unit,
     onPaneActions: (BlockInfo) -> Unit,
@@ -1087,9 +1088,9 @@ private fun DockControls(
     } else if (multiPane) {
         // The pane row goes the same way as the header while the keyboard resizes the pane:
         // the keys stay, the row of switches above them does not.
-        if (!chromeHidden) {
+        if (controls.topBar) {
             Box(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (showKeyBar) 0.dp else 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (controls.keyBar) 0.dp else 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 PaneBar(
@@ -1099,7 +1100,7 @@ private fun DockControls(
                     programs = state.programs,
                     progress = state.progress,
                     canSplit = state.phase == Phase.Live,
-                    showKeyboardButton = dock && !showKeyBar,
+                    showKeyboardButton = controls.keyboardButton,
                     onSelect = { block -> onAct { focusBlock(block.id) } },
                     onActions = onPaneActions,
                     onSplit = { onAct { split(vertical = false) } },
@@ -1107,7 +1108,7 @@ private fun DockControls(
                 )
             }
         }
-    } else if (!showKeyBar && !chromeHidden && !paneClosed) {
+    } else if (!controls.keyBar && controls.topBar && !paneClosed) {
         // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1124,7 +1125,7 @@ private fun DockControls(
                     iconSize = 20.dp,
                 )
             }
-            if (dock) {
+            if (controls.keyboardButton) {
                 RoundButton(
                     R.drawable.ic_keyboard,
                     stringResource(R.string.key_keyboard),
