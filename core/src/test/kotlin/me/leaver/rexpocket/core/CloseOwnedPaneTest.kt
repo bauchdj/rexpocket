@@ -1556,8 +1556,14 @@ internal class FakeRexForClose(
                 }
             }
             "data.connect" -> {
-                dataConnectCalls += payload.optString("block_id")
-                webSocket.send(response(id, JSONObject().put("ticket", ticketText)))
+                val blockId = payload.optString("block_id")
+                dataConnectCalls += blockId
+                // Match real Rex: a pane that is gone gets no ticket.
+                if (liveBlocks.values.none { blockId in it }) {
+                    webSocket.send(error(id, "not_found", 404, "block not found: $blockId"))
+                } else {
+                    webSocket.send(response(id, JSONObject().put("ticket", ticketText)))
+                }
             }
             "com.superlogical.terminal.resize" -> webSocket.send(response(id, JSONObject()))
             "com.superlogical.terminal.size" -> {
