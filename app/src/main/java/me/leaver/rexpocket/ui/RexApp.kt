@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -164,13 +165,17 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     val share by model.share.collectAsState()
     val notificationsRequest by model.notificationsRequest.collectAsState()
     val context = LocalContext.current
-    var tailscaleOpen by remember { mutableStateOf(false) }
-    var settingsOpen by remember { mutableStateOf(false) }
+    // Where the person is among Settings and the screens it opens is kept as the activity is: across
+    // a recreation (a theme or font change, Android restarting the app) Settings comes back on its
+    // page, a screen it opened comes back with its way back to that page, and none outlives the
+    // other. Import and backup are the model's; once they are gone, Settings is back on its page.
+    var tailscaleOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(notificationsRequest) { if (notificationsRequest) settingsOpen = true }
     // Settings opens on Terminal › Quick replies from the composer and the command palette.
-    var settingsOnQuickReplies by remember { mutableStateOf(false) }
+    var settingsOnQuickReplies by rememberSaveable { mutableStateOf(false) }
     // The page Settings opens on: the first, unless Help is taking the person to a control on another.
-    var settingsStart by remember { mutableStateOf(SettingsPage.Root) }
+    var settingsStart by rememberSaveable { mutableStateOf(SettingsPage.Root) }
     val openSettings = {
         settingsStart = SettingsPage.Root
         settingsOnQuickReplies = false
@@ -179,15 +184,15 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     // The page Settings is on, and the one to come back to: a row that opens a screen of its own
     // (Add host, Diagnostics, the tailnet's pages, import, backup) puts Settings away for it, and
     // once that screen is gone, by Back or by its own close, Settings is back on the page it left.
-    var settingsPage by remember { mutableStateOf(SettingsPage.Root) }
-    var backToSettings by remember { mutableStateOf<SettingsPage?>(null) }
+    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.Root) }
+    var backToSettings by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val leaveSettingsFor = { open: () -> Unit ->
         backToSettings = settingsPage
         settingsOpen = false
         open()
     }
-    var creatingHost by remember { mutableStateOf(false) }
-    var tailnetDetails by remember { mutableStateOf(false) }
+    var creatingHost by rememberSaveable { mutableStateOf(false) }
+    var tailnetDetails by rememberSaveable { mutableStateOf(false) }
     var confirmTailnetOff by remember { mutableStateOf(false) }
     var leavingTailnet by remember { mutableStateOf(false) }
     // A tailnet left from its dialog: the home's snackbar offers to join it again.
@@ -213,10 +218,15 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
         model.homeRequest.value = null
     }
     // A device picked in the tailnet sheet: a new host starts from its name and Rex's port.
-    var prefilledHost by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var editingHost by remember { mutableStateOf<SavedHost?>(null) }
+    var prefilledHost by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    // The host being edited is kept by its id and read again from the store: its secrets are never
+    // written into the saved state.
+    val hostSaver = remember(model) {
+        Saver<SavedHost?, String>(save = { it?.id }, restore = { id -> model.hosts.value.firstOrNull { it.id == id } })
+    }
+    var editingHost by rememberSaveable(stateSaver = hostSaver) { mutableStateOf<SavedHost?>(null) }
     // The Add host dialog filled in from a rexpocket://add link; null for one typed in.
-    var linkedHost by remember { mutableStateOf<HostLink.Read.Ok?>(null) }
+    var linkedHost by rememberSaveable(stateSaver = LinkedHostSaver) { mutableStateOf<HostLink.Read.Ok?>(null) }
     val hostLink by model.hostLink.collectAsState()
     LaunchedEffect(hostLink) {
         val link = hostLink ?: return@LaunchedEffect
@@ -231,7 +241,7 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
     }
     val hostImportStep by model.hostImport.step.collectAsState()
     val backupStep by model.settingsBackup.step.collectAsState()
-    var diagnosticsOpen by remember { mutableStateOf(false) }
+    var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
     var recording by remember { mutableStateOf(Diagnostics.capture(context) != null) }
     val awayFromSettings = creatingHost || editingHost != null || tailscaleOpen || tailnetDetails || diagnosticsOpen ||
         hostImportStep != null || backupStep != null
@@ -816,6 +826,12 @@ private fun RexPocketScreens(model: RexViewModel, guide: Guide) {
         }
     }
 }
+
+/** A rexpocket://add link's address and name, kept across a recreation while Add host shows them. */
+private val LinkedHostSaver = Saver<HostLink.Read.Ok?, Pair<String, String?>>(
+    save = { link -> link?.let { it.address to it.name } },
+    restore = { (address, name) -> HostLink.Read.Ok(address, name) },
+)
 
 /**
  * The pane side of a window that has room for two, with nothing open in it yet: the list on the
