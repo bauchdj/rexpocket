@@ -146,8 +146,13 @@ internal fun termControls(
         dock = dock,
         keyBar = keyBar,
         topBar = !hidden,
-        menuButton = false,
-        keyboardButton = dock && !keyBar && !hidden,
+        // The header can stay away with the keyboard down (Top bar hides in full-screen programs, in
+        // nvim): the menu then has a button of its own. Not while a docked keyboard is up or going
+        // down: the header comes back with it, and the key bar's keyboard key is there meanwhile.
+        menuButton = hidden && !fullScreen && imeBottomPx == 0,
+        // Whenever the bar has its place but is not drawn (Key bar with the keyboard, keyboard down),
+        // whether the header is there or not: it is the one key that brings the keyboard back.
+        keyboardButton = dock && !keyBar,
         exitFullScreen = fullScreen,
     )
 }

@@ -788,6 +788,20 @@ internal fun TermScreen(
                         iconSize = 20.dp,
                     )
                 }
+                // The menu's own button while the header stays away outside full screen with the
+                // keyboard down (Top bar hides in full-screen programs, in nvim): in the same corner,
+                // over the pane, so the program's grid does not change for it.
+                if (controls.menuButton) {
+                    RoundButton(
+                        R.drawable.ic_more,
+                        stringResource(R.string.action_more),
+                        { sheet = Sheet.Actions },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).testTag(MENU_BUTTON_TAG),
+                        plate = Colors.key.copy(alpha = 0.85f),
+                        size = 36.dp,
+                        iconSize = 20.dp,
+                    )
+                }
             }
         }
         // The bottom of the screen, on its own: the pane's size is measured above without it, so the
@@ -1085,37 +1099,37 @@ private fun DockControls(
                 onSend = onSendCompose,
             )
         }
-    } else if (multiPane) {
+    } else if (multiPane && controls.topBar) {
         // The pane row goes the same way as the header while the keyboard resizes the pane:
         // the keys stay, the row of switches above them does not.
-        if (controls.topBar) {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (controls.keyBar) 0.dp else 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                PaneBar(
-                    tab = tab,
-                    focused = focused,
-                    status = state.blockStatus,
-                    programs = state.programs,
-                    progress = state.progress,
-                    canSplit = state.phase == Phase.Live,
-                    showKeyboardButton = controls.keyboardButton,
-                    onSelect = { block -> onAct { focusBlock(block.id) } },
-                    onActions = onPaneActions,
-                    onSplit = { onAct { split(vertical = false) } },
-                    onKeyboard = onKeyboard,
-                )
-            }
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (controls.keyBar) 0.dp else 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            PaneBar(
+                tab = tab,
+                focused = focused,
+                status = state.blockStatus,
+                programs = state.programs,
+                progress = state.progress,
+                canSplit = state.phase == Phase.Live,
+                showKeyboardButton = controls.keyboardButton,
+                onSelect = { block -> onAct { focusBlock(block.id) } },
+                onActions = onPaneActions,
+                onSplit = { onAct { split(vertical = false) } },
+                onKeyboard = onKeyboard,
+            )
         }
-    } else if (!controls.keyBar && controls.topBar && !paneClosed) {
-        // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS).
+    } else if (!controls.keyBar && !paneClosed && (controls.topBar || controls.keyboardButton)) {
+        // Clean minimal floating controls when the keyboard is down (aligned with Rex iOS). With the
+        // header away (and the pane row with it) only the keyboard button stays: the way back to the
+        // keyboard, which no setting may take away.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.phase == Phase.Live) {
+            if (state.phase == Phase.Live && controls.topBar) {
                 RoundButton(
                     R.drawable.ic_add,
                     stringResource(R.string.menu_split_right),
@@ -2473,5 +2487,8 @@ internal const val NOTICE_MS = 4_000L
 /** The pane's own box and the dock under it, for the screen tests. */
 internal const val PANE_TAG = "terminal-pane"
 internal const val DOCK_TAG = "terminal-dock"
+
+/** The menu's corner button, while the header stays away outside full screen ([TermControls.menuButton]). */
+internal const val MENU_BUTTON_TAG = "terminal-menu-button"
 
 internal val GENERATED_WINDOW_LABEL = Regex("Window [0-9a-f]{6,}")

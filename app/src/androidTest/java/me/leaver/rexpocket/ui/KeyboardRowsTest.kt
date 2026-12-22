@@ -13,7 +13,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +30,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import me.leaver.rexpocket.core.Desk
+import me.leaver.rexpocket.core.KeyBarMode
+import me.leaver.rexpocket.core.ScreenPrefs
+import me.leaver.rexpocket.core.TopBarHide
 import me.leaver.rexpocket.R
 import me.leaver.rexpocket.terminal.TerminalFrame
 import me.leaver.rexpocket.terminal.TerminalSession
@@ -684,6 +690,41 @@ class KeyboardRowsTest {
                 ViewCompat.getRootWindowInsets(content)?.isVisible(WindowInsetsCompat.Type.ime()) == false
         }
         shot("editor-13-left-terminal")
+    }
+
+    /**
+     * Settings › Screen › Top bar hides in full-screen programs with Key bar with the keyboard (Sol's
+     * case, Release B): in nvim with the keyboard down the header is away and the key bar is not
+     * drawn, and the menu and the keyboard each still have a button on screen, and both work.
+     */
+    @Test
+    fun aFullScreenProgramWithTheHeaderAwayKeepsTheMenuAndTheKeyboard() {
+        compose.runOnUiThread {
+            model.setScreenPrefs(ScreenPrefs(topBarHide = TopBarHide.FullScreenPrograms))
+            model.setKeyBarMode(KeyBarMode.Keyboard)
+        }
+        openEditor()
+        val back = compose.activity.getString(R.string.action_back)
+        val more = compose.activity.getString(R.string.action_more)
+        val keyboardKey = compose.activity.getString(R.string.key_keyboard)
+        fun count(description: String) = compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().size
+        // The header steps aside for the program: its back button goes with it.
+        settled { frame().alternateScreen && count(back) == 0 }
+        shot("editor-14-header-away")
+        try {
+            settled(5_000) { count(more) == 1 && count(keyboardKey) == 1 }
+        } catch (e: AssertionError) {
+            throw AssertionError("header away in a full-screen program, keyboard down: ${count(more)} menu buttons, ${count(keyboardKey)} keyboard buttons", e)
+        }
+        compose.onNodeWithContentDescription(more).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.menu_show_keyboard)).assertExists()
+        // The menu is a window of its own: the back key goes to it, and it closes.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        settled { compose.onAllNodesWithText(compose.activity.getString(R.string.menu_show_keyboard)).fetchSemanticsNodes().isEmpty() }
+        assertEquals("closing the menu stays in the terminal", Route.Term, model.terminalUi.value.route)
+        settled { count(more) == 1 && count(keyboardKey) == 1 }
+        raiseTheRealKeyboard()
     }
 
     private companion object {
