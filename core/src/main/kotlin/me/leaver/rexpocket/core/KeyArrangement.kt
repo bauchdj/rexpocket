@@ -12,11 +12,12 @@ enum class KeyKind { Bar, Group, Screen, Desk, Arrow, Control, Symbol, LetterOrD
 /**
  * A key the bar can draw, on any pill or in a group's panel. Each has a stored name ([pref]), and
  * sits on one pill at most: which one is the person's. Every key but the group keys may also sit in
- * a group's panel ([inGroups]). The keyboard key cannot be removed, only moved: it is the one way to
- * bring the phone keyboard back once it is down.
+ * a group's panel ([inGroups]). The keyboard key cannot be taken off the pills, only moved between
+ * them ([staysOnPill]): it is the one way to bring the phone keyboard back once it is down. In a
+ * group's panel it is a key like any other, which comes off as the others do.
  */
 sealed class BarKey(val pref: String, val kind: KeyKind) {
-    val removable: Boolean get() = this != Keyboard
+    val staysOnPill: Boolean get() = this == Keyboard
     val inGroups: Boolean get() = kind != KeyKind.Group
 
     /** True when the key's face is one narrow character, so a panel row takes seven of them. */
@@ -231,7 +232,7 @@ data class KeyArrangement(
     /** [key] taken off its pill; the keyboard key always stays on one. */
     fun remove(key: BarKey): KeyArrangement {
         val from = pillOf(key)
-        return if (!key.removable || from == null) this else withPill(from, order(from) - key)
+        return if (key.staysOnPill || from == null) this else withPill(from, order(from) - key)
     }
 
     /** [key] moved [by] places within its pill (negative is towards the start), kept in bounds. */
@@ -435,11 +436,11 @@ data class KeyArrangement(
             for ((pill, list) in pills) {
                 val defaults = BAR_KEYS_SO_FAR.filter { legacyPill(it) == pill }
                 for ((i, key) in defaults.withIndex()) {
-                    if (key in placed || key in list || (key in off && key.removable)) continue
+                    if (key in placed || key in list || (key in off && !key.staysOnPill)) continue
                     val before = defaults.subList(0, i).lastOrNull { it in list }
                     list.add(if (before == null) 0 else list.indexOf(before) + 1, key)
                 }
-                list.removeAll { (!perPill && it in off && it.removable) || (it is BarKey.Group && it.id !in ids) }
+                list.removeAll { (!perPill && it in off && !it.staysOnPill) || (it is BarKey.Group && it.id !in ids) }
             }
             return KeyArrangement(pills.getValue(Pill.Left), pills.getValue(Pill.Keys), pills.getValue(Pill.Rest), groupList)
         }

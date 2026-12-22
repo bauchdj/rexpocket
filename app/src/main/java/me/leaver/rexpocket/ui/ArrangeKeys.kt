@@ -242,9 +242,11 @@ private fun SheetScope.MainPage(
                         name = keyName(barKey, arrangement),
                         supporting = when {
                             barKey is BarKey.Group -> arrangement.group(barKey.id)?.let { groupSummary(it, onBar = true) }
-                            !barKey.removable -> stringResource(R.string.arrange_always)
+                            barKey.staysOnPill -> stringResource(R.string.arrange_always)
                             else -> null
                         },
+                        // The keyboard key moves between pills but stays on one.
+                        removable = !barKey.staysOnPill,
                         first = index == 0,
                         last = index == order.lastIndex,
                         onMove = { by -> change { it.move(barKey, by) } },
@@ -313,6 +315,8 @@ private fun SheetScope.GroupPage(
                     barKey = barKey,
                     name = keyName(barKey, arrangement),
                     supporting = if (arrangement.has(barKey)) stringResource(R.string.arrange_also_on_bar) else null,
+                    // Any key comes off a panel, the keyboard key too: the pills keep theirs.
+                    removable = true,
                     first = index == 0,
                     last = index == group.shown.lastIndex,
                     onMove = { by -> change { it.moveInGroup(group.id, barKey, by) } },
@@ -454,13 +458,15 @@ private fun pillShortName(pill: Pill): String = stringResource(
 /**
  * One key in a list. Dragged by its handle, the row follows the finger and takes the place of each
  * row it passes half of; the handle takes the drag as soon as it passes the touch slop, before the
- * sheet's scroll or its drag to close can. [supporting] is a line under the name.
+ * sheet's scroll or its drag to close can. [supporting] is a line under the name. [removable] is
+ * the list's to say: a pill's keeps the keyboard key, a group's panel does not.
  */
 @Composable
 private fun ArrangeRow(
     barKey: BarKey,
     name: String,
     supporting: String?,
+    removable: Boolean,
     first: Boolean,
     last: Boolean,
     onMove: (Int) -> Unit,
@@ -523,7 +529,7 @@ private fun ArrangeRow(
         }
         StepButton(R.drawable.ic_arrow_up, stringResource(R.string.arrange_move_up, name), enabled = !first) { onMove(-1) }
         StepButton(R.drawable.ic_arrow_down, stringResource(R.string.arrange_move_down, name), enabled = !last) { onMove(1) }
-        if (barKey.removable) {
+        if (removable) {
             val label = stringResource(R.string.arrange_remove, name)
             Box(
                 Modifier.size(TOUCH).clickable(role = Role.Button, onClick = onRemove).semantics { contentDescription = label },
