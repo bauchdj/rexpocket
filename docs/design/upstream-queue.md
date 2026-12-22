@@ -227,6 +227,7 @@ ever gets `ccr-30ee0e05-w78lcg` builds.
 | 92 | `rex-blocks`: a pane is sized with the `resize` of the program that made its block (`<creator_name>.resize`, `resizeMethod`): on Rex 1.1.0 a Viewer with `com.superlogical.viewer.resize` and a File browser with `com.superlogical.fs.resize`, which Rex takes at the phone's revision 19 (probed on 1.1.0-preview.2: both 200, the terminal's 409), so they fill the pane instead of keeping 80 columns; a terminal, a block that names no creator and every pane of a Rex whose welcome says `api_server_revision` up to 31 (1.0.1, the stable release, and the pinned preview.22) keep `com.superlogical.terminal.resize`. ScriptedRex takes a server revision and a pane of another flavor (`flavor`), and refuses the terminal's resize for it with 409 as Rex 1.1.0 does (`BlockResizeTest`, `ResizeMethodTest`) | carry for now | not yet | in queue |
 | 93 | `rex-blocks`: an icon the terminal font lacks is drawn, not a missing-glyph box: a cell whose character is private-use (U+E000–U+F8FF, planes 15 and 16, where Nerd Fonts puts its icons) and that the font does not cover is drawn with the bundled Nerd Fonts symbols-only `SymbolsNerdFontMono-Regular.ttf` (Nerd Fonts 3.4.0 at the catalog's pinned commit, SHA-256 `f0f624d9…9561c60`, MIT, `assets/licenses/NerdFontsSymbolsOnly-LICENSE`; `NerdSymbols`, `TerminalView.glyphPaint`), so Rex 1.1.0's File browser shows its folder and file icons on the system monospace (preview run 51110887694's browser shot: boxes). `RealRexPreviewBlocksTest.aFileBrowsersFolderIconIsDrawnNotMissing` compares the folder icon's cell as the pane draws it with the symbols font's and the missing glyph's ink; `docs/terminal-fonts.md` | carry for now | not yet | in queue |
 | 94 | `rex-blocks`: RexShapeTest takes out the two orders Rex does not promise before it compares (`unpromised`, the preview.22 fixture rewritten the same way): the phone's `hosts_changed` are compared as a last section, whenever they came (Rex 1.1.0 on CI sent the phone one of its two at once and the other, and the desk's, only during the phone's resume: preview runs 51098899003 to 51110887694, four of four), and `block_closed` goes last in its step (1.1.0 sends it after the window and view events of the same close, preview.22 before). Rex's docs promise neither: `hosts.put`/`hosts.remove` say every connected client receives a `hosts_changed`, `block.close` that it sends `block_closed` and closes the window if the block was the last, and the one order they promise is that `session_destroyed` is the last event about a session | carry for now | not yet | in queue |
+| 95 | this document: three rex-real flakes in the known flakes below, with their failing runs and the green run of the same code (`RealNvimTypingTest.aFreshInstallTypesIntoNvimKeyByKey`, `CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown`, `PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain`) | carry | no | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -312,6 +313,20 @@ proofs; their mutations and proof workflow are not part of the queue.
   and 34): a pane opened with the keyboard up kept its new terminal's 80x24 under the hold and the
   freeze while Rex was told another size. A terminal not yet given a grid now takes the layout's
   (`TerminalSession.sized`; `KeyboardShiftTest.aTerminalOpenedUnderAHoldingLayoutTakesThatLayoutsGrid`).
+- `RealNvimTypingTest.aFreshInstallTypesIntoNvimKeyByKey` (rex-real's `typing` job, API 34): the
+  phone never took the nvim pane, which was not watched within 30 s; the connection was live but
+  no `session.own_block` or `data.connect` was sent (rex-real run 51137260992 on `603973a7`, whose
+  code differs from `bf6fba6d`'s, green in rex-real run 51127792786, only in upgrade-test and
+  docs). Re-dispatched explicitly as rex-real run 51148427341: green. Again on the queue push of
+  the same commit, rex-real run 51151799161, as "nvim did not start" in 30 s. Not fixed; cause not
+  known.
+- `CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown` (its
+  own fake Rex, in rex-real's core tests): a `TimeoutCancellationException` (rex-real run
+  51110934613). Re-run as rex-real run 51114873034: green. Again in rex-preview run 51151799298's
+  core tests on `603973a7`. Not fixed; cause not known.
+- `PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain` (rex-real's core tests): a
+  `TimeoutCancellationException` (rex-real run 51151799161 on `603973a7`, green in rex-real run
+  51148427341 on the same commit). Not fixed; cause not known.
 
 Fork behaviours still missing: none is known. The one a ported test had set aside, sheet rows that
 wrap a long label at large font sizes (fork `c4ede2ce`, `378b3fdf`; five `LargeFontTest` cases),
