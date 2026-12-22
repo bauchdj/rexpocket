@@ -116,7 +116,11 @@ jobs:
               --tests 'me.leaver.rexpocket.core.PocketSessionTest.aReleasedPaneStaysReleasedWhenItIsShownAgain' > probe-$i.log 2>&1; then
               echo "PROBE $i passed"
             else
-              fails=$((fails + 1)); echo "PROBE $i FAILED"; grep -E "FAILED|Exception|expected" probe-$i.log | head -20
+              fails=$((fails + 1)); echo "PROBE $i FAILED"
+              for x in core/build/test-results/test/*.xml; do
+                grep -q "<failure" "$x" && grep -A6 "<failure" "$x" | sed "s#^#PROBE $i $(basename $x .xml): #" | head -8
+              done
+              mkdir -p core/build/probe && cp -r core/build/test-results/test core/build/probe/run-$i
             fi
           done
           kill $(jobs -p) || true
@@ -193,6 +197,7 @@ jobs:
           name: rex-real-test-reports
           path: |
             core/build/reports/tests/test
+            core/build/probe
             app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
 
