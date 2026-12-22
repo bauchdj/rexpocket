@@ -499,9 +499,16 @@ class PocketSessionTest {
                 val mine = session.state.value.clientId
                 val blockA = awaitShownPane(session)
 
+                // Each watch ends only once the phone has its claim's answer too (owning), not as
+                // soon as Rex names it: a watch cancelled with session.own_block still unanswered
+                // retires the control connection, as it must for a call it cannot know the outcome
+                // of, and the phone comes back as a new client, so `mine` no longer names it (rex-real
+                // run 51151799161: own_block answered, then `lost`, then the split by a new client).
                 val firstWatch = collectPane(scope, session, blockA, StringBuilder())
                 try {
-                    withTimeout(15_000) { while (ownerOnServer(endpoint, sessionId!!, blockA) != mine) delay(100) }
+                    withTimeout(15_000) {
+                        while (ownerOnServer(endpoint, sessionId!!, blockA) != mine || !session.state.value.owning) delay(100)
+                    }
                 } finally {
                     firstWatch.cancel()
                 }
@@ -520,7 +527,9 @@ class PocketSessionTest {
                 }
                 val secondWatch = collectPane(scope, session, blockB!!, StringBuilder())
                 try {
-                    withTimeout(15_000) { while (ownerOnServer(endpoint, sessionId!!, blockB) != mine) delay(100) }
+                    withTimeout(15_000) {
+                        while (ownerOnServer(endpoint, sessionId!!, blockB) != mine || !session.state.value.owning) delay(100)
+                    }
                     assertFalse("showing another pane should not be released", session.state.value.released)
                 } finally {
                     secondWatch.cancel()
