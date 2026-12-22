@@ -36,6 +36,7 @@ import me.leaver.rexpocket.core.KeyModifiers
 import me.leaver.rexpocket.core.KeyPreset
 import me.leaver.rexpocket.core.Latch
 import me.leaver.rexpocket.core.Mod
+import me.leaver.rexpocket.core.Pill
 import me.leaver.rexpocket.data.HostStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -427,6 +428,32 @@ class ArrangeKeysTest {
         compose.onAllNodes(hasText(why)).assertCountEquals(2)
         compose.mainClock.autoAdvance = true
         assertTrue(stored().has(BarKey.Keyboard))
+    }
+
+    /**
+     * The keyboard key in a group's panel comes off it as any key does: only the pills keep theirs
+     * (Sol, Release B: in Fn it was locked, with no Remove).
+     */
+    @Test
+    fun theKeyboardKeyComesOffAGroupsPanelAndStaysOnItsPill() {
+        openGroup("Fn")
+        openAddKeys(0)
+        chip(BarKey.Keyboard).performScrollTo().performClick()
+        compose.waitForIdle()
+        back()
+        assertTrue("the keyboard key is in Fn", BarKey.Keyboard in stored().group(BarKey.FN_GROUP)!!.keys)
+        assertTrue("its row in Fn's list", rowShown(BarKey.Keyboard))
+        compose.onAllNodes(hasText(string(R.string.arrange_always))).assertCountEquals(0)
+
+        tap(string(R.string.arrange_remove, name(BarKey.Keyboard)))
+        assertFalse("its row is gone from Fn's list", rowShown(BarKey.Keyboard))
+        assertFalse("and from Fn", BarKey.Keyboard in stored().group(BarKey.FN_GROUP)!!.keys)
+        assertEquals("the pill keeps it", Pill.Rest, stored().pillOf(BarKey.Keyboard))
+
+        // On the list the pill's row still has the lock, not a Remove.
+        back()
+        compose.onNodeWithContentDescription(string(R.string.arrange_cannot_remove, name(BarKey.Keyboard), string(R.string.arrange_always))).assertExists()
+        compose.onAllNodes(hasContentDescription(string(R.string.arrange_remove, name(BarKey.Keyboard)))).assertCountEquals(0)
     }
 
     @Test

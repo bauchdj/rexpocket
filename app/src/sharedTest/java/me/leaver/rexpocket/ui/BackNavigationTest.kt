@@ -1,8 +1,10 @@
 package me.leaver.rexpocket.ui
 
+import android.app.Application
 import android.app.Dialog
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -151,6 +153,118 @@ class BackNavigationTest {
 
             systemBack()
             assertRow(R.string.settings_developer, "Back from Diagnostics goes to Settings, where it opened")
+            systemBack()
+            assertNoSheet("Back from the first page closes Settings")
+        }
+    }
+
+    /**
+     * The app set on the activity as MainActivity sets it, from this one place every time: saved
+     * state finds its values again by where they sit in the composition, so the first content and
+     * the one after a recreation must be the same lambda (the test rule's own setContent is another).
+     */
+    private fun show(model: RexViewModel) {
+        compose.activityRule.scenario.onActivity { it.setContent { RexPocketApp(model) } }
+        compose.waitForIdle()
+    }
+
+    /**
+     * The activity made again, as Android makes it after a change of configuration it does not
+     * handle itself (a theme, a font size, a language): [model] stays, as the activity's view model
+     * store outlives the activity, the saved state comes back and the app is composed anew. With
+     * [processDeath] the model goes too, as when Android stopped the app in the background: only the
+     * saved state is left, and a new model starts as MainActivity starts one after that.
+     */
+    private fun recreate(desk: RexOnDesk, app: Application, model: RexViewModel, processDeath: Boolean = false): RexViewModel {
+        compose.activityRule.scenario.recreate()
+        val next = if (processDeath) desk.launch(compose, app, recreated = true) else model
+        show(next)
+        return next
+    }
+
+    private fun backupOpen() = compose.onAllNodes(hasTestTag(BACKUP_TAG)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Settings › General › Export and import settings, open over the home. */
+    private fun openBackup(model: RexViewModel) {
+        compose.openSettings()
+        tap(R.string.settings_group_general)
+        tap(R.string.backup_title)
+        compose.awaitThat(5_000) { backupOpen() }
+        assertEquals("the backup sheet is the model's", true, model.settingsBackup.step.value != null)
+    }
+
+    @Test
+    fun settingsComesBackOnItsPageAfterARecreation() {
+        RexOnDesk().use { desk ->
+            val app = freshApp()
+            desk.saveFor(app)
+            val model = desk.launch(compose, app)
+            show(model)
+            compose.openSettings()
+            tap(R.string.settings_keyboard)
+            assertRow(R.string.controls_title, "Keyboard is open")
+
+            recreate(desk, app, model)
+            assertRow(R.string.controls_title, "Settings comes back on Keyboard after a recreation")
+            systemBack()
+            assertRow(R.string.settings_keyboard, "Back from Keyboard still goes to the first page")
+            systemBack()
+            assertNoSheet("Back from the first page closes Settings")
+        }
+    }
+
+    /** Sol's case (Release B): the backup sheet is the model's and outlived the way back to Settings. */
+    @Test
+    fun theBackupSheetGoesBackToSettingsAfterARecreation() {
+        RexOnDesk().use { desk ->
+            val app = freshApp()
+            desk.saveFor(app)
+            val model = desk.launch(compose, app)
+            show(model)
+            openBackup(model)
+
+            recreate(desk, app, model)
+            compose.awaitThat(5_000) { backupOpen() }
+            systemBack()
+            compose.awaitThat(5_000) { !backupOpen() }
+            assertRow(R.string.backup_title, "Back from the backup sheet goes to Settings › General after a recreation")
+            systemBack()
+            assertRow(R.string.settings_group_general, "then to the first page")
+            systemBack()
+            assertNoSheet("Back from the first page closes Settings")
+            assertEquals(Route.Home, model.terminalUi.value.route)
+        }
+    }
+
+    /**
+     * After Android stopped the app in the background a screen Settings opened comes back with its
+     * way back, and one the model held (backup) is gone with the model: Settings is back on its page.
+     */
+    @Test
+    fun aScreenSettingsOpenedKeepsItsWayBackWhenAndroidStopsTheApp() {
+        RexOnDesk().use { desk ->
+            val app = freshApp()
+            desk.saveFor(app)
+            var model = desk.launch(compose, app)
+            show(model)
+            compose.openSettings()
+            tap(R.string.settings_developer)
+            compose.awaitThat(5_000) { compose.onAllNodes(hasText(string(R.string.diagnostics))).fetchSemanticsNodes().isNotEmpty() }
+
+            model = recreate(desk, app, model, processDeath = true)
+            compose.awaitThat(5_000) { compose.onAllNodes(hasText(string(R.string.diagnostics))).fetchSemanticsNodes().isNotEmpty() }
+            assertFalse("Diagnostics comes back as it was", shows(R.string.settings_developer))
+            systemBack()
+            assertRow(R.string.settings_developer, "Back from Diagnostics goes to Settings after Android stopped the app")
+            systemBack()
+            assertNoSheet("Back from the first page closes Settings")
+
+            openBackup(model)
+            model = recreate(desk, app, model, processDeath = true)
+            assertRow(R.string.backup_title, "the backup went with the model: Settings is back on General")
+            assertFalse("no backup sheet without its model", backupOpen())
+            systemBack()
+            assertRow(R.string.settings_group_general, "then the first page")
             systemBack()
             assertNoSheet("Back from the first page closes Settings")
         }
