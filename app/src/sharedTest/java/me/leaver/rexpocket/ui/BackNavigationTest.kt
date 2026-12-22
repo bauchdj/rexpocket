@@ -93,6 +93,23 @@ class BackNavigationTest {
         return up
     }
 
+    /**
+     * Puts the keyboard away with Back if it comes up within [ms]. A keyboard still rising takes the
+     * Back meant for the screen under it, so the test waits for it rather than looking once.
+     */
+    private fun backPastKeyboard(ms: Long = 2_000) {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) {
+            compose.waitForIdle()
+            if (imeUp()) {
+                systemBack()
+                compose.awaitThat(5_000) { !imeUp() }
+                return
+            }
+            Thread.sleep(50)
+        }
+    }
+
     private fun openMenu() {
         compose.onNodeWithContentDescription(string(R.string.action_more)).performClick()
         compose.waitForIdle()
@@ -162,15 +179,14 @@ class BackNavigationTest {
             openMenu()
             tap(R.string.find_title)
             compose.awaitThat(5_000) { findOpen() }
-            // The find field may have raised the keyboard: Back puts that away first, as the system does.
-            if (imeUp()) {
-                systemBack()
-                compose.awaitThat(5_000) { !imeUp() }
-            }
+            // The find field may raise the keyboard: Back puts that away first, as the system does.
+            backPastKeyboard()
             systemBack()
             compose.awaitThat(5_000) { !findOpen() }
             assertEquals("Back closes Find and stays in the terminal", Route.Term, model.terminalUi.value.route)
 
+            // The pane may take the keyboard as Find closes; that too goes first.
+            backPastKeyboard()
             systemBack()
             compose.awaitThat(5_000) { model.terminalUi.value.route == Route.Home }
         }
