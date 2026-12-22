@@ -90,15 +90,18 @@ seed_keyboard() {
 	echo "== old: Autocorrect stored On, the C-c key at Hold, Tab off the key bar"
 	open_keyboard_settings old
 	echo "old: Autocorrect $(row_detail Autocorrect), C-c key $(row_detail 'C-c key')"
-	# On by default in this build and off by default from the next: Off, then On, so On is stored.
-	tap_row Autocorrect
-	sleep 1
+	# On by default up to pocket.212, Off from pocket.217 (and in the new build): to Off if the old
+	# build starts On, then On, so On is stored whichever release is the old one.
+	local i
+	if [ "$(row_detail Autocorrect)" != Off ]; then
+		tap_row Autocorrect || fail "no Autocorrect row in the old build's Settings › Keyboard"
+		sleep 1
+	fi
 	[ "$(row_detail Autocorrect)" = Off ] || fail "Autocorrect did not turn off in the old build (it says $(row_detail Autocorrect))"
 	tap_row Autocorrect
 	sleep 1
-	[ "$(row_detail Autocorrect)" = On ] || fail "Autocorrect did not turn back on in the old build (it says $(row_detail Autocorrect))"
+	[ "$(row_detail Autocorrect)" = On ] || fail "Autocorrect did not turn on in the old build (it says $(row_detail Autocorrect))"
 	# The row steps Tap > Hold > Tap.
-	local i
 	for i in 1 2; do
 		[ "$(row_detail 'C-c key')" = 'Hold unless busy' ] && break
 		tap_row 'C-c key' || fail "no C-c key row in the old build's Settings › Keyboard"
