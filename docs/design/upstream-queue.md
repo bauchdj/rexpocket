@@ -208,6 +208,10 @@ ever gets `ccr-30ee0e05-w78lcg` builds.
 | 73 | `pane-edge`: a program's own background reaches the pane's edges: the part of a row and of a column the grid does not fill, and the pane's margins, take the colour the program paints its last row (nvim's colour scheme), so no black bands frame an editor; the gap to the key bar is measured on the device | upstreamable later | not yet | in queue |
 | 74 | fix in `fork-release` and `ci-workflows`: no push publishes; `promote.yml` publishes one android-apk run of `queue` on an explicit dispatch, only after CI, device-test, netbird-e2e, rex-integration and rex-real passed on its commit and an upgrade-test of that run passed from the newest release (upgrade-test names the run in its run-name and records it in `upgrade-record`), with the run's own APKs, nothing rebuilt | carry | no | in queue |
 | 75 | fix in `keyboard-rows`: after the switch, the tab and split-pane cases check that the input method serves the new pane's keyboard view and that what it commits reaches the new pane at Rex, not the one left | carry for now | not yet | in queue |
+| 76 | `ime-keys`: Autocorrect is off until the person turns it on, and while the pane's program is on the alternate screen (nvim, htop, less) the keyboard view asks for a visible-password field, the one kind Gboard does not compose words in even under NO_SUGGESTIONS, so `i` reaches nvim as a key; a shell keeps NO_SUGGESTIONS (or autocorrect) and the keyboard's other layouts. rex-real's `typing` job types into real nvim over a real Rex with the emulator's own keyboard (`RealNvimTypingTest`, Autocorrect default, on, off, and a hardware keyboard), and fails on the code before the fix | upstreamable later | not yet | in queue |
+| 77 | `keybar-default`: the key bar is always there by default (`key_bar_mode`: always, keyboard or never) and a desk keyboard hiding it is its own switch (`key_bar_desk_hides`), both read from 0.3.10's `key_bar_always` on upgrade and carried by the settings backup; the terminal's ⋯ menu always starts with the command palette and the phone's actions (paste, send a file, insert path, show or hide the keyboard, full screen, compose) | carry | not yet | in queue |
+| 78 | fix in `ci-workflows`: promote.yml, promote.sh and upgrade-test say why a re-run android-apk run is refused: each attempt uploads its own `rexpocket-apks` under the same name (run 50914111641 lists two), so neither check finds the single artifact it binds to | carry | no | in queue |
+| 79 | fix in `ci-workflows`: upgrade-test drives pocket.212's own home on the old side, runs a real Rex for the release legs, sets Autocorrect, the C-c key and the key arrangement on the old build and checks them and the key bar with the screen keyboard down on the new one; the emulator boots with no PS/2 keyboard (`i8042.nokbd=1`) so Android sees a phone | carry | no | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -232,7 +236,10 @@ that the saved key signs in again without a new host-key prompt. The released AP
 and the emulator's ARM translation stops the Go Netbird node, so a third job builds the Netbird APK
 for x86_64 from the release's tag and from the android-apk run's own commit (whatever ref the
 workflow ran on), joins the old build to netbird-e2e's control plane, and checks that the same
-Netbird peer comes back online after the update with no new registration. It holds no secret.
+Netbird peer comes back online after the update with no new registration. The release legs also
+run a real Rex: the old build's Autocorrect, C-c key and key arrangement are set through its
+screens and must hold in the new build, whose key bar must be on screen in a terminal with the
+screen keyboard down. It holds no secret.
 
 **Parity regression coverage.** Row 61 is checked at the `Connections` boundary by
 `ConnectionsRoutesTest.anAlternateAddressConnectsThroughTheAddonsDialerWithoutAProxy`, not only
