@@ -402,8 +402,13 @@ class RealRexPreviewBlocksTest {
         // Short: a phone's narrow pane may cut long names in the browser's name column.
         val BROWSER_ENTRIES = listOf("probe-a.txt", "probe-d/")
 
-        /** Words of each block's key hints that a phone's width still shows. */
-        const val VIEWER_HINT = "reload"
+        /**
+         * Words of each block's key hints that a phone's width still shows. On the emulator's
+         * pane the Viewer keeps `tab hex · i details · w wrap · # numbers · q close` (preview run
+         * 51158135017; `r reload` is one it leaves out) and the File browser
+         * `enter open · h up · / filter · y copy path · q close`.
+         */
+        const val VIEWER_HINT = "numbers"
         const val BROWSER_HINT = "filter"
 
         /** Nerd Fonts' folder icon, which the File browser draws before a directory's name. */
