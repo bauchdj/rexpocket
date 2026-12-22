@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.internal.ws.RealWebSocket
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -81,7 +82,7 @@ class StreamClosedPaneTest {
             stream().feeds().first { feed ->
                 if (feed is TerminalFeed.Output) seen.append(feed.bytes.toString(Charsets.UTF_8))
                 // The phone has the first bytes: its network goes, with no close, so it resumes.
-                if ("first" in seen && dropped.compareAndSet(false, true)) sockets.first().cancel()
+                if ("first" in seen && dropped.compareAndSet(false, true)) sever(sockets.first())
                 "again" in seen
             }
         }
@@ -138,6 +139,15 @@ class StreamClosedPaneTest {
             tickets.incrementAndGet()
             Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { (it + 1).toByte() })
         }
+    }
+
+    /**
+     * The connection goes without a close frame, as ScriptedRex severs one: a server-side socket
+     * has no call to cancel, so its source is closed under it.
+     */
+    private fun sever(socket: WebSocket) {
+        val field = socket.javaClass.getDeclaredField("streams").apply { isAccessible = true }
+        (field.get(socket) as RealWebSocket.Streams).source.close()
     }
 
     /** A WELCOME: its op, a 16-byte resume token, three zero bytes, Rex's keep in ms and the nonce, little-endian. */
