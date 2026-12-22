@@ -1,8 +1,12 @@
 package me.leaver.rexpocket.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.app.Application
 import android.app.UiAutomation
 import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
@@ -15,6 +19,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -25,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -76,11 +82,13 @@ class RealNvimTypingTest {
     private var model: RexViewModel? = null
     private var screenKeyboard: ScreenKeyboard? = null
     private var showImeBefore = ""
+    private var madeAgain: Application.ActivityLifecycleCallbacks? = null
 
     @Before
     fun rex() {
         assumeTrue("rexHost, rexPort and typingDir name the Rex and the directory for the files", endpoint.host.isNotBlank() && dir.isNotBlank())
         check(ghosttyLoads()) { "libghostty is not here to draw the pane" }
+        settleTheInstall()
         shell("mkdir -p $SHOTS")
         // The image's own keyboard, picked as a person's keyboard: Gboard, or AOSP LatinIME.
         val installed = shell("ime list -a -s").lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -109,6 +117,7 @@ class RealNvimTypingTest {
 
     @After
     fun stop() {
+        madeAgain?.let { ApplicationProvider.getApplicationContext<Application>().unregisterActivityLifecycleCallbacks(it) }
         model?.let { compose.disconnectAll(it) }
         if (::desk.isInitialized) desk.close()
         if (showImeBefore == "0" || showImeBefore == "1") shell("settings put secure show_ime_with_hard_keyboard $showImeBefore")
@@ -223,11 +232,54 @@ class RealNvimTypingTest {
         model = m
         // The emulator reports a keyboard on the desk, which takes the key bar away; keep it, as on a phone.
         compose.runOnUiThread { m.setKeyBarDeskHides(false) }
-        compose.setContent { RexPocketApp(m) }
+        show(app, m)
         // The shell's prompt is on the pane: it reads what is typed from now on.
         awaitScreen("the shell's prompt on the pane", 30_000) { it.isNotBlank() }
         Log.i(TAG, "$case: autocorrect ${m.autocorrect.value}")
     }
+
+    /**
+     * Waits until every broadcast sent so far has reached its receivers. The first case starts on an
+     * emulator still handling the install it was just given, and as the system handles the app's
+     * PACKAGE_ADDED it makes the activity again (rex-real runs 51137260992 and 51151799161: the
+     * activity destroyed and made anew just after PermissionController and SdkSandboxManager handled
+     * me.leaver.rexpocket's PACKAGE_ADDED, 5 and 10 s into the case). Left to come in the middle of a
+     * case, that takes the keyboard down under the taps that type.
+     */
+    private fun settleTheInstall() {
+        val started = SystemClock.elapsedRealtime()
+        val said = shell(if (Build.VERSION.SDK_INT >= 34) "am wait-for-broadcast-barrier" else "am wait-for-broadcast-idle").trim()
+        Log.i(TAG, "broadcasts delivered after ${SystemClock.elapsedRealtime() - started} ms: $said")
+    }
+
+    /**
+     * The app on the activity as MainActivity puts it there, and again on any activity Android makes
+     * anew, as MainActivity's onCreate does: a change it makes the activity again for would otherwise
+     * leave an empty window, with the model and its connection still running behind it (the case
+     * then waited 30 s for a pane that was no longer drawn).
+     */
+    private fun show(app: Application, m: RexViewModel) {
+        val again = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity !is ComponentActivity) return
+                Log.i(TAG, "$case: Android made the activity again; the app is put on it again")
+                activity.showApp(m)
+            }
+
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        app.registerActivityLifecycleCallbacks(again)
+        madeAgain = again
+        compose.runOnUiThread { compose.activity.showApp(m) }
+    }
+
+    /** From one place, so saved state finds its values again after a recreation (see BackNavigationTest). */
+    private fun ComponentActivity.showApp(m: RexViewModel) = setContent { RexPocketApp(m) }
 
     /** nvim on a fresh file in the runner's directory, started in the pane's shell. */
     private fun startNvim(file: String) {
