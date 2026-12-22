@@ -125,8 +125,8 @@ class TerminalStream(
                 throw e
             } catch (e: Exception) {
                 trace("stream open failed after ${elapsed(openedAt)}ms: ${e.javaClass.simpleName}: ${e.message}")
-                // The pane closed while its stream was opening: Rex ended it with 4000 or refused it
-                // as closed. No attempt can reach it, and each one would ask for a ticket again.
+                // The pane closed while its stream was opening: Rex ended it with 4000 or refused its
+                // HELLO as closed. No attempt can reach it, and each one would ask for a ticket again.
                 if (e is DroppedStream && e.fatal) throw e
                 if (++attempt > MAX_ATTEMPTS) throw e
                 pause(backoff(attempt))
@@ -237,7 +237,7 @@ class TerminalStream(
             .url(endpoint().ws("/api/data"))
             .header("Sec-WebSocket-Protocol", PROTOCOL)
             .build()
-        val ws = httpFactory().newWebSocket(request, listener(opened, welcome, frames))
+        val ws = httpFactory().newWebSocket(request, listener(opened, welcome, frames, resuming))
         active = ws
         try {
             val handshake = hello.await()
@@ -265,6 +265,7 @@ class TerminalStream(
         opened: CompletableDeferred<WebSocket>,
         welcome: CompletableDeferred<Connected>,
         frames: Channel<Frame>,
+        resuming: Boolean,
     ) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened.complete(webSocket)
@@ -282,7 +283,9 @@ class TerminalStream(
                     is Welcome.Rejected -> welcome.completeExceptionally(
                         DroppedStream(
                             "Rex refused the stream (${answer.reason})",
-                            fatal = answer.reason == REJECT_CLOSED,
+                            // A HELLO refused as closed is a pane that closed. A RESUME is refused the same
+                            // way for a stream Rex no longer holds, on a pane still open: a HELLO starts it again.
+                            fatal = answer.reason == REJECT_CLOSED && !resuming,
                             // A stream that already exists answers the same way; resuming replaces it.
                             restart = answer.reason != REJECT_IN_USE,
                         ),
