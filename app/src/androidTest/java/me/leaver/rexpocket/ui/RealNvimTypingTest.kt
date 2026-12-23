@@ -486,6 +486,7 @@ class RealNvimTypingTest {
                 }
                 found ?: throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
             }
+            Log.i("RealNvimTypingTest", "probe: tap $wanted '${key.label}' at ${key.bounds.centerX()},${key.bounds.centerY()}")
             tap(key.bounds.centerX().toFloat(), key.bounds.centerY().toFloat())
         }
 

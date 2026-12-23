@@ -168,16 +168,46 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         val connection = requireNotNull(super.onCreateInputConnection(outAttrs))
+        android.util.Log.i("ImeProbe", "new connection type=${outAttrs.inputType} editable='$editableText' line=${line}")
         editor = connection
         return object : InputConnectionWrapper(connection, false) {
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
-                modifiedKey(text) || super.commitText(text, newCursorPosition)
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                android.util.Log.i("ImeProbe", "commitText '$text' editable='$editableText' batch=$inBatch")
+                return modifiedKey(text) || super.commitText(text, newCursorPosition)
+            }
 
             @RequiresApi(33)
-            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
-                modifiedKey(text) || super.commitText(text, newCursorPosition, textAttribute)
+            override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+                android.util.Log.i("ImeProbe", "commitText3 '$text' editable='$editableText' batch=$inBatch")
+                return modifiedKey(text) || super.commitText(text, newCursorPosition, textAttribute)
+            }
 
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                android.util.Log.i("ImeProbe", "setComposingText '$text' editable='$editableText'")
+                return super.setComposingText(text, newCursorPosition)
+            }
+
+            override fun setComposingRegion(start: Int, end: Int): Boolean {
+                android.util.Log.i("ImeProbe", "setComposingRegion $start..$end editable='$editableText'")
+                return super.setComposingRegion(start, end)
+            }
+
+            override fun beginBatchEdit(): Boolean {
+                android.util.Log.i("ImeProbe", "beginBatchEdit")
+                return super.beginBatchEdit()
+            }
+
+            override fun endBatchEdit(): Boolean {
+                android.util.Log.i("ImeProbe", "endBatchEdit editable='$editableText'")
+                return super.endBatchEdit()
+            }
+
+            override fun closeConnection() {
+                android.util.Log.i("ImeProbe", "closeConnection editable='$editableText'")
+                super.closeConnection()
+            }
             override fun finishComposingText(): Boolean {
+                android.util.Log.i("ImeProbe", "finishComposingText editable='$editableText'")
                 val buffer = editableText
                 val start = BaseInputConnection.getComposingSpanStart(buffer)
                 val end = BaseInputConnection.getComposingSpanEnd(buffer)
@@ -185,22 +215,28 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
                 return super.finishComposingText()
             }
 
-            override fun setSelection(start: Int, end: Int): Boolean =
-                super.setSelection(start, end).also { if (!inBatch) syncTerminal() }
+            override fun setSelection(start: Int, end: Int): Boolean {
+                android.util.Log.i("ImeProbe", "setSelection $start,$end editable='$editableText'")
+                return super.setSelection(start, end).also { if (!inBatch) syncTerminal() }
+            }
 
-            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
-                deleteAroundCursor(beforeLength, afterLength, byCodePoint = false)
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                android.util.Log.i("ImeProbe", "deleteSurroundingText $beforeLength,$afterLength editable='$editableText'")
+                return deleteAroundCursor(beforeLength, afterLength, byCodePoint = false)
+            }
 
-            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-                deleteAroundCursor(beforeLength, afterLength, byCodePoint = true)
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                android.util.Log.i("ImeProbe", "deleteSurroundingTextInCodePoints $beforeLength,$afterLength editable='$editableText'")
+                return deleteAroundCursor(beforeLength, afterLength, byCodePoint = true)
+            }
 
             @Suppress("DEPRECATION") // Older keyboards deliver dictated strings as ACTION_MULTIPLE.
-            override fun sendKeyEvent(event: KeyEvent): Boolean = when (event.action) {
+            override fun sendKeyEvent(event: KeyEvent): Boolean = android.util.Log.i("ImeProbe", "sendKeyEvent $event").let { when (event.action) {
                 KeyEvent.ACTION_DOWN -> onKeyDown(event.keyCode, event)
                 KeyEvent.ACTION_UP -> onKeyUp(event.keyCode, event)
                 KeyEvent.ACTION_MULTIPLE -> event.characters?.let { commitText(it, 1) } ?: false
                 else -> false
-            }
+            } }
 
             override fun performEditorAction(actionCode: Int): Boolean {
                 submit()
@@ -250,6 +286,7 @@ internal class TerminalImeView(context: Context, private val flushInput: ((Strin
             val caret = selectionEnd.takeIf { it >= 0 && selectionStart == it }
             line.edit(committed ?: buffer.toString(), caret)
         }
+        android.util.Log.i("ImeProbe", "sync buffer='$buffer' composing=$start..$end committed=$committed -> back=${edit.backspaces} insert='${edit.insert}' move=${edit.moveBefore}/${edit.moveAfter}")
         move(edit.moveBefore)
         repeat(edit.backspaces) { key(KeyEvent.KEYCODE_DEL) }
         if (edit.insert.isNotEmpty()) target.sendText(edit.insert)
