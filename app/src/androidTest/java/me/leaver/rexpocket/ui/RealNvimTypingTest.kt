@@ -559,23 +559,40 @@ class RealNvimTypingTest {
         var remakeOnTap = -1
         private var taps = 0
 
-        /** Probe only: Gboard remakes its keyboard while the finger is down, as Play services' own component changes make it. */
+        init {
+            automation.setOnAccessibilityEventListener { e ->
+                if (e.packageName?.contains("inputmethod") == true || e.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                    Log.i(
+                        "RealNvimTypingTest",
+                        "probe: a11y ${android.view.accessibility.AccessibilityEvent.eventTypeToString(e.eventType)} pkg=${e.packageName} " +
+                            "cls=${e.className} changes=${e.contentChangeTypes} win=${e.windowId} windowChanges=${e.windowChanges} src=${e.source?.hashCode()}",
+                    )
+                }
+            }
+        }
+
+        private fun snapshot(): String {
+            val w = window()
+            val root = w?.root
+            val l = keys().filter { it.label == "l" }.map { it.node.hashCode() }
+            return "window ${w?.id} layer ${w?.layer} root ${root?.hashCode()} children ${root?.childCount} l-nodes $l nodes ${nodes().size}"
+        }
+
+        /** Probe only: Play services changes a component while the finger is down, as its own flags make it. */
         private fun remakeUnderTheFinger() {
             val leaf = nodes().lastOrNull { it.childCount == 0 }
-            if (leaf == null) {
-                Log.i("RealNvimTypingTest", "probe: no key node to watch")
-                return
-            }
+            val root0 = window()?.root
+            val keyL = keys().firstOrNull { it.label == "l" }?.node
+            Log.i("RealNvimTypingTest", "probe: before ${snapshot()}")
+            val d0 = probeShell("dumpsys input_method").lines().toSet()
             val component = "com.google.android.gms/com.google.android.gms.auth.managed.ui.SetNewPasswordActivity"
-            val until = SystemClock.uptimeMillis() + 8_000
-            var toggles = 0
-            while (leaf.refresh() && SystemClock.uptimeMillis() < until) {
-                val out = probeShell(if (toggles++ % 2 == 0) "pm enable $component" else "pm disable $component")
-                Log.i("RealNvimTypingTest", "probe: toggle $toggles: ${out.trim()}")
-                val wait = SystemClock.uptimeMillis() + 1_000
-                while (leaf.refresh() && SystemClock.uptimeMillis() < wait) Thread.sleep(50)
-            }
-            Log.i("RealNvimTypingTest", "probe: keyboard remade under the finger: ${!leaf.refresh()} after $toggles toggles")
+            Log.i("RealNvimTypingTest", "probe: enable: ${probeShell("pm enable $component").trim()}")
+            Thread.sleep(1_000)
+            Log.i("RealNvimTypingTest", "probe: disable: ${probeShell("pm disable $component").trim()}")
+            Thread.sleep(3_000)
+            Log.i("RealNvimTypingTest", "probe: after ${snapshot()}; leaf refresh ${leaf?.refresh()} root refresh ${root0?.refresh()} l refresh ${keyL?.refresh()}")
+            val d1 = probeShell("dumpsys input_method").lines()
+            d1.filter { it !in d0 }.take(60).forEach { Log.i("RealNvimTypingTest", "probe: dumpsys+ $it") }
         }
 
         private fun probeShell(command: String): String =
