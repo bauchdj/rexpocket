@@ -157,6 +157,7 @@ class RealNvimTypingTest {
         raiseTheRealKeyboard()
         val keys = ScreenKeyboard(automation, ::editor).also { screenKeyboard = it }
         Log.i(TAG, "$case: the keyboard's keys: ${keys.describe()}")
+        if (case == "defaults") keys.remakeOnTap = 4
         // The keyboard is up at the shell first, as when a person starts nvim from it.
         startNvim(file)
         keys.type("i")
@@ -631,7 +632,24 @@ class RealNvimTypingTest {
             }
         }
 
+        var remakeOnTap = -1
         private var taps = 0
+
+        private fun probeShell(command: String): String =
+            automation.executeShellCommand(command).use { fd -> ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().decodeToString() }
+
+        private fun rebuilds(): Int = Regex("onCreateInputView").findAll(probeShell("logcat -d -s GoogleInputMethodService:I")).count()
+
+        /** Probe only: Play services changes a component while the finger is down, as its own flags make it. */
+        private fun remakeUnderTheFinger() {
+            val before = rebuilds()
+            val component = "com.google.android.gms/com.google.android.gms.auth.managed.ui.SetNewPasswordActivity"
+            probeShell("pm enable $component")
+            Thread.sleep(1_000)
+            probeShell("pm disable $component")
+            Thread.sleep(3_000)
+            Log.i("RealNvimTypingTest", "probe: Gboard rebuilt its keys under the finger: ${rebuilds() > before}")
+        }
 
         /**
          * This keyboard's tap marks. Each case's keyboard numbers its taps from 1 and the log holds
@@ -645,6 +663,7 @@ class RealNvimTypingTest {
             Log.i(TAG, "$marks$n down")
             val down = SystemClock.uptimeMillis()
             inject(MotionEvent.ACTION_DOWN, down, down, x, y)
+            if (n == remakeOnTap) remakeUnderTheFinger()
             Thread.sleep(40)
             inject(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x, y)
             Log.i(TAG, "$marks$n up")
