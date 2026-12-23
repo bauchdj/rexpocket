@@ -157,6 +157,7 @@ class RealNvimTypingTest {
         raiseTheRealKeyboard()
         val keys = ScreenKeyboard(automation, ::editorText).also { screenKeyboard = it }
         Log.i(TAG, "$case: the keyboard's keys: ${keys.describe()}")
+        if (case == "defaults") keys.remakeOnTap = 3
         // The keyboard is up at the shell first, as when a person starts nvim from it.
         startNvim(file)
         keys.type("i")
@@ -555,9 +556,35 @@ class RealNvimTypingTest {
             }
         }
 
+        var remakeOnTap = -1
+        private var taps = 0
+
+        /** Probe only: Gboard remakes its keyboard while the finger is down, as Play services' own component changes make it. */
+        private fun remakeUnderTheFinger() {
+            val leaf = nodes().lastOrNull { it.childCount == 0 }
+            if (leaf == null) {
+                Log.i("RealNvimTypingTest", "probe: no key node to watch")
+                return
+            }
+            val component = "com.google.android.gms/com.google.android.gms.auth.managed.ui.SetNewPasswordActivity"
+            val until = SystemClock.uptimeMillis() + 8_000
+            var toggles = 0
+            while (leaf.refresh() && SystemClock.uptimeMillis() < until) {
+                val out = probeShell(if (toggles++ % 2 == 0) "pm enable $component" else "pm disable $component")
+                Log.i("RealNvimTypingTest", "probe: toggle $toggles: ${out.trim()}")
+                val wait = SystemClock.uptimeMillis() + 1_000
+                while (leaf.refresh() && SystemClock.uptimeMillis() < wait) Thread.sleep(50)
+            }
+            Log.i("RealNvimTypingTest", "probe: keyboard remade under the finger: ${!leaf.refresh()} after $toggles toggles")
+        }
+
+        private fun probeShell(command: String): String =
+            automation.executeShellCommand(command).use { fd -> ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().decodeToString() }
+
         private fun tap(x: Float, y: Float) {
             val down = SystemClock.uptimeMillis()
             inject(MotionEvent.ACTION_DOWN, down, down, x, y)
+            if (taps++ == remakeOnTap) remakeUnderTheFinger()
             Thread.sleep(40)
             inject(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x, y)
             // About a person's pace, and room for the keyboard's own work between keys.
