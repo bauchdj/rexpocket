@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.click
@@ -154,7 +155,7 @@ class RealNvimTypingTest {
     private fun softKeyboardScenario(file: String, text: String) {
         shell("settings put secure show_ime_with_hard_keyboard 1")
         raiseTheRealKeyboard()
-        val keys = ScreenKeyboard(automation).also { screenKeyboard = it }
+        val keys = ScreenKeyboard(automation, ::editorText).also { screenKeyboard = it }
         Log.i(TAG, "$case: the keyboard's keys: ${keys.describe()}")
         // The keyboard is up at the shell first, as when a person starts nvim from it.
         startNvim(file)
@@ -361,6 +362,13 @@ class RealNvimTypingTest {
         return name
     }
 
+    /** What the focused editor holds: the keyboard's commits land there before the app sends them on. */
+    private fun editorText(): String? {
+        var text: String? = null
+        compose.runOnUiThread { text = (compose.activity.currentFocus as? EditText)?.text?.toString() }
+        return text
+    }
+
     // ---- Evidence -----------------------------------------------------------------------------
 
     private fun shell(command: String): String =
@@ -379,7 +387,7 @@ class RealNvimTypingTest {
             block()
         } catch (e: Throwable) {
             runCatching { shot("$name-failed") }
-            val keys = runCatching { screenKeyboard?.describe() ?: ScreenKeyboard(automation).describe() }.getOrElse { "unread: $it" }
+            val keys = runCatching { screenKeyboard?.describe() ?: ScreenKeyboard(automation, ::editorText).describe() }.getOrElse { "unread: $it" }
             throw AssertionError(
                 "$name: ${e.message}\n--- pane ---\n${runCatching { screenText() }.getOrDefault("")}\n--- focus ${runCatching { focusName() }.getOrDefault("?")}, " +
                     "autocorrect ${model?.autocorrect?.value}, keyboard up ${runCatching { imeUp() }.getOrDefault(false)} ---\n--- keyboard ---\n$keys",
@@ -394,10 +402,11 @@ class RealNvimTypingTest {
      * The emulator's screen keyboard, pressed with taps on its window. Gboard and LatinIME offer each
      * key as a node of their window to an accessibility client (the instrumentation is one), named
      * by what it types or by what it does ("Symbols", "Letters", "Enter"). Where a keyboard offers
-     * none, the keys are found on its QWERTY layout instead.
+     * none, the keys are found on its QWERTY layout instead. [editorText] reads the focused editor,
+     * where each key's commit shows (see [press]).
      */
-    private class ScreenKeyboard(private val automation: UiAutomation) {
-        private data class Key(val label: String, val bounds: Rect)
+    private class ScreenKeyboard(private val automation: UiAutomation, private val editorText: () -> String?) {
+        private data class Key(val label: String, val bounds: Rect, val node: AccessibilityNodeInfo)
 
         private fun window(): AccessibilityWindowInfo? =
             automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -422,7 +431,7 @@ class RealNvimTypingTest {
             val named = nodes().mapNotNull { node ->
                 val label = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
                     ?: node.text?.toString()?.takeIf { it.isNotBlank() && node.childCount == 0 }
-                label?.let { node to Key(it, Rect().also(node::getBoundsInScreen)) }
+                label?.let { node to Key(it, Rect().also(node::getBoundsInScreen), node) }
             }
             val keys = named.filter { (node, _) -> node.className?.endsWith(".Key") == true }.ifEmpty { named }
             return keys.map { it.second }
@@ -458,7 +467,18 @@ class RealNvimTypingTest {
          */
         private fun List<Key>.keyFor(wanted: Wanted): Key? = filter { wanted.matches(it.label) }.maxByOrNull { it.bounds.centerY() }
 
-        private fun press(wanted: Wanted) {
+        /**
+         * Taps the key for [wanted]. Gboard can make its keyboard anew while a finger is on a key: a
+         * package changing on a young emulator (Play services turning its own components off and on
+         * as its flags arrive) has Gboard restart its input and build its keys again, and a tap whose
+         * down and up straddle that is lost inside the keyboard. In rex-real 51200636210 the down on
+         * `r`, Gboard's onStartInput and onCreateInputView, then the up, all within 54 ms, and nvim
+         * got "hello wold" (51200648017: the second `l`, "helo world"). So a key counts once the
+         * editor shows what it typed. When the editor shows nothing new and the key tapped is no
+         * longer on the keyboard, the keyboard was made anew under the tap, and the key is pressed
+         * on the new one. A tap the keyboard kept its key through and the editor never saw fails.
+         */
+        private fun press(wanted: Wanted, remade: Int = 0) {
             // A keyboard that is still coming up, or changing its layout for a new field, offers
             // only its navigation bar for a moment.
             var keys = keys()
@@ -484,9 +504,32 @@ class RealNvimTypingTest {
                     Thread.sleep(100)
                     found = keys().keyFor(wanted)
                 }
-                found ?: throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
+                found ?: run {
+                    if (switch.node.refresh() || remade >= MAX_REMADE) {
+                        throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
+                    }
+                    Log.i(TAG, "the keyboard was made anew under the tap on ${switch.label}; pressing it again")
+                    return press(wanted, remade + 1)
+                }
             }
+            // Enter on an empty editor leaves nothing there to see; every other key changes it.
+            val before = editorText()?.takeIf { wanted is Wanted.Typed || it.isNotEmpty() }
             tap(key.bounds.centerX().toFloat(), key.bounds.centerY().toFloat())
+            if (before == null || editorChanges(before)) return
+            if (key.node.refresh() || remade >= MAX_REMADE) {
+                throw AssertionError("the keyboard was tapped on ${key.label}, and the editor still holds '$before'")
+            }
+            Log.i(TAG, "the keyboard was made anew under the tap on ${key.label}; pressing it again")
+            press(wanted, remade + 1)
+        }
+
+        private fun editorChanges(before: String): Boolean {
+            val until = SystemClock.uptimeMillis() + COMMIT_MS
+            while (SystemClock.uptimeMillis() < until) {
+                if (editorText() != before) return true
+                Thread.sleep(20)
+            }
+            return false
         }
 
         private var onSymbols = false
@@ -562,6 +605,12 @@ class RealNvimTypingTest {
             const val ROW1 = "qwertyuiop"
             const val ROW2 = "asdfghjkl"
             const val ROW3 = "zxcvbnm"
+
+            /** A key's commit reaches the editor in about 100 ms on a busy emulator; this is ample. */
+            const val COMMIT_MS = 5_000L
+
+            /** Gboard remakes its keyboard a few times as an emulator settles, never back to back. */
+            const val MAX_REMADE = 3
         }
     }
 
