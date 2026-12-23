@@ -447,8 +447,15 @@ class RealNvimTypingTest {
                 }
             }
             val keys = named.filter { (node, _) -> node.className?.endsWith(".Key") == true }.ifEmpty { named }
+            if (keys.isNotEmpty()) namesItsKeys = true
             return keys.map { it.second }
         }
+
+        /**
+         * Whether the keyboard has offered its keys as nodes. Once it has, a read with none is a
+         * keyboard between layouts, not one to tap by its layout.
+         */
+        private var namesItsKeys = false
 
         /** The keys' area, for a keyboard that offers no node per key. */
         private fun keyboardArea(): Rect? {
@@ -489,47 +496,57 @@ class RealNvimTypingTest {
          * `r`, Gboard's onStartInput and onCreateInputView, then the up, all within 54 ms, and nvim
          * got "hello wold" (51200648017: the second `l`, "helo world"). So a key counts once the
          * editor shows what it typed: its character added, or for Enter, the editor emptied. A key
-         * is pressed again only when the editor shows nothing new, the app did nothing to the input
-         * meanwhile (the same view has the focus, in a focused window, with the same input type and
-         * options), and Gboard logged building its keys anew after the tap's down; at most
+         * is pressed again only when the editor shows nothing new, the focused editor, its window
+         * focus, input type and options are as they were before the tap, and Gboard logged building
+         * its keys anew between the tap's down and a second after its up; at most
          * [MAX_PRESSED_AGAIN] times for a keyboard. Anything else fails at that key.
          */
         private fun press(wanted: Wanted) {
             // A keyboard that is still coming up, or changing its layout for a new field, offers
-            // only its navigation bar for a moment; one building its keys anew can offer them where
-            // they are not yet (rex-real run 51217948229: a tap for `e` at 109,138, on the app, just
-            // after Gboard's onCreateInputView). A key is tapped once it stays where it is.
+            // only its navigation bar for a moment, or no keys at all; one building its keys anew
+            // can offer them where they are not yet (rex-real run 51217948229: a tap for `e` at
+            // 109,138, on the app, just after Gboard's onCreateInputView). A key is tapped once it
+            // stays where it is.
             var keys = keys()
+            var steady = false
             val settle = SystemClock.uptimeMillis() + 5_000
-            while (keys.isNotEmpty() && SystemClock.uptimeMillis() < settle) {
+            while ((keys.isNotEmpty() || namesItsKeys) && SystemClock.uptimeMillis() < settle) {
                 val offered = keys.keyFor(wanted) ?: keys.keyFor(wanted.otherLayer)
                 Thread.sleep(if (offered != null) STEADY_MS else 200)
                 val again = keys()
-                val steady = offered != null && (again.keyFor(wanted) ?: again.keyFor(wanted.otherLayer)) == offered
+                steady = offered != null && (again.keyFor(wanted) ?: again.keyFor(wanted.otherLayer)) == offered
                 keys = again
                 if (steady) break
             }
-            if (keys.isEmpty()) {
+            if (!namesItsKeys) {
                 tapOnLayout(wanted)
                 return
             }
+            if (!steady) Log.i(TAG, "no key for $wanted stayed where it was for ${STEADY_MS} ms within 5 s")
             val key = keys.keyFor(wanted) ?: run {
                 // On the other layer: letters and symbols each have the key to the other.
                 val switch = keys.keyFor(wanted.otherLayer)
                     ?: throw AssertionError("no key for $wanted, nor one to switch to it, among ${keys.map { it.label }}")
-                tap(switch.bounds.centerX().toFloat(), switch.bounds.centerY().toFloat())
+                val tapped = tap(switch.bounds.centerX().toFloat(), switch.bounds.centerY().toFloat())
                 var found: Key? = null
                 val until = SystemClock.uptimeMillis() + 3_000
                 while (found == null && SystemClock.uptimeMillis() < until) {
                     Thread.sleep(100)
-                    found = keys().keyFor(wanted)
+                    val seen = keys().keyFor(wanted) ?: continue
+                    Thread.sleep(STEADY_MS)
+                    if (keys().keyFor(wanted) == seen) found = seen
                 }
-                found ?: throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
+                found ?: run {
+                    if (!keysRebuiltUnder(tapped)) {
+                        throw AssertionError("no key for $wanted after switching layers, among ${keys().map { it.label }}")
+                    }
+                    pressAgain("${switch.label} for $wanted")
+                    return press(wanted)
+                }
             }
             // A character adds itself to the editor; Enter, pressed only after `:w` or `:q`, empties it.
             val before = editor()?.takeIf { wanted is Wanted.Typed || (wanted == Wanted.Enter && it.text.isNotEmpty()) }
-            val down = System.currentTimeMillis()
-            tap(key.bounds.centerX().toFloat(), key.bounds.centerY().toFloat())
+            val tapped = tap(key.bounds.centerX().toFloat(), key.bounds.centerY().toFloat())
             if (before == null) return
             val after = editorAfter(before) ?: throw AssertionError("the focus left the editor under the tap on ${key.label}")
             if (after.text != before.text) {
@@ -542,19 +559,23 @@ class RealNvimTypingTest {
             if (after != before) {
                 throw AssertionError("the app changed its editor under the tap on ${key.label}, and the editor got nothing: $before, then $after")
             }
-            if (!keysRebuiltSince(down)) {
+            if (!keysRebuiltUnder(tapped)) {
                 throw AssertionError("the keyboard was tapped on ${key.label}, and the editor still holds '${before.text}'")
             }
-            if (pressedAgain.size == MAX_PRESSED_AGAIN) {
-                throw AssertionError("Gboard built its keys anew under the tap on ${key.label} as well, after $pressedAgain")
-            }
-            pressedAgain += "${key.label} after '${before.text}'"
-            Log.i(TAG, "Gboard built its keys anew under the tap on ${key.label}, and the editor still holds '${before.text}'; pressing it again")
+            pressAgain("${key.label} after '${before.text}'")
             press(wanted)
         }
 
         /** The keys pressed again because Gboard built its keys anew under the first tap, and where. */
         val pressedAgain = mutableListOf<String>()
+
+        private fun pressAgain(what: String) {
+            if (pressedAgain.size == MAX_PRESSED_AGAIN) {
+                throw AssertionError("Gboard built its keys anew under the tap on $what as well, after $pressedAgain")
+            }
+            pressedAgain += what
+            Log.i(TAG, "Gboard built its keys anew under the tap on $what, which did nothing; pressing it again")
+        }
 
         /** The editor once the keyboard's commit shows in its text, or as it is after [COMMIT_MS]. */
         private fun editorAfter(before: Editor): Editor? {
@@ -568,15 +589,20 @@ class RealNvimTypingTest {
         }
 
         /**
-         * Whether Gboard logged building its keys anew (`onCreateInputView`) at [since] (wall clock,
-         * ms) or later. A keyboard that logs no such line never has a tap pressed again.
+         * Whether Gboard logged building its keys anew (`onCreateInputView`) between the down of
+         * tap [n] and a second after its up, as logcat dates the tap's marks and Gboard's line. A
+         * keyboard that logs no such line never has a tap pressed again, nor does a tap whose marks
+         * the log no longer holds.
          */
-        private fun keysRebuiltSince(since: Long): Boolean =
-            automation.executeShellCommand("logcat -d -v epoch -s GoogleInputMethodService:I").use { fd ->
+        private fun keysRebuiltUnder(n: Int): Boolean {
+            val lines = automation.executeShellCommand("logcat -d -v epoch -s $TAG:I GoogleInputMethodService:I").use { fd ->
                 ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes().decodeToString()
-            }.lineSequence().any { line ->
-                "onCreateInputView" in line && line.trim().substringBefore(' ').toDoubleOrNull()?.let { it * 1_000 >= since } == true
-            }
+            }.lines()
+            fun at(line: String): Long? = LOGGED_AT.find(line)?.let { it.groupValues[1].toLong() * 1_000 + it.groupValues[2].toLong() }
+            val down = lines.lastOrNull { it.endsWith(": tap #$n down") }?.let(::at) ?: return false
+            val up = lines.lastOrNull { it.endsWith(": tap #$n up") }?.let(::at) ?: return false
+            return lines.any { "onCreateInputView" in it && at(it)?.let { t -> t in down..up + REBUILT_AFTER_UP_MS } == true }
+        }
 
         private var onSymbols = false
 
@@ -601,13 +627,20 @@ class RealNvimTypingTest {
             }
         }
 
-        private fun tap(x: Float, y: Float) {
+        private var taps = 0
+
+        /** Taps at [x], [y], its down and up marked in the log for [keysRebuiltUnder]; returns the tap's number. */
+        private fun tap(x: Float, y: Float): Int {
+            val n = ++taps
+            Log.i(TAG, "tap #$n down")
             val down = SystemClock.uptimeMillis()
             inject(MotionEvent.ACTION_DOWN, down, down, x, y)
             Thread.sleep(40)
             inject(MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x, y)
+            Log.i(TAG, "tap #$n up")
             // About a person's pace, and room for the keyboard's own work between keys.
             Thread.sleep(150)
+            return n
         }
 
         private fun inject(action: Int, down: Long, time: Long, x: Float, y: Float) {
@@ -660,6 +693,12 @@ class RealNvimTypingTest {
 
             /** How long a key must stay where it is before it is tapped. */
             const val STEADY_MS = 100L
+
+            /** A tap can be lost to a rebuild that starts as its up reaches the keyboard, just after the up's mark. */
+            const val REBUILT_AFTER_UP_MS = 1_000L
+
+            /** The time at the start of a `logcat -v epoch` line: seconds and milliseconds. */
+            val LOGGED_AT = Regex("""^\s*(\d+)\.(\d{3})""")
         }
     }
 
