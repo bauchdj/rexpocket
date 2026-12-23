@@ -234,6 +234,7 @@ ever gets `ccr-30ee0e05-w78lcg` builds.
 | 99 | fix in `rex-ownership`'s `PocketSessionTest`: `aReleasedPaneStaysReleasedWhenItIsShownAgain` ends each watch only once the phone has its claim's answer (`owning`) as well as Rex naming it the owner (the flake below) | as its topic | no | in queue |
 | 100 | fix in `ime-keys`' `RealNvimTypingTest`: each case starts once every broadcast sent so far is delivered (`am wait-for-broadcast-barrier`), and the app is put on any activity Android makes anew, edge to edge first, as MainActivity's `onCreate` puts it (the flake below) | carry for now | not yet | in queue |
 | 101 | fix in `ci-workflows`: device-test's optimized launch counts only RexPocket's crashes, those of a process it ran as or that a crash names, with the tombstone crash_dump writes for it (`tools/ci/app-crashes.sh`, its fixtures in CI's `tools/ci/app-crashes-test.sh`), and prints them whether or not RexPocket is still up; it failed on any process's `Fatal signal` (the flake below) | carry | no | in queue |
+| 102 | fix in `ime-keys`' `RealNvimTypingTest`: a key on the screen keyboard is tapped once it stays put inside the keyboard's window, and counts once the focused editor shows what it typed (its character added; for Enter, the editor emptied). A tap the editor shows nothing for is pressed again only when the app left the input alone (the same view focused, in a focused window, with the same input type and options) and Gboard logged building its keys anew (`onCreateInputView`) after the tap's down, at most twice for a keyboard; any other tap fails at that key (the flake below) | carry for now | not yet | in queue |
 
 A stacked topic ("on N") is built on that topic's branch, not on `upstream/master`; its pull
 request waits for the one under it. A topic that needs many queue topics at once is built on a
@@ -336,6 +337,21 @@ proofs; their mutations and proof workflow are not part of the queue.
   app put back on it as MainActivity's `onCreate` puts it (a remake forced right after the app
   opens fails the case without that, rex-real run 51185174538, and passes with it, run
   51185179731). One that came while the keyboard types would still take the keyboard down.
+  With that fixed, the case failed a second way, at "the words are in nvim's buffer as typed"
+  with one key missing ("hello wold" in rex-real run 51200636210, "helo world" in 51200648017).
+  The keyboard lost the tap, not the app: the launcher logs each injected touch, and Gboard
+  started its input again and built its keys anew between the key's down and its up (54 ms
+  apart in 51200636210). On a young emulator, Play services turns its own components off and on
+  as its flags arrive, and its package changes restart Gboard. Row 102: a key counts once the
+  focused editor shows what it typed, and a tap the editor shows nothing for is pressed again
+  only when the app left the input alone and Gboard logged building its keys anew after the
+  tap's down. Keys Gboard is still building can also sit outside its window for a moment (a tap
+  for `e` landed on the app at 109,138 in rex-real run 51217948229), so a key is tapped once it
+  stays put inside the keyboard's window. With Play services' component changed while the finger
+  is down on the first `l`, the case lost the `l` without row 102 (rex-real runs 51214931542 and
+  51214936700). With it, the case pressed the `l` again and passed in runs 51220788022,
+  51220797788 and 51220802332, and kept the `l` in 51220792638, where Gboard did not rebuild
+  under the finger.
 - `CloseOwnedPaneTest.closingOwnedPaneWithBlockClosedEventTakesNextPaneWithoutStaleDisown` (its
   own fake Rex, in rex-real's core tests): a `TimeoutCancellationException` (rex-real run
   51110934613). Re-run as rex-real run 51114873034: green. Again in rex-preview run 51151799298's
